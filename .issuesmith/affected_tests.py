@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+"""Run pytest only on tests that mirror changed files (P1 / CP2 affected scope)."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+from collections.abc import Iterable
+from pathlib import Path, PurePosixPath
+
+TIMEOUT_SECONDS = 300
+
+_EMPTY_JUNIT = (
+    '<testsuites><testsuite name="affected" tests="0" failures="0" '
+    'errors="0" skipped="0"/></testsuites>'
+)
+
+_SRC_PREFIX = "src/tasksmith/"
+
+
+def _run_git(repo: Path, args: list[str]) -> str:
+    proc = subprocess.run(
+        ["git", "-C", str(repo), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return proc.stdout
+
+
+def changed_files(root: Path) -> list[str]:
+    """Paths changed vs origin/main plus untracked files (sorted POSIX paths)."""
+    try:
+        base = _run_git(root, ["merge-base", "origin/main", "HEAD"]).strip()
+    except subprocess.CalledProcessError as exc:
+        raise RuntimeError("cannot resolve merge-base") from exc
+    diff_out = _run_git(
+        root,
+        [
+            "-c",
+            "core.quotePath=false",
+            "diff",
+            "--name-only",
+            "--diff-filter=d",
+            base,
+        ],
+    )
+    diff_names = [p for p in diff_out.splitlines() if p]
+    untracked_out = _run_git(
+        root,
+        ["ls-files", "--others", "--exclude-standard"],
+    )
+    untracked = [p for p in untracked_out.splitlines() if p]
+    return sorted(set(diff_names) | set(untracked))
+
+
+def _test_stem_from_src(posix: str) -> str | None:
+    if not posix.startswith(_SRC_PREFIX):
+        return None
+    rel = posix[len(_SRC_PREFIX) :]
+    if rel in ("__init__.py", "__main__.py"):
+        return None
+    path = PurePosixPath(rel)
+    if path.name == "__init__.py":
+        if len(path.parts) == 1:
+            return None
+        return path.parent.as_posix().replace("/", "_")
+    if path.suffix != ".py":
+        return None
+    return path.with_suffix("").as_posix().replace("/", "_")
+
+
+def _matching_test_paths(repo: Path, stem: str) -> list[str]:
+    tests_dir = repo / "tests"
+    if not tests_dir.is_dir():
+        return []
+    found: set[str] = set()
+    exact = tests_dir / f"test_{stem}.py"
+    if exact.is_file():
+        found.add(exact.relative_to(repo).as_posix())
+    for path in sorted(tests_dir.glob(f"test_{stem}_*.py")):
+        if path.is_file():
+            found.add(path.relative_to(repo).as_posix())
+    return sorted(found)
+
+
+def select_tests(root: Path, changed: Iterable[str]) -> list[str]:
+    """Pick existing test_*.py paths for changed files (no git calls)."""
+    selected: set[str] = set()
+    for raw in changed:
+        posix = raw.replace("\\", "/")
+        if posix.startswith("tests/"):
+            path = PurePosixPath(posix)
+            name = path.name
+            if name.startswith("test_") and name.endswith(".py"):
+                candidate = root / posix
+                if candidate.is_file():
+                    selected.add(posix)
+            continue
+        if posix.startswith("src/"):
+            stem = _test_stem_from_src(posix)
+            if stem is not None:
+                selected.update(_matching_test_paths(root, stem))
+    return sorted(selected)
+
+
+def write_empty_junit(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(_EMPTY_JUNIT, encoding="utf-8")
+
+
+def _junit_path_from_argv(argv: list[str]) -> Path | None:
+    for arg in argv:
+        if arg.startswith("--junitxml="):
+            return Path(arg.split("=", 1)[1])
+    return None
+
+
+def run_pytest(args: list[str]) -> int:
+    cmd = [sys.executable, "-m", "pytest", *args]
+    try:
+        proc = subprocess.run(cmd, timeout=TIMEOUT_SECONDS)
+        return proc.returncode
+    except subprocess.TimeoutExpired:
+        print("affected tests exceeded 300s", file=sys.stderr)
+        return 124
+
+
+def main(argv: list[str]) -> int:
+    root = Path.cwd()
+    try:
+        changed = changed_files(root)
+    except RuntimeError:
+        print(
+            "affected tests: cannot resolve merge-base with origin/main",
+            file=sys.stderr,
+        )
+        return 2
+
+    selected = select_tests(root, changed)
+    if not selected:
+        junit = _junit_path_from_argv(argv)
+        if junit is not None:
+            write_empty_junit(junit)
+        return 0
+
+    return run_pytest([*argv, *selected])
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
