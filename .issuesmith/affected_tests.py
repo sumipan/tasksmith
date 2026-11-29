@@ -8,15 +8,12 @@ import sys
 from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
 
-TIMEOUT_SECONDS = 300
+TIMEOUT_SEC = 300
 
 _EMPTY_JUNIT = (
     '<testsuites><testsuite name="affected" tests="0" failures="0" '
     'errors="0" skipped="0"/></testsuites>'
 )
-
-_SRC_PREFIX = "src/tasksmith/"
-
 
 def _run_git(repo: Path, args: list[str]) -> str:
     proc = subprocess.run(
@@ -55,12 +52,13 @@ def changed_files(root: Path) -> list[str]:
 
 
 def _test_stem_from_src(posix: str) -> str | None:
-    if not posix.startswith(_SRC_PREFIX):
+    """Map src/<pkg>/<path>.py to its test stem (None when no mirror test)."""
+    parts = PurePosixPath(posix).parts
+    if len(parts) < 3 or parts[0] != "src":
         return None
-    rel = posix[len(_SRC_PREFIX) :]
-    if rel in ("__init__.py", "__main__.py"):
+    path = PurePosixPath(*parts[2:])
+    if path.as_posix() in ("__init__.py", "__main__.py"):
         return None
-    path = PurePosixPath(rel)
     if path.name == "__init__.py":
         if len(path.parts) == 1:
             return None
@@ -116,10 +114,10 @@ def _junit_path_from_argv(argv: list[str]) -> Path | None:
     return None
 
 
-def run_pytest(args: list[str]) -> int:
+def run_pytest(root: Path, args: list[str]) -> int:
     cmd = [sys.executable, "-m", "pytest", *args]
     try:
-        proc = subprocess.run(cmd, timeout=TIMEOUT_SECONDS)
+        proc = subprocess.run(cmd, cwd=root, timeout=TIMEOUT_SEC)
         return proc.returncode
     except subprocess.TimeoutExpired:
         print("affected tests exceeded 300s", file=sys.stderr)
@@ -127,12 +125,12 @@ def run_pytest(args: list[str]) -> int:
 
 
 def main(argv: list[str]) -> int:
-    root = Path.cwd()
     try:
+        root = Path(_run_git(Path.cwd(), ["rev-parse", "--show-toplevel"]).strip())
         changed = changed_files(root)
-    except RuntimeError:
+    except (RuntimeError, subprocess.CalledProcessError):
         print(
-            "affected tests: cannot resolve merge-base with origin/main",
+            "affected tests: cannot resolve git root or merge-base with origin/main",
             file=sys.stderr,
         )
         return 2
@@ -142,9 +140,10 @@ def main(argv: list[str]) -> int:
         junit = _junit_path_from_argv(argv)
         if junit is not None:
             write_empty_junit(junit)
+        print("no affected tests", file=sys.stderr)
         return 0
 
-    return run_pytest([*argv, *selected])
+    return run_pytest(root, [*argv, *selected])
 
 
 if __name__ == "__main__":
