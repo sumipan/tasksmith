@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.10.4 - 2026-11-29
+
+### Added
+
+- checks: run branch-affected tests in the dev pipeline
+
 ## 0.10.3 - 2026-11-29
 
 ### Changed
