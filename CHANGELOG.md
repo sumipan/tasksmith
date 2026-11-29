@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.10.3 - 2026-11-29
+
+### Changed
+
+- issuesmith: declare lint, test, and setup in checks.yaml
+
 ## 0.10.2 - 2026-11-27
 
 ### Changed
