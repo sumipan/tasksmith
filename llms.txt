@@ -1,0 +1,84 @@
+# tasksmith
+
+> A coordinator that moves work forward when humans and AI agents are nodes in the same task DAG.
+
+## Docs
+
+- [README — Quick start](README.md#quick-start)
+- [README — Ports](README.md#ports)
+- [README — Public API](README.md#public-api)
+- [README — CLI](README.md#cli)
+- [README — On-disk layout](README.md#on-disk-layout)
+- [README — Asana as a task store](README.md#asana-as-a-task-store)
+
+## Public API
+
+- `tasksmith` — LocalTaskStore, TaskNotFoundError, TaskStore, TaskStoreError, __version__
+- `tasksmith.body` — EDITABLE_SECTIONS, FORMAT_MARKER, FORMAT_VERSION, build_controlled_notes, format_version, is_controlled_notes, new_controlled_notes, parse_meta_field, parse_sections, parse_start_on, remove_meta_field, replace_editable_sections, section_items, serialize_sections, set_start_on, update_meta_field
+- `tasksmith.cli` — main
+- `tasksmith.events` — EVENT_KINDS, EventKind, EventSink, NullSink, TasksmithEvent, first_line, safe_emit, utc_now_iso
+- `tasksmith.execution` — EngineFailed, EngineUnavailable, Executor, GhdagExecutor, GhdagThinker, Thinker, executor, set_executor, set_thinker, thinker
+- `tasksmith.external` — BUILTIN_PROBES, Probe, ProbeResult, external_violations, format_check_at, in_window, new_external_body, next_window_start, parse_check_at, parse_check_params, resolve_probe
+- `tasksmith.gates` — AC_MAX_COUNT, AC_MIN_COUNT, check_design_doc, format_violations_comment
+- `tasksmith.human` — HumanChannel, RequestHumanResult, RequestReviewResult, RecordHumanReplyResult, build_human_request_text, request_human, build_review_request_text, request_review, post_review_digest, collect_human_reply_violations, record_human_reply, remind_waiting_humans, parse_judgment_choices
+- `tasksmith.intake` — IntakeResult, mark_seen, register_items, seen_ids, unseen
+- `tasksmith.language` — LanguagePack, SECTION_IDS, language, language_installed, set_language
+- `tasksmith.language_en` — EN
+- `tasksmith.model` — FLOW_DAG, FLOW_PERSONAL, OwnerType, PipelineState, Violation
+- `tasksmith.reconcile` — ReconcileNode, ReconcileResult, reconcile, _SECTION_UNRESOLVED_KEY, _body_meta, _flatten_incomplete_tasks, _load_sections_config, _project_gid
+- `tasksmith.runtime` — human_channel, human_channel_installed, set_human_channel, set_task_store, task_store
+- `tasksmith.sections` — SectionDef, SectionsConfig, classify_section, evaluate_classification, sections_config_from_mapping
+- `tasksmith.settings` — Settings, set_settings, settings, settings_installed
+- `tasksmith.tags` — TagGroup, parse_tags, set_tags, summarize
+- `tasksmith.tick` — AdoptResult, FinishNodeResult, RecoverResult, SectionAssignment, TickResult, adopt_completions, aggregate_metrics, assign_sections, finish_node, format_metrics_text, recover, tick
+- `tasksmith.transition` — RollupResult, pipeline_status_comment, plan_parent_due, rollup_parent_due, rollup_parent_of_task, transition_task, validate_subtask_row
+- `tasksmith.asana` — AsanaAPIError, AsanaClient, AsanaConfigError, AsanaError, AsanaRateLimitError, AsanaTaskStore
+- `tasksmith.file_channel` — FileChannel
+
+## Quick start
+
+- Use an empty directory as `--root` (or set `TASKSMITH_ROOT`).
+- `LocalTaskStore(root)` + `build_controlled_notes(...)` to create tasks; wire stores with `tasksmith.runtime.set_task_store` when not using the CLI default.
+- `python -m tasksmith --root <dir> reconcile` to scan buckets (no API keys or Asana).
+- Full in-process loop: see `tests/test_local_loop.py`.
+
+## Do not
+
+- Do not import modules outside the Public API list (e.g. `tasksmith.local`, `tasksmith.store`, `tasksmith.pending`, `tasksmith.asana.client`). Use `LocalTaskStore` and errors from `tasksmith`.
+- Task body fields such as `state:` and `owner:` are authoritative; Asana `state:*` / `owner:*` tags are indexes—do not rewrite tags to drive pipeline state.
+- `AsanaTaskStore` is not constructed from environment variables automatically; the host passes it via `set_task_store`.
+
+## Configuration
+
+- `tasksmith.settings.Settings` — host-injected runtime (`state_dir`, `project_id`, `executor_exists`, quotas, sections, probes). Use `set_settings` / `settings()`; unset settings raise at call time.
+- Ports: `tasksmith.runtime.set_task_store`, `set_human_channel`, `tasksmith.execution.set_executor`, `set_thinker`.
+- CLI: `--root` or env `TASKSMITH_ROOT`; `tick` and `record-human-reply` need `--route ENGINE[:MODEL]` (repeatable) unless the host already wired execution.
+
+## Errors
+
+- Base store errors: `tasksmith.TaskStoreError`, `TaskNotFoundError`.
+- Asana: `AsanaError` → `AsanaConfigError` / `AsanaAPIError` (`status_code`, `body`) → `AsanaRateLimitError`.
+- Execution: `EngineFailed`, `EngineUnavailable` (retry later).
+- CLI: exit `0` success, `1` operational failure, `2` usage / missing required flags (argparse).
+
+## CLI
+
+No `console_scripts` entry; invoke as `python -m tasksmith [--root DIR] [--queue-dir DIR] [--route ENGINE[:MODEL]]... COMMAND`.
+
+- `python -m tasksmith reconcile` — Scan tasks; report ready, review, waiting human, blocked, drift.
+- `python -m tasksmith tick` — Advance pipeline (AI enqueue, human requests, EXTERNAL probes). Requires `--route`.
+- `python -m tasksmith section` — Assign section ids from host rules.
+- `python -m tasksmith adopt` — Adopt store completion flags into pipeline state.
+- `python -m tasksmith finish-node` — Apply a job result (`task_gid --result PATH --meta-digest DIGEST`).
+- `python -m tasksmith recover` — Retry a stuck AI node (`task_gid`).
+- `python -m tasksmith request-human` — Send a human request (`task_gid`).
+- `python -m tasksmith record-human-reply` — Record a human reply (`task_gid --message TEXT --ref REF`). Requires `--route`.
+- `python -m tasksmith metrics` — Rolling metrics (`--days`, default 7).
+- `python -m tasksmith intake` — Register tasks from a JSON item file (`--items`, `--tag`, optional `--reference`).
+- `python -m tasksmith intake-seen` — Filter items against seen source ids (`--unseen` repeatable).
+- `python -m tasksmith tags` — Summarize tasks by tag (`--json` optional).
+- `python -m tasksmith external` — Subcommand `external add` to create an EXTERNAL task (`--title`, `--check`, `--at` or `--in`).
+
+## Optional
+
+- [CHANGELOG.md](CHANGELOG.md)
