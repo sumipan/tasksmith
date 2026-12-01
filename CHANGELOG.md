@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.11.0 - 2026-12-01
+
+### Added
+
+- execution: let hosts register non-skill executor kinds
+
 ## 0.10.5 - 2026-12-01
 
 ### Added
