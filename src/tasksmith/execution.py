@@ -3,17 +3,22 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+import re
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
 from ghdag.pipeline import AuditContext, InlineOrderBuilder, TaskQueue, wait_for_result
 from ghdag.workflow import StepConfig
 
+_EXECUTOR_REF_RE = re.compile(r"^([a-z][a-z0-9_-]*):(\S+)$")
+
 __all__ = [
     "EngineFailed",
     "EngineUnavailable",
     "Executor",
+    "ExecutorKind",
     "GhdagExecutor",
     "GhdagThinker",
     "Thinker",
@@ -50,6 +55,59 @@ def thinker() -> Thinker:
 def set_thinker(impl: Thinker | None) -> None:
     global _thinker_override
     _thinker_override = impl
+
+
+@dataclass(frozen=True)
+class ExecutorKind:
+    exists: Callable[[str], bool]
+    executor: Executor
+    relaxed_design_doc: bool = False
+
+
+def parse_executor(raw: str) -> tuple[str, str] | None:
+    """Parse ``<kind>:<name>``; return None when the shape does not match."""
+    text = (raw or "").strip()
+    match = _EXECUTOR_REF_RE.fullmatch(text)
+    if not match:
+        return None
+    return match.group(1), match.group(2)
+
+
+class _DefaultSkillExecutorProxy:
+    """Defer ``executor()`` until used/submit/failure so gates work before set_executor."""
+
+    def used(self, idempotency_key: str) -> bool:
+        return executor().used(idempotency_key)
+
+    def submit(
+        self,
+        task_id: str,
+        prompt: str,
+        *,
+        idempotency_key: str,
+        meta_digest: str,
+    ) -> str | None:
+        return executor().submit(
+            task_id,
+            prompt,
+            idempotency_key=idempotency_key,
+            meta_digest=meta_digest,
+        )
+
+    def failure(self, idempotency_key: str) -> str | None:
+        return executor().failure(idempotency_key)
+
+
+def executor_kind(kind: str) -> ExecutorKind | None:
+    """Map a kind string to ExecutorKind, or None when the kind is not registered."""
+    from tasksmith.settings import settings
+
+    if kind == "skill":
+        return ExecutorKind(
+            exists=settings().executor_exists,
+            executor=_DefaultSkillExecutorProxy(),
+        )
+    return settings().executor_kinds.get(kind)
 
 
 class Executor(Protocol):
