@@ -256,8 +256,12 @@ def _block_failed_running_ai_nodes(
         gid = str(task.get("gid") or "")
         if not gid:
             continue
-        _kind, _name, ex, err = _resolve_ai_executor(sections)
-        if err or ex is None:
+        # Route by kind only: a job already submitted must still surface its failure
+        # even if the executor name has since stopped resolving via exists().
+        parsed = parse_executor_ref(parse_meta_field(sections, "executor") or "")
+        try:
+            ex = executor_for_kind(parsed[0] if parsed else "skill")
+        except (RuntimeError, KeyError):
             continue
         gen = _latest_used_generation(gid, ex)
         if gen is None:

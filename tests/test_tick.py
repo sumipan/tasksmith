@@ -293,3 +293,38 @@ def test_tick_failed_job_uses_kind_executor_not_default(tmp_path, orchestration_
     assert secs and "state: BLOCKED" in secs["control"]
     assert agent_fail.failure_calls == [key]
     assert not skill_track.failure_calls
+
+
+def test_tick_failed_job_blocked_even_if_name_no_longer_exists(tmp_path, orchestration_env) -> None:
+    """Refs: #8413 — the failure sweep routes by kind and does not require exists(name)."""
+    from tasksmith.settings import set_settings
+    from tasksmith.transition import transition_task
+
+    store = orchestration_env
+    skill_track = FailureTrackingExecutor()
+    set_executor(skill_track)
+    set_settings(
+        Settings(
+            state_dir=tmp_path / "state",
+            project_id=None,
+            executor_exists=lambda _name: False,
+        )
+    )
+    body = build_controlled_notes(
+        objective="Skill run",
+        owner=OwnerType.AI,
+        state=PipelineState.RUNNING,
+        flow="dag",
+        executor="skill:demo",
+        acceptance=["Save output to docs/out.md"],
+        deliverables="- docs/out.md",
+    )
+    gid = store.create_task("Running skill", body=body)
+    key = "tasksmith:run:{0}:0".format(gid)
+    skill_track.used_keys.add(key)
+    transition_task(gid, state=PipelineState.RUNNING, actor="test", execution_id="t")
+
+    tick()
+    secs = parse_sections(store.get_task(gid)["body"])
+    assert secs and "state: BLOCKED" in secs["control"]
+    assert skill_track.failure_calls == [key]
