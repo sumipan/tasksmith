@@ -33,6 +33,8 @@ _FILE_PATH_RE = re.compile(
     r"[\w.-]+\.(?:md|txt|pdf|docx?|xlsx?|csv|json|ya?ml)\b)",
     re.I,
 )
+
+
 def _deliverable_items(text: str) -> list[str]:
     items = section_items(text)
     if items:
