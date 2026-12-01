@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from tasksmith.execution import ExecutorKind
+
 if TYPE_CHECKING:
     from tasksmith.sections import SectionsConfig
 
@@ -25,6 +27,7 @@ class Settings:
     state_dir: Path
     project_id: str | None
     executor_exists: Callable[[str], bool]
+    executor_kinds: Mapping[str, ExecutorKind] = field(default_factory=dict)
     request_channel_id: str | None = None
     timezone: str = "UTC"
     sections: SectionsConfig | None = None

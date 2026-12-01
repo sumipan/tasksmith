@@ -3,21 +3,29 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+import re
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
 from ghdag.pipeline import AuditContext, InlineOrderBuilder, TaskQueue, wait_for_result
 from ghdag.workflow import StepConfig
 
+_EXECUTOR_REF_RE = re.compile(r"^([a-z][a-z0-9_-]*):(.+)$")
+
 __all__ = [
     "EngineFailed",
     "EngineUnavailable",
     "Executor",
+    "ExecutorKind",
     "GhdagExecutor",
     "GhdagThinker",
     "Thinker",
     "executor",
+    "executor_for_kind",
+    "parse_executor_ref",
+    "resolve_executor_kind",
     "set_executor",
     "set_thinker",
     "thinker",
@@ -50,6 +58,50 @@ def thinker() -> Thinker:
 def set_thinker(impl: Thinker | None) -> None:
     global _thinker_override
     _thinker_override = impl
+
+
+@dataclass(frozen=True)
+class ExecutorKind:
+    exists: Callable[[str], bool]
+    executor: Executor
+    relaxed_design_doc: bool = False
+
+
+def parse_executor_ref(raw: str) -> tuple[str, str] | None:
+    """Parse ``<kind>:<name>``; name must be non-empty and contain no whitespace."""
+    text = (raw or "").strip()
+    match = _EXECUTOR_REF_RE.fullmatch(text)
+    if not match:
+        return None
+    kind, name = match.group(1), match.group(2)
+    if not name or any(ch.isspace() for ch in name):
+        return None
+    return kind, name
+
+
+def resolve_executor_kind(kind: str) -> tuple[Callable[[str], bool], bool] | None:
+    """Return (exists, relaxed_design_doc) for a kind, or None when the kind is unknown."""
+    from tasksmith.settings import settings
+
+    cfg = settings()
+    if kind == "skill":
+        return cfg.executor_exists, False
+    binding = cfg.executor_kinds.get(kind)
+    if binding is None:
+        return None
+    return binding.exists, binding.relaxed_design_doc
+
+
+def executor_for_kind(kind: str) -> Executor:
+    """Return the Executor implementation for a registered kind."""
+    from tasksmith.settings import settings
+
+    if kind == "skill":
+        return executor()
+    binding = settings().executor_kinds.get(kind)
+    if binding is None:
+        raise KeyError(kind)
+    return binding.executor
 
 
 class Executor(Protocol):

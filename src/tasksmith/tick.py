@@ -25,7 +25,7 @@ from tasksmith.body import (
     update_meta_field,
 )
 from tasksmith.events import EventKind, EventSink, NullSink, TasksmithEvent, first_line, safe_emit, utc_now_iso
-from tasksmith.execution import executor
+from tasksmith.execution import Executor, executor_for_kind, parse_executor_ref, resolve_executor_kind
 from tasksmith.external import (
     format_check_at,
     in_window,
@@ -71,7 +71,6 @@ _log = logging.getLogger(__name__)
 _PIPELINE_STATUS_RE = re.compile(r"^PIPELINE_STATUS:\s*(DONE|BLOCKED)\s*$", re.M)
 _NOTE_RE = re.compile(r"^NOTE:\s*(.+)$", re.M)
 _AC_DONE_RE = re.compile(r"^AC_DONE:\s*([\d,\s]+)\s*$", re.M)
-_SKILL_EXECUTOR_RE = re.compile(r"^skill:(.+)$")
 # Control metadata that finish_node compares before and after reflecting the result (detects rewrites by the executor)
 _CONTROL_META_KEYS = (
     "format",
@@ -178,23 +177,23 @@ def _control_meta_digest(sections: dict[str, str]) -> str:
     return hashlib.sha256(raw.encode()).hexdigest()[:16]
 
 
-def _next_generation(gid: str) -> int:
+def _next_generation(gid: str, ex: Executor) -> int:
     gen = 0
     while True:
         key = f"tasksmith:run:{gid}:{gen}"
-        if not executor().used(key):
+        if not ex.used(key):
             return gen
         gen += 1
         if gen > 10_000:
             raise RuntimeError(f"idempotency generation overflow for {gid}")
 
 
-def _latest_used_generation(gid: str) -> int | None:
+def _latest_used_generation(gid: str, ex: Executor) -> int | None:
     gen = 0
     latest: int | None = None
     while gen <= 10_000:
         key = f"tasksmith:run:{gid}:{gen}"
-        if executor().used(key):
+        if ex.used(key):
             latest = gen
             gen += 1
         else:
@@ -202,18 +201,30 @@ def _latest_used_generation(gid: str) -> int | None:
     return latest
 
 
-def _resolve_skill_executor(
+def _resolve_ai_executor(
     sections: dict[str, str],
-) -> tuple[str | None, str | None]:
-    """Return (skill_name, error_reason). skill_name is set when executor is valid."""
+) -> tuple[str | None, str | None, Executor | None, str | None]:
+    """Return (kind, name, executor, error_reason)."""
     exec_raw = parse_meta_field(sections, "executor") or ""
-    skill_m = _SKILL_EXECUTOR_RE.match(exec_raw)
-    if not skill_m:
-        return None, language().messages["executor.not_skill_format"].format(exec_raw=exec_raw)
-    skill_name = skill_m.group(1).strip()
-    if not settings().executor_exists(skill_name):
-        return None, language().messages["executor.skill_missing"].format(skill_name=skill_name)
-    return skill_name, None
+    parsed = parse_executor_ref(exec_raw)
+    if not parsed:
+        err = language().messages["executor.not_skill_format"].format(exec_raw=exec_raw)
+        return None, None, None, err
+    kind, name = parsed
+    spec = resolve_executor_kind(kind)
+    if spec is None:
+        err = language().messages["executor.skill_missing"].format(skill_name=name)
+        return kind, None, None, err
+    exists_fn, _relaxed = spec
+    if not exists_fn(name):
+        err = language().messages["executor.skill_missing"].format(skill_name=name)
+        return kind, name, None, err
+    try:
+        ex = executor_for_kind(kind)
+    except (RuntimeError, KeyError):
+        err = language().messages["executor.skill_missing"].format(skill_name=name)
+        return kind, name, None, err
+    return kind, name, ex, None
 
 
 def _block_failed_running_ai_nodes(
@@ -222,10 +233,6 @@ def _block_failed_running_ai_nodes(
     dry_run: bool,
     messages: list[str],
 ) -> None:
-    try:
-        ex = executor()
-    except RuntimeError:
-        return
     pid = _project_gid(project_gid)
     try:
         rows = task_store().list_tasks(pid)
@@ -249,7 +256,10 @@ def _block_failed_running_ai_nodes(
         gid = str(task.get("gid") or "")
         if not gid:
             continue
-        gen = _latest_used_generation(gid)
+        _kind, _name, ex, err = _resolve_ai_executor(sections)
+        if err or ex is None:
+            continue
+        gen = _latest_used_generation(gid, ex)
         if gen is None:
             continue
         key = f"tasksmith:run:{gid}:{gen}"
@@ -1156,9 +1166,11 @@ def _tick_body(
         body = task.get("body")
         sections = parse_sections(body) if isinstance(body, str) else None
         order_preview = ""
-        skill_name: str | None = None
+        run_kind: str | None = None
+        run_name: str | None = None
+        run_ex: Executor | None = None
         if sections:
-            skill_name, skill_err = _resolve_skill_executor(sections)
+            run_kind, run_name, run_ex, skill_err = _resolve_ai_executor(sections)
             if skill_err:
                 messages.append(f"ai_executor: {node.task_gid} → BLOCKED ({skill_err})")
                 if not dry_run:
@@ -1178,8 +1190,8 @@ def _tick_body(
                     warnings=warnings_t,
                     message="\n".join(messages),
                 )
-            if skill_name:
-                order_preview = _build_run_prompt(sections, skill_name=skill_name)
+            if run_kind and run_name:
+                order_preview = _build_run_prompt(sections, kind=run_kind, name=run_name)
         if dry_run:
             messages.append(f"dry-run ai: gid={node.task_gid} name={node.name!r}")
             status = "dry_run"
@@ -1203,12 +1215,12 @@ def _tick_body(
                 ).strip(),
             )
 
-        if sections is None or not skill_name:
+        if sections is None or not run_kind or not run_name or run_ex is None:
             raise ValueError("Cannot interpret the AI node body")
-        generation = _next_generation(node.task_gid)
+        generation = _next_generation(node.task_gid, run_ex)
         meta_digest = _control_meta_digest(sections)
         idem_key = f"tasksmith:run:{node.task_gid}:{generation}"
-        prompt = _build_run_prompt(sections, skill_name=skill_name)
+        prompt = _build_run_prompt(sections, kind=run_kind, name=run_name)
         transition_task(
             node.task_gid,
             state=PipelineState.RUNNING,
@@ -1216,7 +1228,7 @@ def _tick_body(
             execution_id=_execution_id("tick", node.task_gid),
             detail=language().messages["tick.running_detail"].format(generation=generation),
         )
-        llm_uuid = executor().submit(
+        llm_uuid = run_ex.submit(
             node.task_gid,
             prompt,
             idempotency_key=idem_key,
@@ -1329,15 +1341,18 @@ def _apply_ac_done(items: list[str], indices: list[int]) -> list[str]:
 
 
 
-def _build_run_prompt(sections: dict[str, str], *, skill_name: str) -> str:
+def _build_run_prompt(sections: dict[str, str], *, kind: str, name: str) -> str:
     objective = _objective_text(sections)
     deliverables = sections.get("deliverables") or ""
     procedure = sections.get("procedure") or ""
     draft = sections.get("draft") or ""
     acceptance = "\n".join(section_items(sections.get("acceptance") or ""))
+    executor_line = (
+        f"skill: {name}\n\n" if kind == "skill" else f"executor: {kind}:{name}\n\n"
+    )
     parts = [
         "# tasksmith node\n\n",
-        f"skill: {skill_name}\n\n",
+        executor_line,
         language().prompts["run_prompt.heading_objective"],
         f"{objective}\n\n",
     ]
