@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.10.5 - 2026-12-01
+
+### Added
+
+- docs: add agent-oriented llms.txt entry point
+
 ## 0.10.4 - 2026-11-29
 
 ### Added
