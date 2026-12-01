@@ -7,9 +7,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from tasksmith.execution import ExecutorKind
-
 if TYPE_CHECKING:
+    from tasksmith.execution import ExecutorKind
     from tasksmith.sections import SectionsConfig
 
 __all__ = [

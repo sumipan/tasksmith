@@ -12,7 +12,7 @@ from tasksmith.body import (
     parse_meta_field,
     section_items,
 )
-from tasksmith.execution import parse_executor_ref, resolve_executor_kind
+from tasksmith.execution import executor_kind, parse_executor
 from tasksmith.external import external_violations
 from tasksmith.language import SECTION_IDS, language
 from tasksmith.model import FLOW_DAG, OwnerType, Violation
@@ -129,7 +129,7 @@ def check_design_doc(
     relaxed_design = False
     if owner == OwnerType.AI.value:
         executor_raw = (parse_meta_field(sections, "executor") or "").strip()
-        parsed = parse_executor_ref(executor_raw)
+        parsed = parse_executor(executor_raw)
         if not parsed:
             violations.append(
                 Violation(
@@ -139,25 +139,27 @@ def check_design_doc(
             )
         else:
             kind, name = parsed
-            spec = resolve_executor_kind(kind)
-            if spec is None:
+            binding = executor_kind(kind)
+            if binding is None:
                 violations.append(
                     Violation(
                         rule_id="design_doc.executor_not_found",
-                        message=texts["design_doc.executor_not_found.bad_format"],
+                        message=texts["design_doc.executor_not_found.missing_skill"].format(
+                            skill_name=name
+                        ),
+                    )
+                )
+            elif not binding.exists(name):
+                violations.append(
+                    Violation(
+                        rule_id="design_doc.executor_not_found",
+                        message=texts["design_doc.executor_not_found.missing_skill"].format(
+                            skill_name=name
+                        ),
                     )
                 )
             else:
-                exists_fn, relaxed_design = spec
-                if not name or not exists_fn(name):
-                    violations.append(
-                        Violation(
-                            rule_id="design_doc.executor_not_found",
-                            message=texts["design_doc.executor_not_found.missing_skill"].format(
-                                skill_name=name
-                            ),
-                        )
-                    )
+                relaxed_design = binding.relaxed_design_doc
 
     if not relaxed_design:
         ac_items = section_items(sections.get("acceptance") or "")

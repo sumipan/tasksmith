@@ -25,7 +25,7 @@ from tasksmith.body import (
     update_meta_field,
 )
 from tasksmith.events import EventKind, EventSink, NullSink, TasksmithEvent, first_line, safe_emit, utc_now_iso
-from tasksmith.execution import Executor, executor_for_kind, parse_executor_ref, resolve_executor_kind
+from tasksmith.execution import Executor, ExecutorKind, executor_kind, parse_executor
 from tasksmith.external import (
     format_check_at,
     in_window,
@@ -201,30 +201,24 @@ def _latest_used_generation(gid: str, ex: Executor) -> int | None:
     return latest
 
 
-def _resolve_ai_executor(
+def _resolve_executor(
     sections: dict[str, str],
-) -> tuple[str | None, str | None, Executor | None, str | None]:
-    """Return (kind, name, executor, error_reason)."""
+) -> tuple[tuple[str, str, ExecutorKind] | None, str | None]:
+    """Return ((kind, name, ExecutorKind), None) or (None, error_reason)."""
     exec_raw = parse_meta_field(sections, "executor") or ""
-    parsed = parse_executor_ref(exec_raw)
+    parsed = parse_executor(exec_raw)
     if not parsed:
         err = language().messages["executor.not_skill_format"].format(exec_raw=exec_raw)
-        return None, None, None, err
+        return None, err
     kind, name = parsed
-    spec = resolve_executor_kind(kind)
-    if spec is None:
+    binding = executor_kind(kind)
+    if binding is None:
         err = language().messages["executor.skill_missing"].format(skill_name=name)
-        return kind, None, None, err
-    exists_fn, _relaxed = spec
-    if not exists_fn(name):
+        return None, err
+    if not binding.exists(name):
         err = language().messages["executor.skill_missing"].format(skill_name=name)
-        return kind, name, None, err
-    try:
-        ex = executor_for_kind(kind)
-    except (RuntimeError, KeyError):
-        err = language().messages["executor.skill_missing"].format(skill_name=name)
-        return kind, name, None, err
-    return kind, name, ex, None
+        return None, err
+    return (kind, name, binding), None
 
 
 def _block_failed_running_ai_nodes(
@@ -258,16 +252,25 @@ def _block_failed_running_ai_nodes(
             continue
         # Route by kind only: a job already submitted must still surface its failure
         # even if the executor name has since stopped resolving via exists().
-        parsed = parse_executor_ref(parse_meta_field(sections, "executor") or "")
-        try:
-            ex = executor_for_kind(parsed[0] if parsed else "skill")
-        except (RuntimeError, KeyError):
+        parsed = parse_executor(parse_meta_field(sections, "executor") or "")
+        if not parsed:
             continue
-        gen = _latest_used_generation(gid, ex)
+        kind, _name = parsed
+        binding = executor_kind(kind)
+        if binding is None:
+            continue
+        ex = binding.executor
+        try:
+            gen = _latest_used_generation(gid, ex)
+        except RuntimeError:
+            continue
         if gen is None:
             continue
         key = f"tasksmith:run:{gid}:{gen}"
-        reason = ex.failure(key)
+        try:
+            reason = ex.failure(key)
+        except RuntimeError:
+            continue
         if not reason:
             continue
         messages.append(f"failed_job gid={gid} → BLOCKED ({reason})")
@@ -1170,11 +1173,9 @@ def _tick_body(
         body = task.get("body")
         sections = parse_sections(body) if isinstance(body, str) else None
         order_preview = ""
-        run_kind: str | None = None
-        run_name: str | None = None
-        run_ex: Executor | None = None
+        resolved: tuple[str, str, ExecutorKind] | None = None
         if sections:
-            run_kind, run_name, run_ex, skill_err = _resolve_ai_executor(sections)
+            resolved, skill_err = _resolve_executor(sections)
             if skill_err:
                 messages.append(f"ai_executor: {node.task_gid} → BLOCKED ({skill_err})")
                 if not dry_run:
@@ -1194,7 +1195,8 @@ def _tick_body(
                     warnings=warnings_t,
                     message="\n".join(messages),
                 )
-            if run_kind and run_name:
+            if resolved is not None:
+                run_kind, run_name, _binding = resolved
                 order_preview = _build_run_prompt(sections, kind=run_kind, name=run_name)
         if dry_run:
             messages.append(f"dry-run ai: gid={node.task_gid} name={node.name!r}")
@@ -1219,8 +1221,10 @@ def _tick_body(
                 ).strip(),
             )
 
-        if sections is None or not run_kind or not run_name or run_ex is None:
+        if sections is None or resolved is None:
             raise ValueError("Cannot interpret the AI node body")
+        run_kind, run_name, binding = resolved
+        run_ex = binding.executor
         generation = _next_generation(node.task_gid, run_ex)
         meta_digest = _control_meta_digest(sections)
         idem_key = f"tasksmith:run:{node.task_gid}:{generation}"

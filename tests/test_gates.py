@@ -45,7 +45,7 @@ def test_check_design_doc_passes_for_concrete_acceptance_with_location() -> None
     assert forbidden.isdisjoint({v.rule_id for v in violations})
 
 
-def test_check_design_doc_rejects_invalid_ai_executors(tmp_path) -> None:
+def test_executor_not_found_for_bad_form_unknown_kind_or_missing_name(tmp_path) -> None:
     """Refs: #8413 AC2."""
     try:
         set_settings(
@@ -70,6 +70,7 @@ def test_check_design_doc_rejects_invalid_ai_executors(tmp_path) -> None:
             ("agent:bob", True),
             ("other:alice", True),
             ("alice", True),
+            ("Agent:x", True),
         ]
         for executor, expect_violation in cases:
             body = build_controlled_notes(**base, executor=executor)
@@ -83,7 +84,7 @@ def test_check_design_doc_rejects_invalid_ai_executors(tmp_path) -> None:
         set_settings(None)
 
 
-def test_check_design_doc_relaxed_kind_skips_ac_and_deliverables(tmp_path) -> None:
+def test_relaxed_kind_skips_acceptance_and_deliverable_checks(tmp_path) -> None:
     """Refs: #8413 AC3."""
     noop = object()  # type: ignore[arg-type]
     try:
@@ -134,7 +135,7 @@ def test_check_design_doc_relaxed_kind_skips_ac_and_deliverables(tmp_path) -> No
         set_settings(None)
 
 
-def test_check_design_doc_passes_non_ascii_executor_name(tmp_path) -> None:
+def test_executor_name_passed_verbatim_to_exists(tmp_path) -> None:
     """Refs: #8413 AC4."""
     seen: list[str] = []
     try:
@@ -169,5 +170,41 @@ def test_check_design_doc_passes_non_ascii_executor_name(tmp_path) -> None:
             "design_doc.executor_not_found",
             "design_doc.ac_count",
         }
+    finally:
+        set_settings(None)
+
+
+def test_skill_kind_ignores_executor_kinds_entry(tmp_path) -> None:
+    """Refs: #8413 AC5 — skill always uses executor_exists, not executor_kinds['skill']."""
+    noop = object()  # type: ignore[arg-type]
+    try:
+        set_settings(
+            Settings(
+                state_dir=tmp_path,
+                project_id=None,
+                executor_exists=lambda name: name == "demo",
+                executor_kinds={
+                    "skill": ExecutorKind(
+                        exists=lambda _n: False,
+                        executor=noop,
+                    )
+                },
+            )
+        )
+        body = build_controlled_notes(
+            objective="Skill task",
+            owner=OwnerType.AI,
+            state=PipelineState.READY,
+            flow="dag",
+            executor="skill:demo",
+            acceptance=["Save output to docs/out.md"],
+            deliverables="- docs/out.md",
+        )
+        sections = parse_sections(body)
+        assert sections is not None
+        vios = [
+            v for v in check_design_doc(sections, body=body) if v.rule_id == "design_doc.executor_not_found"
+        ]
+        assert not vios
     finally:
         set_settings(None)

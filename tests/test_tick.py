@@ -17,7 +17,7 @@ from tasksmith.tick import finish_node, recover, tick
 
 @dataclass
 class RecordingExecutor:
-    submits: list[tuple[str, str, str]] = field(default_factory=list)
+    submits: list[tuple[str, str, str, str]] = field(default_factory=list)
 
     def used(self, idempotency_key: str) -> bool:
         return False
@@ -30,7 +30,7 @@ class RecordingExecutor:
         idempotency_key: str,
         meta_digest: str,
     ) -> str | None:
-        self.submits.append((task_id, idempotency_key, meta_digest))
+        self.submits.append((task_id, prompt, idempotency_key, meta_digest))
         return "job-uuid"
 
     def failure(self, idempotency_key: str) -> str | None:
@@ -102,7 +102,7 @@ def test_finish_node_and_recover(orchestration_env, tmp_path) -> None:
     recorder = RecordingExecutor()
     set_executor(recorder)
     tick()
-    digest = recorder.submits[0][2]
+    digest = recorder.submits[0][3]
 
     done_path = tmp_path / "done.md"
     done_path.write_text("ok\nPIPELINE_STATUS: DONE\n", encoding="utf-8")
@@ -124,7 +124,7 @@ def test_finish_node_and_recover(orchestration_env, tmp_path) -> None:
     recorder2 = RecordingExecutor()
     set_executor(recorder2)
     tick()
-    digest2 = recorder2.submits[-1][2]
+    digest2 = recorder2.submits[-1][3]
     blocked_path = tmp_path / "blocked.md"
     blocked_path.write_text("fail\nPIPELINE_STATUS: BLOCKED\n", encoding="utf-8")
     fr2 = finish_node(gid2, result_path=blocked_path, meta_digest=digest2)
@@ -161,8 +161,8 @@ def multi_executor_env(orchestration_env, tmp_path):
     return store, agent_rec, skill_rec
 
 
-def test_tick_routes_submit_to_executor_kind(multi_executor_env, tmp_path) -> None:
-    """Refs: #8413 AC1."""
+def test_tick_submits_to_registered_kind_executor(multi_executor_env, tmp_path) -> None:
+    """Refs: #8413 AC6."""
     store, agent_rec, skill_rec = multi_executor_env
     agent_body = build_controlled_notes(
         objective="Agent run",
@@ -173,6 +173,19 @@ def test_tick_routes_submit_to_executor_kind(multi_executor_env, tmp_path) -> No
         acceptance=["Save output to docs/out.md"],
         deliverables="- docs/out.md",
     )
+    store.create_task("Agent", body=agent_body)
+    result = tick()
+    assert result.status == "enqueued"
+    assert len(agent_rec.submits) == 1
+    assert not skill_rec.submits
+    prompt = agent_rec.submits[0][1]
+    assert any(line.strip() == "executor: agent:alice" for line in prompt.splitlines())
+    assert not any(line.startswith("skill:") for line in prompt.splitlines())
+
+
+def test_tick_submits_skill_node_to_default_executor(multi_executor_env, tmp_path) -> None:
+    """Refs: #8413 AC7."""
+    store, agent_rec, skill_rec = multi_executor_env
     skill_body = build_controlled_notes(
         objective="Skill run",
         owner=OwnerType.AI,
@@ -182,19 +195,59 @@ def test_tick_routes_submit_to_executor_kind(multi_executor_env, tmp_path) -> No
         acceptance=["Save output to docs/out.md"],
         deliverables="- docs/out.md",
     )
-    agent_gid = store.create_task("Agent", body=agent_body)
-    tick()
-    assert len(agent_rec.submits) == 1
-    assert not skill_rec.submits
-
     store.create_task("Skill", body=skill_body)
-    digest = agent_rec.submits[0][2]
-    done_path = tmp_path / "agent-done.md"
-    done_path.write_text("ok\nPIPELINE_STATUS: DONE\n", encoding="utf-8")
-    finish_node(agent_gid, result_path=done_path, meta_digest=digest)
-    tick()
+    result = tick()
+    assert result.status == "enqueued"
     assert len(skill_rec.submits) == 1
-    assert len(agent_rec.submits) == 1
+    assert not agent_rec.submits
+    prompt = skill_rec.submits[0][1]
+    assert any(line.strip() == "skill: demo" for line in prompt.splitlines())
+
+
+def test_tick_blocks_node_with_unavailable_executor(multi_executor_env, tmp_path) -> None:
+    """Refs: #8413 AC8."""
+    from tasksmith.settings import set_settings
+
+    store, agent_rec, skill_rec = multi_executor_env
+    bob_available = [True]
+
+    def agent_exists(name: str) -> bool:
+        if name == "bob":
+            if bob_available[0]:
+                bob_available[0] = False
+                return True
+            return False
+        return name == "alice"
+
+    set_settings(
+        Settings(
+            state_dir=tmp_path / "state",
+            project_id=None,
+            executor_exists=lambda name: name == "demo",
+            executor_kinds={
+                "agent": ExecutorKind(
+                    exists=agent_exists,
+                    executor=agent_rec,
+                )
+            },
+        )
+    )
+    body = build_controlled_notes(
+        objective="Missing agent",
+        owner=OwnerType.AI,
+        state=PipelineState.READY,
+        flow="dag",
+        executor="agent:bob",
+        acceptance=["Save output to docs/out.md"],
+        deliverables="- docs/out.md",
+    )
+    gid = store.create_task("Blocked agent", body=body)
+    result = tick()
+    assert result.status == "noop"
+    secs = parse_sections(store.get_task(gid)["body"])
+    assert secs and "state: BLOCKED" in secs["control"]
+    assert not agent_rec.submits
+    assert not skill_rec.submits
 
 
 def test_tick_relaxed_agent_enqueue_without_strict_sections(tmp_path, multi_executor_env) -> None:
@@ -253,11 +306,11 @@ class FailureTrackingExecutor:
 
     def failure(self, idempotency_key: str) -> str | None:
         self.failure_calls.append(idempotency_key)
-        return "llm: failed" if idempotency_key in self.used_keys else None
+        return "llm: boom" if idempotency_key in self.used_keys else None
 
 
-def test_tick_failed_job_uses_kind_executor_not_default(tmp_path, orchestration_env) -> None:
-    """Refs: #8413 AC5."""
+def test_failed_job_sweep_asks_kind_executor(tmp_path, orchestration_env) -> None:
+    """Refs: #8413 AC9."""
     from tasksmith.settings import set_settings
     from tasksmith.transition import transition_task
 

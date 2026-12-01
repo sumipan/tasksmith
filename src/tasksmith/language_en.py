@@ -75,7 +75,7 @@ _MESSAGES = {
     "events.request_human.summary": 'Requested human action via inbox. Reason: {reason}',
     "events.request_review.summary": 'Requested review in channel {channel}. Reason: {reason}',
     "executor.not_skill_format": 'executor is not <kind>:<name>: {exec_raw!r}',
-    "executor.skill_missing": 'executor name `{skill_name}` is not registered',
+    "executor.skill_missing": 'executor name `{skill_name}` is not available (unknown kind or missing name)',
     "finish_node.exception": 'finish-node exception: {error}',
     "finish_node.exception_transition_failed": 'finish-node exception (transition also failed): {error}; {inner}',
     "finish_node.marker_missing": 'Missing marker (no PIPELINE_STATUS: DONE|BLOCKED)',
@@ -236,7 +236,9 @@ _VIOLATIONS = {
     "design_doc.deliverable_no_location.item": "Deliverable has no location: {item}",
     "design_doc.executor_not_found": "Executor skill is not set",
     "design_doc.executor_not_found.bad_format": "AI nodes must set executor as <kind>:<name>.",
-    "design_doc.executor_not_found.missing_skill": "executor name {skill_name} is not registered.",
+    "design_doc.executor_not_found.missing_skill": (
+        "executor name {skill_name} is not available (unknown kind or missing name)."
+    ),
     "design_doc.external_check_unknown": "External check probe is unknown",
     "design_doc.external_check_unknown.detail": "check must name a registered external probe.",
     "design_doc.external_meta_invalid": "External check metadata is invalid",

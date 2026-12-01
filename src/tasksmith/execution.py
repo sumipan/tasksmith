@@ -12,7 +12,7 @@ from typing import Protocol
 from ghdag.pipeline import AuditContext, InlineOrderBuilder, TaskQueue, wait_for_result
 from ghdag.workflow import StepConfig
 
-_EXECUTOR_REF_RE = re.compile(r"^([a-z][a-z0-9_-]*):(.+)$")
+_EXECUTOR_REF_RE = re.compile(r"^([a-z][a-z0-9_-]*):(\S+)$")
 
 __all__ = [
     "EngineFailed",
@@ -23,9 +23,6 @@ __all__ = [
     "GhdagThinker",
     "Thinker",
     "executor",
-    "executor_for_kind",
-    "parse_executor_ref",
-    "resolve_executor_kind",
     "set_executor",
     "set_thinker",
     "thinker",
@@ -67,41 +64,50 @@ class ExecutorKind:
     relaxed_design_doc: bool = False
 
 
-def parse_executor_ref(raw: str) -> tuple[str, str] | None:
-    """Parse ``<kind>:<name>``; name must be non-empty and contain no whitespace."""
+def parse_executor(raw: str) -> tuple[str, str] | None:
+    """Parse ``<kind>:<name>``; return None when the shape does not match."""
     text = (raw or "").strip()
     match = _EXECUTOR_REF_RE.fullmatch(text)
     if not match:
         return None
-    kind, name = match.group(1), match.group(2)
-    if not name or any(ch.isspace() for ch in name):
-        return None
-    return kind, name
+    return match.group(1), match.group(2)
 
 
-def resolve_executor_kind(kind: str) -> tuple[Callable[[str], bool], bool] | None:
-    """Return (exists, relaxed_design_doc) for a kind, or None when the kind is unknown."""
+class _DefaultSkillExecutorProxy:
+    """Defer ``executor()`` until used/submit/failure so gates work before set_executor."""
+
+    def used(self, idempotency_key: str) -> bool:
+        return executor().used(idempotency_key)
+
+    def submit(
+        self,
+        task_id: str,
+        prompt: str,
+        *,
+        idempotency_key: str,
+        meta_digest: str,
+    ) -> str | None:
+        return executor().submit(
+            task_id,
+            prompt,
+            idempotency_key=idempotency_key,
+            meta_digest=meta_digest,
+        )
+
+    def failure(self, idempotency_key: str) -> str | None:
+        return executor().failure(idempotency_key)
+
+
+def executor_kind(kind: str) -> ExecutorKind | None:
+    """Map a kind string to ExecutorKind, or None when the kind is not registered."""
     from tasksmith.settings import settings
 
-    cfg = settings()
     if kind == "skill":
-        return cfg.executor_exists, False
-    binding = cfg.executor_kinds.get(kind)
-    if binding is None:
-        return None
-    return binding.exists, binding.relaxed_design_doc
-
-
-def executor_for_kind(kind: str) -> Executor:
-    """Return the Executor implementation for a registered kind."""
-    from tasksmith.settings import settings
-
-    if kind == "skill":
-        return executor()
-    binding = settings().executor_kinds.get(kind)
-    if binding is None:
-        raise KeyError(kind)
-    return binding.executor
+        return ExecutorKind(
+            exists=settings().executor_exists,
+            executor=_DefaultSkillExecutorProxy(),
+        )
+    return settings().executor_kinds.get(kind)
 
 
 class Executor(Protocol):
