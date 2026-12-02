@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.11.1 - 2026-12-02
+
+### Fixed
+
+- issuesmith: declare merge version policy none in checks.yaml
+- issuesmith: move version policy to the end of checks.yaml
+
 ## 0.11.0 - 2026-12-01
 
 ### Added
