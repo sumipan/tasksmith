@@ -1,5 +1,3 @@
-version:
-  policy: none
 setup:
   command: [sh, -c, "python3 -m venv .venv && .venv/bin/pip install -q 'ghdag @ git+https://github.com/sumipan/ghdag.git@main' && .venv/bin/pip install -q -e '.[dev]'"]
   inputs: [pyproject.toml]
@@ -11,3 +9,5 @@ test:
     [python3, .issuesmith/affected_tests.py, -q, --junitxml=.issuesmith/junit.xml]
   report: junit
   report_path: .issuesmith/junit.xml
+version:
+  policy: none
