@@ -75,7 +75,8 @@ No `console_scripts` entry; invoke as `python -m tasksmith [--root DIR] [--queue
 - `python -m tasksmith request-human` — Send a human request (`task_gid`).
 - `python -m tasksmith record-human-reply` — Record a human reply (`task_gid --message TEXT --ref REF`). Requires `--route`.
 - `python -m tasksmith metrics` — Rolling metrics (`--days`, default 7).
-- `python -m tasksmith intake` — Register tasks from a JSON item file (`--items`, `--tag`, optional `--reference`).
+- `python -m tasksmith intake` — Register tasks from a JSON item file (`--items`, `--tag`, optional `--reference`; items may include optional `due_on` YYYY-MM-DD).
+- `python -m tasksmith update <task_gid> --due <YYYY-MM-DD>` — Set a task due date (`--json` optional).
 - `python -m tasksmith intake-seen` — Filter items against seen source ids (`--unseen` repeatable).
 - `python -m tasksmith tags` — Summarize tasks by tag (`--json` optional).
 - `python -m tasksmith external` — Subcommand `external add` to create an EXTERNAL task (`--title`, `--check`, `--at` or `--in`).

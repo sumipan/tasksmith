@@ -305,6 +305,88 @@ def test_register_items_rejects_non_string_source_id(tmp_path) -> None:
     assert result.failed == [{"text": "bad", "error": "invalid source_id"}]
 
 
+def test_register_items_passes_due_on_to_store(tmp_path) -> None:
+    """Refs: #8649 AC1."""
+    store = LocalTaskStore(tmp_path)
+    result = register_items(
+        [{"text": "a", "due_on": "2026-12-04"}, {"text": "b"}],
+        project_id="p",
+        tags=["t"],
+        store=store,
+    )
+    assert len(result.created) == 2
+    tasks = {t["name"]: t for t in store.list_tasks("p")}
+    assert tasks["a"]["due_on"] == "2026-12-04"
+    assert tasks["b"]["due_on"] is None
+
+
+def test_register_items_rejects_invalid_due_on(tmp_path) -> None:
+    """Refs: #8649 AC2."""
+    store = LocalTaskStore(tmp_path)
+    result = register_items(
+        [
+            {"text": "a", "due_on": "12/4"},
+            {"text": "b", "due_on": "2026-02-30"},
+            {"text": "c"},
+        ],
+        project_id="p",
+        tags=["t"],
+        store=store,
+    )
+    assert len(result.created) == 1
+    assert store.list_tasks("p")[0]["name"] == "c"
+    by_text = {row["text"]: row for row in result.failed}
+    assert "'12/4'" in by_text["a"]["error"]
+    assert "YYYY-MM-DD" in by_text["a"]["error"]
+    assert "'2026-02-30'" in by_text["b"]["error"]
+    assert "YYYY-MM-DD" in by_text["b"]["error"]
+
+
+def test_invalid_due_on_is_not_recorded_as_seen(tmp_path) -> None:
+    """Refs: #8649 AC3."""
+    ledger = _install_state(tmp_path)
+    store = LocalTaskStore(tmp_path)
+    bad = register_items(
+        [{"text": "a", "due_on": "12/4", "source_id": "s1"}],
+        project_id="p",
+        tags=["t"],
+        store=store,
+    )
+    assert bad.failed
+    assert "s1" not in seen_ids(ledger)
+
+    good = register_items(
+        [{"text": "a", "due_on": "2026-12-04", "source_id": "s1"}],
+        project_id="p",
+        tags=["t"],
+        store=store,
+    )
+    assert len(good.created) == 1
+    assert store.get_task(good.created[0])["due_on"] == "2026-12-04"
+
+
+def test_duplicate_item_keeps_existing_due_on(tmp_path) -> None:
+    """Refs: #8649 AC4."""
+    store = LocalTaskStore(tmp_path)
+    tag = "t"
+    first = register_items(
+        [{"text": "same", "due_on": "2026-12-04"}],
+        project_id="p",
+        tags=[tag],
+        store=store,
+    )
+    gid = first.created[0]
+    second = register_items(
+        [{"text": "same", "due_on": "2026-12-10"}],
+        project_id="p",
+        tags=[tag],
+        store=store,
+    )
+    assert second.created == []
+    assert any(row["reason"] == "already registered" for row in second.skipped)
+    assert store.get_task(gid)["due_on"] == "2026-12-04"
+
+
 def test_register_items_ignores_invalid_source_id_when_seen_is_disabled(tmp_path) -> None:
     """``use_seen=False`` preserves legacy processing regardless of source_id."""
     ledger = _install_state(tmp_path)

@@ -14,12 +14,12 @@ from tasksmith.execution import GhdagExecutor, GhdagThinker, set_executor, set_t
 from tasksmith.external import new_external_body, parse_check_at
 from tasksmith.file_channel import FileChannel
 from tasksmith.human import record_human_reply, request_human
-from tasksmith.intake import register_items, seen_ids, unseen
+from tasksmith.intake import parse_due_on, register_items, seen_ids, unseen
 from tasksmith.local import LocalTaskStore
 from tasksmith.reconcile import ReconcileResult, _load_sections_config, reconcile
 from tasksmith.runtime import set_human_channel, set_task_store, task_store
 from tasksmith.settings import Settings, set_settings, settings
-from tasksmith.store import TaskStoreError
+from tasksmith.store import TaskNotFoundError, TaskStoreError
 from tasksmith.tags import summarize
 from tasksmith.tick import (
     SectionAssignment,
@@ -185,6 +185,7 @@ def main(argv: list[str] | None = None) -> int:
             "intake-seen",
             "tags",
             "external",
+            "update",
         ),
     )
     parser.add_argument("task_gid", nargs="?", default=None)
@@ -223,6 +224,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--finished-since", dest="finished_since", default=None)
     parser.add_argument("--finished-until", dest="finished_until", default=None)
     parser.add_argument("--days", type=int, default=7)
+    parser.add_argument(
+        "--due",
+        dest="due_on",
+        default=None,
+        help="due date YYYY-MM-DD (update)",
+    )
     args = parser.parse_args(argv)
 
     if args.command == "section":
@@ -277,6 +284,32 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(json.dumps(asdict(result), ensure_ascii=False, indent=2 if args.json else None))
             return 0 if not result.failed else 1
+
+        if args.command == "update":
+            if not args.task_gid or not args.due_on:
+                print("error: update requires task_gid and --due YYYY-MM-DD", file=sys.stderr)
+                return 2
+            try:
+                due = parse_due_on(args.due_on)
+            except ValueError as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 2
+            try:
+                task_store().get_task(args.task_gid)
+            except TaskNotFoundError:
+                print(f"error: task not found: {args.task_gid}", file=sys.stderr)
+                return 1
+            task_store().update_task(args.task_gid, due_on=due)
+            if args.json:
+                print(
+                    json.dumps(
+                        {"gid": args.task_gid, "due_on": due},
+                        ensure_ascii=False,
+                    )
+                )
+            else:
+                print(f"{args.task_gid} {due}")
+            return 0
 
         if args.command == "intake-seen":
             if args.unseen_ids:
