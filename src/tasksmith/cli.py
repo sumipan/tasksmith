@@ -423,33 +423,28 @@ def main(argv: list[str] | None = None) -> int:
             _emit_task_view(data, json_out=args.json)
             return 0
 
-        if args.command == "done":
+        if args.command in ("done", "cancel", "reopen"):
             if not args.task_gid:
-                print("error: done requires task_gid", file=sys.stderr)
+                print(f"error: {args.command} requires task_gid", file=sys.stderr)
                 return 2
-            data = ops.done(args.task_gid, note=args.note or "")
-            if args.json:
-                print(json.dumps(data, ensure_ascii=False, indent=2))
+            if args.dry_run:
+                task_store().get_task(args.task_gid)
+                if args.json:
+                    print(
+                        json.dumps(
+                            {"dry_run": True, "gid": args.task_gid, "command": args.command},
+                            ensure_ascii=False,
+                        )
+                    )
+                else:
+                    print(f"dry-run: would {args.command} task {args.task_gid}")
+                return 0
+            if args.command == "done":
+                data = ops.done(args.task_gid, note=args.note or "")
+            elif args.command == "cancel":
+                data = ops.cancel(args.task_gid, note=args.note or "")
             else:
-                print(f"{data['gid']} {data.get('state')}")
-            return 0
-
-        if args.command == "cancel":
-            if not args.task_gid:
-                print("error: cancel requires task_gid", file=sys.stderr)
-                return 2
-            data = ops.cancel(args.task_gid, note=args.note or "")
-            if args.json:
-                print(json.dumps(data, ensure_ascii=False, indent=2))
-            else:
-                print(f"{data['gid']} {data.get('state')}")
-            return 0
-
-        if args.command == "reopen":
-            if not args.task_gid:
-                print("error: reopen requires task_gid", file=sys.stderr)
-                return 2
-            data = ops.reopen(args.task_gid)
+                data = ops.reopen(args.task_gid)
             if args.json:
                 print(json.dumps(data, ensure_ascii=False, indent=2))
             else:
@@ -460,6 +455,10 @@ def main(argv: list[str] | None = None) -> int:
             if not args.task_gid or not args.text:
                 print("error: comment requires task_gid and --text", file=sys.stderr)
                 return 2
+            if args.dry_run:
+                task_store().get_task(args.task_gid)
+                print(f"dry-run: would comment on task {args.task_gid}")
+                return 0
             ops.comment(args.task_gid, args.text)
             return 0
 

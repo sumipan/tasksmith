@@ -11,12 +11,18 @@ from pathlib import Path
 
 import pytest
 
-from tasksmith.body import build_controlled_notes, parse_meta_field, parse_sections
+from tasksmith.body import (
+    build_controlled_notes,
+    parse_meta_field,
+    parse_sections,
+    update_meta_field,
+)
 from tasksmith.cli import main
 from tasksmith.language import LanguagePack
 from tasksmith.language_en import EN
 from tasksmith.local import LocalTaskStore
 from tasksmith.model import OwnerType, PipelineState
+from tasksmith.tags import set_tags
 
 _WRITE_COMMANDS = frozenset(
     {
@@ -732,6 +738,10 @@ def test_dry_run_leaves_root_unchanged_for_every_write_command(tmp_path: Path) -
             0,
         ),
         (["update", ids["review_gid"], "--due", "2030-01-01", "--dry-run"], 0),
+        (["done", ids["human_gid"], "--dry-run"], 0),
+        (["cancel", ids["review_gid"], "--dry-run"], 0),
+        (["reopen", ids["blocked_gid"], "--dry-run"], 0),
+        (["comment", ids["review_gid"], "--text", "x", "--dry-run"], 0),
     ]
     (tmp_path / "one.json").write_text(
         json.dumps(
@@ -1086,6 +1096,29 @@ def test_list_sorts_by_due_and_filters(tmp_path: Path) -> None:
     only = json.loads(filtered.stdout)
     assert len(only) == 1
     assert store.get_task(only[0]["gid"])["name"] == "early"
+
+    gids_by_name = {store.get_task(g)["name"]: g for g in gids}
+    store.update_task(
+        gids_by_name["late"],
+        body=set_tags(
+            update_meta_field(
+                update_meta_field(store.get_task(gids_by_name["late"])["body"], "owner", "AI"),
+                "flow",
+                "dag",
+            ),
+            ["t"],
+        ),
+    )
+    store.update_task(gids_by_name["nodue"], completed=True)
+
+    def _names(*argv: str) -> list[str]:
+        proc = _run_cli(root, "list", "--project", "p", "--json", *argv)
+        assert proc.returncode == 0, proc.stderr
+        return [row["name"] for row in json.loads(proc.stdout)]
+
+    assert _names("--owner", "AI") == ["late"]
+    assert _names("--tag", "t") == ["late"]
+    assert _names("--status", "done") == ["nodue"]
 
 
 def test_unknown_task_commands_exit_one_with_one_line(tmp_path: Path) -> None:

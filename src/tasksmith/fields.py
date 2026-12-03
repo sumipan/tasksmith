@@ -81,7 +81,9 @@ def _norm_tags(value: object) -> list[str]:
     out: list[str] = []
     seen: set[str] = set()
     for raw in value:
-        name = (raw or "").strip()
+        if not isinstance(raw, str):
+            raise ValueError(f"invalid tag name: {raw!r}")
+        name = raw.strip()
         if not name:
             raise ValueError("tag name must not be empty")
         if "," in name or "\n" in name or "\r" in name:
