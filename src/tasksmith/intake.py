@@ -23,7 +23,23 @@ from tasksmith.tags import parse_tags, set_tags
 __all__ = ["IntakeResult", "mark_seen", "register_items", "seen_ids", "unseen"]
 
 _VALID_OUTCOMES = frozenset({"created", "duplicate", "not_registered"})
+_KNOWN_ITEM_KEYS = frozenset(
+    {"text", "register", "reason", "owner", "section", "source_id", "due_on"}
+)
 _DUE_ON_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _validate_item(item: object) -> tuple[dict | None, str | None]:
+    if not isinstance(item, dict):
+        return None, "item must be a JSON object"
+    unknown = sorted(k for k in item if k not in _KNOWN_ITEM_KEYS)
+    if unknown:
+        return None, f"unknown keys: {', '.join(unknown)}"
+    if "text" in item and not isinstance(item.get("text"), str):
+        return None, "text must be a string"
+    if "register" in item and not isinstance(item.get("register"), bool):
+        return None, "register must be a boolean"
+    return item, None
 
 
 def parse_due_on(value: object) -> str:
@@ -237,6 +253,7 @@ def _process_plain_item(
     created: list[str],
     skipped: list[dict],
     failed: list[dict],
+    dry_run: bool = False,
 ) -> None:
     text = str(item.get("text", "")).strip()
     register = item.get("register", True)
@@ -282,6 +299,11 @@ def _process_plain_item(
     section = item.get("section")
     section_gid = section if isinstance(section, str) and section else None
 
+    if dry_run:
+        created.append(text)
+        seen_texts.add(text)
+        return
+
     try:
         task_gid = store.create_task(
             text,
@@ -313,10 +335,16 @@ def _process_seen_item(
     created: list[str],
     skipped: list[dict],
     failed: list[dict],
+    dry_run: bool = False,
 ) -> None:
     text = str(item.get("text", "")).strip()
     register = item.get("register", True)
     reason = item.get("reason") or "no reason"
+
+    if dry_run and not register:
+        skipped.append({"text": text or str(item.get("text", "")), "reason": reason})
+        seen_in_call.add(source_id)
+        return
 
     with _seen_lock(seen_path):
         known = _load_seen_ids(seen_path)
@@ -385,6 +413,11 @@ def _process_seen_item(
         section = item.get("section")
         section_gid = section if isinstance(section, str) and section else None
 
+        if dry_run:
+            created.append(text)
+            seen_in_call.add(source_id)
+            return
+
         try:
             task_gid = store.create_task(
                 text,
@@ -417,6 +450,7 @@ def register_items(
     reference: str | None = None,
     seen_path: Path | None = None,
     use_seen: bool = True,
+    dry_run: bool = False,
 ) -> IntakeResult:
     """Create tasks from intake items; skip duplicates under the same tag set.
 
@@ -442,6 +476,20 @@ def register_items(
     resolved_seen: Path | None = None
 
     for item in items:
+        validated, val_err = _validate_item(item)
+        if val_err is not None:
+            text_hint = ""
+            if isinstance(item, dict) and isinstance(item.get("text"), str):
+                text_hint = item["text"]
+            elif isinstance(item, dict):
+                text_hint = str(item.get("text", ""))
+            else:
+                text_hint = repr(item)[:80]
+            failed.append({"text": text_hint, "error": val_err})
+            continue
+        assert validated is not None
+        item = validated
+
         sid = _source_id_value(item) if use_seen else None
         if use_seen and sid is False:
             text = str(item.get("text", "")).strip() or str(item.get("text", ""))
@@ -464,6 +512,7 @@ def register_items(
                 created=created,
                 skipped=skipped,
                 failed=failed,
+                dry_run=dry_run,
             )
             continue
 
@@ -478,6 +527,7 @@ def register_items(
             created=created,
             skipped=skipped,
             failed=failed,
+            dry_run=dry_run,
         )
 
     return IntakeResult(created=created, skipped=skipped, failed=failed)

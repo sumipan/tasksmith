@@ -901,8 +901,7 @@ def tick(
         return result
 
     try:
-        return _emit(
-            _tick_body(
+        body_result = _tick_body(
                 project_gid,
                 dry_run=dry_run,
                 max_running=max_running,
@@ -918,19 +917,22 @@ def tick(
                 event_sink=event_sink,
                 on_reconcile=on_reconcile,
             )
-        )
+        if dry_run:
+            return body_result
+        return _emit(body_result)
     except Exception as exc:
-        _append_metrics(
-            {
-                "kind": "tasksmith_tick",
-                "timestamp": _utc_now_iso(),
-                "status": "error",
-                "task_gid": None,
-                "elapsed_seconds": max(0.0, time.monotonic() - started),
-                "message": f"{type(exc).__name__}: {exc}",
-            },
-            metrics_path=metrics_path,
-        )
+        if not dry_run:
+            _append_metrics(
+                {
+                    "kind": "tasksmith_tick",
+                    "timestamp": _utc_now_iso(),
+                    "status": "error",
+                    "task_gid": None,
+                    "elapsed_seconds": max(0.0, time.monotonic() - started),
+                    "message": f"{type(exc).__name__}: {exc}",
+                },
+                metrics_path=metrics_path,
+            )
         raise
 
 
@@ -1402,10 +1404,45 @@ def finish_node(
     result_path: Path,
     meta_digest: str,
     event_sink: EventSink | None = None,
+    dry_run: bool = False,
 ) -> FinishNodeResult:
-    """Take in the result of the LLM job and transition to DONE / BLOCKED / REVIEW. Never fail with an exception."""
+    """Apply an LLM job result (DONE / BLOCKED / REVIEW).
+
+    Pre-checks (missing task, not RUNNING, unreadable result) raise
+    ``TaskStoreError`` / ``ValueError`` without mutating the task. After that,
+    nothing in this function raises.
+    """
     exec_id = _execution_id("finish", task_gid)
     task_meta: dict[str, Any] = {}
+
+    task = task_store().get_task(task_gid)
+    task_meta.update(task)
+    body = task.get("body")
+    if not isinstance(body, str):
+        raise ValueError("Task has no body")
+    sections = parse_sections(body)
+    if sections is None or not is_controlled_notes(body):
+        raise ValueError("Body is not in the fixed format")
+    state_now = parse_meta_field(sections, "state")
+    if state_now != PipelineState.RUNNING.value:
+        raise ValueError(f"task is not RUNNING (current: {state_now})")
+    if not result_path.is_file():
+        raise ValueError(
+            language().messages["finish_node.result_missing"].format(result_path=result_path)
+        )
+    try:
+        result_path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ValueError(
+            language().messages["finish_node.result_unreadable"].format(error=exc)
+        ) from exc
+
+    if dry_run:
+        return FinishNodeResult(
+            status="RUNNING",
+            reason="dry-run: result not taken in",
+            task_gid=task_gid,
+        )
 
     def _emit_finish(
         state: PipelineState,
@@ -1437,42 +1474,8 @@ def finish_node(
         )
 
     try:
-        task = task_store().get_task(task_gid)
-        task_meta.update(task)
-        body = task.get("body")
-        if not isinstance(body, str):
-            raise ValueError("Task has no body")
-        sections = parse_sections(body)
-        if sections is None or not is_controlled_notes(body):
-            raise ValueError("Body is not in the fixed format")
-
         executor_name = parse_meta_field(sections, "executor")
-        if not result_path.is_file():
-            reason = language().messages["finish_node.result_missing"].format(result_path=result_path)
-            transition_task(
-                task_gid,
-                state=PipelineState.BLOCKED,
-                actor="tasksmith-finish-node",
-                execution_id=exec_id,
-                detail=reason,
-            )
-            _emit_finish(PipelineState.BLOCKED, reason, executor_name=executor_name)
-            return FinishNodeResult(status="BLOCKED", reason=reason, task_gid=task_gid)
-
-        try:
-            stdout = result_path.read_text(encoding="utf-8")
-        except OSError as exc:
-            reason = language().messages["finish_node.result_unreadable"].format(error=exc)
-            transition_task(
-                task_gid,
-                state=PipelineState.BLOCKED,
-                actor="tasksmith-finish-node",
-                execution_id=exec_id,
-                detail=reason,
-            )
-            _emit_finish(PipelineState.BLOCKED, reason, executor_name=executor_name)
-            return FinishNodeResult(status="BLOCKED", reason=reason, task_gid=task_gid)
-
+        stdout = result_path.read_text(encoding="utf-8")
         status, notes, ac_indices = _parse_run_markers(stdout)
         if status is None:
             reason = language().messages["finish_node.marker_missing"]
@@ -1487,11 +1490,7 @@ def finish_node(
             return FinishNodeResult(status="BLOCKED", reason=reason, task_gid=task_gid)
 
         current_digest = _control_meta_digest(sections)
-        state_now = parse_meta_field(sections, "state")
-        meta_conflict = (
-            current_digest != meta_digest
-            or state_now != PipelineState.RUNNING.value
-        )
+        meta_conflict = current_digest != meta_digest
         if meta_conflict:
             reason = "control metadata changed during run"
             transition_task(
@@ -1577,6 +1576,7 @@ def recover(
     task_gid: str,
     *,
     project_gid: str | None = None,
+    dry_run: bool = False,
 ) -> RecoverResult:
     """BLOCKED -> READY. No transition from any other state."""
     task = task_store().get_task(
@@ -1600,6 +1600,12 @@ def recover(
             status="error",
             task_gid=task_gid,
             message=language().messages["recover.error_not_blocked"].format(state=state),
+        )
+    if dry_run:
+        return RecoverResult(
+            status="recovered",
+            task_gid=task_gid,
+            message=f"dry-run: would recover {task_gid} BLOCKED → READY",
         )
     transition_task(
         task_gid,
