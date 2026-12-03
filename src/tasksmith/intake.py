@@ -35,7 +35,7 @@ def _validate_item(item: object) -> tuple[dict | None, str | None]:
     unknown = sorted(k for k in item if k not in _KNOWN_ITEM_KEYS)
     if unknown:
         return None, f"unknown keys: {', '.join(unknown)}"
-    if "text" in item and not isinstance(item.get("text"), str):
+    if not isinstance(item.get("text"), str):
         return None, "text must be a string"
     if "register" in item and not isinstance(item.get("register"), bool):
         return None, "register must be a boolean"
@@ -341,12 +341,12 @@ def _process_seen_item(
     register = item.get("register", True)
     reason = item.get("reason") or "no reason"
 
-    if dry_run and not register:
-        skipped.append({"text": text or str(item.get("text", "")), "reason": reason})
-        seen_in_call.add(source_id)
-        return
+    def _record(outcome: str, task_gid: str | None) -> None:
+        if not dry_run:
+            _append_record(seen_path, source_id=source_id, outcome=outcome, task_gid=task_gid)
 
-    with _seen_lock(seen_path):
+    lock = contextlib.nullcontext() if dry_run else _seen_lock(seen_path)
+    with lock:
         known = _load_seen_ids(seen_path)
         if source_id in known or source_id in seen_in_call:
             skipped.append({"text": text or str(item.get("text", "")), "reason": "already processed"})
@@ -355,23 +355,13 @@ def _process_seen_item(
 
         if not register:
             skipped.append({"text": text or str(item.get("text", "")), "reason": reason})
-            _append_record(
-                seen_path,
-                source_id=source_id,
-                outcome="not_registered",
-                task_gid=None,
-            )
+            _record("not_registered", None)
             seen_in_call.add(source_id)
             return
 
         if not text:
             skipped.append({"text": str(item.get("text", "")), "reason": "empty text"})
-            _append_record(
-                seen_path,
-                source_id=source_id,
-                outcome="not_registered",
-                task_gid=None,
-            )
+            _record("not_registered", None)
             seen_in_call.add(source_id)
             return
 
@@ -392,12 +382,7 @@ def _process_seen_item(
 
         if _already_registered(existing, tags=normalized_tags, text=text):
             skipped.append({"text": text, "reason": "already registered"})
-            _append_record(
-                seen_path,
-                source_id=source_id,
-                outcome="duplicate",
-                task_gid=None,
-            )
+            _record("duplicate", None)
             seen_in_call.add(source_id)
             return
 

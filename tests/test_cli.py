@@ -704,7 +704,15 @@ def test_dry_run_leaves_root_unchanged_for_every_write_command(tmp_path: Path) -
         ),
     ]
     (tmp_path / "one.json").write_text(
-        json.dumps([{"text": "solo", "owner": "AI"}]), encoding="utf-8"
+        json.dumps(
+            [
+                {"text": "solo", "owner": "AI"},
+                {"text": "seen", "source_id": "src-1"},
+                {"text": "", "source_id": "src-2"},
+                {"text": "skip", "register": False, "source_id": "src-3"},
+            ]
+        ),
+        encoding="utf-8",
     )
 
     for argv, code in cases:
@@ -838,6 +846,8 @@ def test_record_human_reply_rejects_ref_of_another_task(tmp_path: Path) -> None:
         "ok",
         "--ref",
         ref_b,
+        "--route",
+        "skill:demo",
     )
     assert proc.returncode == 1
     assert ref_b not in proc.stderr
@@ -932,7 +942,16 @@ def test_failures_print_no_traceback(tmp_path: Path) -> None:
     cases: list[list[str]] = [
         ["recover", "99"],
         ["request-human", "99"],
-        ["record-human-reply", "99", "--message", "ok", "--ref", "C:1"],
+        [
+            "record-human-reply",
+            "99",
+            "--message",
+            "ok",
+            "--ref",
+            "C:1",
+            "--route",
+            "skill:demo",
+        ],
         [
             "finish-node",
             "99",

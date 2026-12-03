@@ -124,6 +124,9 @@ def _require_route(
         thinker_fn()
     except RuntimeError:
         missing_thinker = True
+    if command == "record-human-reply" and missing_thinker and not dry_run:
+        print(f"error: --route is required for {command}", file=sys.stderr)
+        return 2
     if command == "tick" and missing_executor and missing_thinker:
         print(f"error: --route is required for {command}", file=sys.stderr)
         return 2
