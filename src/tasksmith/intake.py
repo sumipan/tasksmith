@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Iterator
 
 from tasksmith.body import build_controlled_notes
+from tasksmith.fields import FIELDS, apply, validate
 from tasksmith.model import FLOW_DAG, FLOW_PERSONAL, OwnerType, PipelineState
 from tasksmith.settings import settings
 from tasksmith.store import TaskStore, TaskStoreError
@@ -23,8 +24,9 @@ from tasksmith.tags import parse_tags, set_tags
 __all__ = ["IntakeResult", "mark_seen", "register_items", "seen_ids", "unseen"]
 
 _VALID_OUTCOMES = frozenset({"created", "duplicate", "not_registered"})
-_KNOWN_ITEM_KEYS = frozenset(
-    {"text", "register", "reason", "owner", "section", "source_id", "due_on"}
+_CREATE_FIELD_NAMES = {f.name for f in FIELDS if f.on_create}
+_KNOWN_ITEM_KEYS = _CREATE_FIELD_NAMES | frozenset(
+    {"text", "register", "reason", "source_id"}
 )
 _DUE_ON_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -226,6 +228,96 @@ def _due_on_value(item: dict) -> str | None:
     return parse_due_on(raw)
 
 
+def _item_field_values(item: dict) -> dict[str, object]:
+    values: dict[str, object] = {}
+    if "text" in item:
+        values["name"] = item["text"]
+    for key in _CREATE_FIELD_NAMES:
+        if key in item and key != "name":
+            values[key] = item[key]
+    return values
+
+
+def _create_task_from_item(
+    item: dict,
+    *,
+    normalized_tags: Sequence[str],
+    existing: list[dict],
+    store: TaskStore,
+    project_id: str | None,
+    reference: str | None,
+    dry_run: bool,
+) -> tuple[str | None, dict | None, str | None]:
+    """Return (task_gid, created_task_row, error_message)."""
+    text = str(item.get("text", "")).strip()
+    field_values = _item_field_values(item)
+    if "name" not in field_values:
+        field_values["name"] = text
+    try:
+        validated = validate(field_values, for_create=True, store=store)
+    except ValueError as exc:
+        return None, None, str(exc)
+
+    name = str(validated["name"])
+    parent_gid = validated.get("parent")
+    owner_raw = validated.get("owner", OwnerType.HUMAN.value)
+    owner = OwnerType(owner_raw)
+    objective = validated.get("objective") or name
+    flow = FLOW_PERSONAL if owner is OwnerType.HUMAN else FLOW_DAG
+    apply_values = {
+        k: v
+        for k, v in validated.items()
+        if k not in ("name", "parent", "objective", "tags", "owner")
+    }
+    item_extra_tags = list(validated.get("tags") or [])
+    body = build_controlled_notes(
+        objective=str(objective),
+        owner=owner,
+        state=PipelineState.REVIEW,
+        flow=flow,
+        context=reference or "",
+    )
+    # Item-level tags merge with command tags after apply.
+    body = set_tags(body, normalized_tags)
+    if apply_values:
+        body, store_args = apply(body, apply_values)
+    else:
+        store_args = {}
+    merged_tags = list(parse_tags(body))
+    for tag in item_extra_tags:
+        if tag not in merged_tags:
+            merged_tags.append(tag)
+    body = set_tags(body, merged_tags)
+    section_gid = store_args.get("section_gid")
+    due_on = store_args.get("due_on")
+
+    if dry_run:
+        return name, None, None
+
+    try:
+        if parent_gid:
+            task_gid = store.create_subtask(
+                str(parent_gid),
+                name,
+                project_gid=project_id,
+                section_gid=section_gid if isinstance(section_gid, str) else None,
+                body=body,
+                due_on=due_on if isinstance(due_on, str) else None,
+            )
+        else:
+            task_gid = store.create_task(
+                name,
+                project_gid=project_id,
+                section_gid=section_gid if isinstance(section_gid, str) else None,
+                body=body,
+                due_on=due_on if isinstance(due_on, str) else None,
+            )
+    except TaskStoreError as exc:
+        return None, None, str(exc)
+
+    return task_gid, store.get_task(task_gid), None
+
+
 def _already_registered(
     existing: list[dict],
     *,
@@ -267,58 +359,31 @@ def _process_plain_item(
         skipped.append({"text": str(item.get("text", "")), "reason": "empty text"})
         return
 
-    raw_owner = item.get("owner")
-    if raw_owner is None:
-        owner = OwnerType.HUMAN
-    elif raw_owner in (OwnerType.HUMAN.value, OwnerType.AI.value):
-        owner = OwnerType(raw_owner)
-    else:
-        failed.append({"text": text, "error": f"invalid owner: {raw_owner}"})
-        return
-
-    try:
-        due_on = _due_on_value(item)
-    except ValueError as exc:
-        failed.append({"text": text, "error": str(exc)})
-        return
-
     if _already_registered(existing, tags=normalized_tags, text=text) or text in seen_texts:
         skipped.append({"text": text, "reason": "already registered"})
         seen_texts.add(text)
         return
 
-    flow = FLOW_PERSONAL if owner is OwnerType.HUMAN else FLOW_DAG
-    body = build_controlled_notes(
-        objective=text,
-        owner=owner,
-        state=PipelineState.REVIEW,
-        flow=flow,
-        context=reference or "",
+    task_gid, row, err = _create_task_from_item(
+        item,
+        normalized_tags=normalized_tags,
+        existing=existing,
+        store=store,
+        project_id=project_id,
+        reference=reference,
+        dry_run=dry_run,
     )
-    body = set_tags(body, normalized_tags)
-    section = item.get("section")
-    section_gid = section if isinstance(section, str) and section else None
-
+    if err is not None:
+        failed.append({"text": text, "error": err})
+        return
     if dry_run:
-        created.append(text)
+        created.append(str(task_gid))
         seen_texts.add(text)
         return
-
-    try:
-        task_gid = store.create_task(
-            text,
-            project_gid=project_id,
-            section_gid=section_gid,
-            body=body,
-            due_on=due_on,
-        )
-    except TaskStoreError as exc:
-        failed.append({"text": text, "error": str(exc)})
-        return
-
+    assert task_gid is not None and row is not None
     created.append(task_gid)
     seen_texts.add(text)
-    existing.append(store.get_task(task_gid))
+    existing.append(row)
 
 
 def _process_seen_item(
@@ -365,56 +430,29 @@ def _process_seen_item(
             seen_in_call.add(source_id)
             return
 
-        raw_owner = item.get("owner")
-        if raw_owner is None:
-            owner = OwnerType.HUMAN
-        elif raw_owner in (OwnerType.HUMAN.value, OwnerType.AI.value):
-            owner = OwnerType(raw_owner)
-        else:
-            failed.append({"text": text, "error": f"invalid owner: {raw_owner}"})
-            return
-
-        try:
-            due_on = _due_on_value(item)
-        except ValueError as exc:
-            failed.append({"text": text, "error": str(exc)})
-            return
-
         if _already_registered(existing, tags=normalized_tags, text=text):
             skipped.append({"text": text, "reason": "already registered"})
             _record("duplicate", None)
             seen_in_call.add(source_id)
             return
 
-        flow = FLOW_PERSONAL if owner is OwnerType.HUMAN else FLOW_DAG
-        body = build_controlled_notes(
-            objective=text,
-            owner=owner,
-            state=PipelineState.REVIEW,
-            flow=flow,
-            context=reference or "",
+        task_gid, row, err = _create_task_from_item(
+            item,
+            normalized_tags=normalized_tags,
+            existing=existing,
+            store=store,
+            project_id=project_id,
+            reference=reference,
+            dry_run=dry_run,
         )
-        body = set_tags(body, normalized_tags)
-        section = item.get("section")
-        section_gid = section if isinstance(section, str) and section else None
-
+        if err is not None:
+            failed.append({"text": text, "error": err})
+            return
         if dry_run:
-            created.append(text)
+            created.append(str(task_gid))
             seen_in_call.add(source_id)
             return
-
-        try:
-            task_gid = store.create_task(
-                text,
-                project_gid=project_id,
-                section_gid=section_gid,
-                body=body,
-                due_on=due_on,
-            )
-        except TaskStoreError as exc:
-            failed.append({"text": text, "error": str(exc)})
-            return
-
+        assert task_gid is not None and row is not None
         _append_record(
             seen_path,
             source_id=source_id,
@@ -423,7 +461,7 @@ def _process_seen_item(
         )
         created.append(task_gid)
         seen_in_call.add(source_id)
-        existing.append(store.get_task(task_gid))
+        existing.append(row)
 
 
 def register_items(

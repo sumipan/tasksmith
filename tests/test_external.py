@@ -236,6 +236,69 @@ def test_unknown_check_goes_to_review(external_env) -> None:
     assert "design_doc.external_check_unknown" in joined
 
 
+def test_cli_external_add_sets_depends_on_and_tags(tmp_path: Path) -> None:
+    """Refs: #8650 AC8."""
+    from tasksmith import LocalTaskStore
+    from tasksmith.ops import show
+    from tasksmith.runtime import set_task_store
+    from tasksmith.settings import Settings, set_settings
+
+    root = tmp_path / "cli-root"
+    root.mkdir()
+    set_settings(
+        Settings(
+            state_dir=tmp_path / "state",
+            project_id=None,
+            executor_exists=lambda _name: True,
+            timezone="UTC",
+        )
+    )
+    store = LocalTaskStore(root)
+    dep = store.create_task(
+        "dep",
+        project_gid="p",
+        body=new_external_body(
+            objective="dep",
+            check="time",
+            check_at=datetime.now(UTC),
+        ),
+    )
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(WORKTREE / "src")
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "tasksmith",
+            "--root",
+            str(root),
+            "external",
+            "add",
+            "--title",
+            "ext",
+            "--check",
+            "time",
+            "--in",
+            "60",
+            "--depends-on",
+            dep,
+            "--tag",
+            "ext-tag",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+        cwd=WORKTREE,
+    )
+    assert proc.returncode == 0, proc.stderr
+    gid = proc.stdout.strip()
+    set_task_store(store)
+    view = show(gid)
+    assert view["depends_on"] == [dep]
+    assert "ext-tag" in view["tags"]
+
+
 def test_cli_external_add_then_tick_done(external_env, tmp_path: Path) -> None:
     """Refs: #7536 AC7."""
     root = tmp_path / "cli-root"

@@ -402,3 +402,78 @@ def test_register_items_ignores_invalid_source_id_when_seen_is_disabled(tmp_path
     assert len(result.created) == 1
     assert result.failed == []
     assert not ledger.exists()
+
+
+def test_intake_creates_subtask_and_dependency_gates_ready(tmp_path) -> None:
+    """Refs: #8650 AC2."""
+    from tasksmith.body import build_controlled_notes
+    from tasksmith.model import OwnerType, PipelineState
+    from tasksmith.ops import list_tasks, show
+    from tasksmith.reconcile import reconcile
+    from tasksmith.runtime import set_task_store
+    from tasksmith.settings import Settings, set_settings
+    from tasksmith.transition import transition_task
+
+    store = LocalTaskStore(tmp_path)
+    set_task_store(store)
+    set_settings(
+        Settings(
+            state_dir=tmp_path / "state",
+            project_id=None,
+            executor_exists=lambda name: name == "demo",
+        )
+    )
+    parent = store.create_task(
+        "parent",
+        project_gid="p",
+        body=build_controlled_notes(objective="parent", state=PipelineState.REVIEW),
+    )
+    dep_a = store.create_task(
+        "A",
+        project_gid="p",
+        body=build_controlled_notes(
+            objective="A",
+            owner=OwnerType.HUMAN,
+            state=PipelineState.READY,
+            flow="personal",
+        ),
+    )
+    created = register_items(
+        [{"text": "child", "parent": parent}],
+        project_id="p",
+        tags=["t"],
+        store=store,
+    )
+    assert created.failed == []
+    child_gid = created.created[0]
+    parent_view = show(parent)
+    assert any(s["gid"] == child_gid for s in parent_view["subtasks"])
+    assert show(child_gid)["parent"] == parent
+
+    dep_task = register_items(
+        [
+            {
+                "text": "x",
+                "owner": "AI",
+                "executor": "skill:demo",
+                "depends_on": [dep_a],
+                "acceptance": ["done when green", "tests pass"],
+                "deliverables": ["src/patch.py"],
+            }
+        ],
+        project_id="p",
+        tags=["t"],
+        store=store,
+    )
+    task_gid = dep_task.created[0]
+    transition_task(task_gid, state=PipelineState.READY, actor="t", execution_id="t1")
+    before = reconcile("p")
+    assert not any(n.task_gid == task_gid for n in before.ready)
+    assert any(n.task_gid == task_gid for n in before.blocked)
+    from tasksmith.ops import done as ops_done
+
+    ops_done(dep_a)
+    transition_task(task_gid, state=PipelineState.READY, actor="t", execution_id="t2")
+    after = reconcile("p")
+    assert any(n.task_gid == task_gid for n in after.ready)
+    assert any(r["gid"] == child_gid for r in list_tasks(project_id="p"))

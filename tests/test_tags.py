@@ -8,7 +8,7 @@ import pytest
 
 from tasksmith import LocalTaskStore
 from tasksmith.body import build_controlled_notes, parse_meta_field, parse_sections
-from tasksmith.model import PipelineState
+from tasksmith.model import OwnerType, PipelineState
 from tasksmith.tags import parse_tags, set_tags, summarize
 
 
@@ -61,3 +61,29 @@ def test_summarize_finishes_when_all_done(tmp_path) -> None:
     assert by_tag[tag].finished is True
     assert by_tag[tag].finished_at == finished_at
     assert datetime.fromisoformat(by_tag[tag].finished_at.replace("Z", "+00:00"))
+
+
+def test_summarize_rows_carry_due_on_and_owner(tmp_path) -> None:
+    """Refs: #8650 AC7."""
+    store = LocalTaskStore(tmp_path)
+    tag = "t"
+    body = set_tags(
+        build_controlled_notes(
+            objective="1",
+            owner=OwnerType.AI,
+            state=PipelineState.REVIEW,
+            flow="dag",
+        ),
+        [tag],
+    )
+    gid = store.create_task("one", project_gid="p", body=body, due_on="2026-12-01")
+    groups = summarize(store.list_tasks("p"))
+    row = groups[0].open[0]
+    task = store.get_task(gid)
+    assert row["due_on"] == task["due_on"]
+    assert row["owner"] == OwnerType.AI.value
+    store.update_task(gid, completed=True)
+    done_groups = summarize(store.list_tasks("p"))
+    done_row = done_groups[0].done[0]
+    assert done_row["due_on"] == "2026-12-01"
+    assert done_row["owner"] == OwnerType.AI.value

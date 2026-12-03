@@ -108,16 +108,23 @@ def summarize(tasks: list[dict]) -> list[TagGroup]:
         open_rows: list[dict] = []
         done_rows: list[dict] = []
         for row in rows:
+            body = row.get("body") or ""
+            sections = parse_sections(body) if body else None
+            owner = parse_meta_field(sections, "owner") if sections else None
             entry = {
                 "gid": row["gid"],
                 "name": row.get("name", ""),
-                "state": _task_state(row.get("body") or ""),
+                "state": _task_state(body),
+                "due_on": row.get("due_on"),
+                "owner": owner,
             }
             if row.get("completed"):
                 done_entry = {
                     "gid": row["gid"],
                     "name": row.get("name", ""),
                     "completed_at": row.get("completed_at"),
+                    "due_on": row.get("due_on"),
+                    "owner": owner,
                 }
                 done_rows.append(done_entry)
             else:
