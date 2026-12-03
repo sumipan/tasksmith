@@ -1,6 +1,12 @@
 # Changelog
 
+Incompatible changes are recorded under the relevant version heading with a `BREAKING:` prefix on the bullet line.
+
 ## Unreleased
+
+### Changed
+
+- docs: align README with Public API, CLI, settings, and on-disk layout
 
 ## 0.11.1 - 2026-12-02
 
@@ -13,7 +19,7 @@
 
 ### Added
 
-- execution: let hosts register non-skill executor kinds
+- BREAKING: execution: let hosts register non-skill executor kinds (`Settings` gains keyword-only fields; positional `Settings(...)` call sites must switch to keywords)
 
 ## 0.10.5 - 2026-12-01
 
@@ -77,7 +83,7 @@
 
 ### Added
 
-- tasksmith: replace todo with tags, intake, and completed_at
+- BREAKING: tasksmith: replace todo with tags, intake, and completed_at (todo registration removed; use tags and intake APIs instead)
 
 ## 0.7.2 - 2026-11-22
 
