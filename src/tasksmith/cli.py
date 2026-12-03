@@ -159,7 +159,7 @@ def _maybe_install_from_args(
             root,
             routes=routes,
             queue_dir=qd,
-            timezone=args.timezone,
+            timezone=args.timezone or "UTC",
             sections=sections,
         )
     return routes
@@ -258,9 +258,9 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--timezone",
-        default="UTC",
+        default=None,
         type=_parse_timezone,
-        help="IANA timezone name for local-mode Settings (default UTC).",
+        help="IANA timezone name for local-mode Settings (default UTC; requires --root).",
     )
 
     subs = parser.add_subparsers(dest="command", required=True)
@@ -459,7 +459,7 @@ def main(argv: list[str] | None = None) -> int:
 
     root = _resolve_root(args)
     sections_path = getattr(args, "sections_file", None)
-    if root is None and (args.timezone != "UTC" or sections_path is not None):
+    if root is None and (args.timezone is not None or sections_path is not None):
         print(
             "error: --timezone and --sections-file require --root",
             file=sys.stderr,

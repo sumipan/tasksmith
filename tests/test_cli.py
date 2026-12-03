@@ -1170,32 +1170,39 @@ def test_unknown_task_commands_exit_one_with_one_line(tmp_path: Path) -> None:
 def test_each_command_help_lists_only_its_own_arguments() -> None:
     """Refs: #8658 AC1."""
     env = _cli_env()
-    checks = {
-        "reconcile": {"forbidden": ("--title", "--check", "--items")},
-        "external": {"required_subcommand": "add"},
+    # Options owned by exactly the listed commands; must not leak into others.
+    owned = {
+        "--title": {"external add"},
+        "--items": {"intake"},
+        "--message": {"record-human-reply"},
+        "--sections-file": {"tick", "section"},
+        "--check-max": {"external add"},
+        "--meta-digest": {"finish-node"},
+        "--text": {"comment"},
+        "--days": {"metrics"},
     }
-    for cmd, spec in checks.items():
-        if "required_subcommand" in spec:
-            proc = subprocess.run(
-                [sys.executable, "-m", "tasksmith", cmd, spec["required_subcommand"], "--help"],
-                capture_output=True,
-                text=True,
-                check=False,
-                env=env,
-                cwd=WORKTREE,
-            )
-        else:
-            proc = subprocess.run(
-                [sys.executable, "-m", "tasksmith", cmd, "--help"],
-                capture_output=True,
-                text=True,
-                check=False,
-                env=env,
-                cwd=WORKTREE,
-            )
-        assert proc.returncode == 0, proc.stderr
-        for name in spec.get("forbidden", ()):
-            assert name not in proc.stdout
+    commands = [
+        "reconcile", "tick", "section", "adopt", "finish-node", "recover",
+        "request-human", "record-human-reply", "metrics", "intake", "intake-seen",
+        "tags", "external add", "show", "list", "update", "done", "cancel",
+        "reopen", "comment",
+    ]
+    for cmd in commands:
+        proc = subprocess.run(
+            [sys.executable, "-m", "tasksmith", *cmd.split(), "--help"],
+            capture_output=True,
+            text=True,
+            check=False,
+            env=env,
+            cwd=WORKTREE,
+        )
+        assert proc.returncode == 0, (cmd, proc.stderr)
+        tokens = set(re.findall(r"--[a-z][a-z-]*", proc.stdout))
+        for opt, owners in owned.items():
+            if cmd in owners:
+                assert opt in tokens, (cmd, opt)
+            else:
+                assert opt not in tokens, (cmd, opt)
     add_help = subprocess.run(
         [sys.executable, "-m", "tasksmith", "external", "add", "--help"],
         capture_output=True,
@@ -1204,11 +1211,9 @@ def test_each_command_help_lists_only_its_own_arguments() -> None:
         env=env,
         cwd=WORKTREE,
     )
-    assert add_help.returncode == 0, add_help.stderr
-    assert "--check" in add_help.stdout
-    assert "--check-max" in add_help.stdout
-    assert "--items" not in add_help.stdout
-    assert "--max-section" not in add_help.stdout
+    add_tokens = set(re.findall(r"--[a-z][a-z-]*", add_help.stdout))
+    assert {"--check", "--at", "--check-max"} <= add_tokens
+    assert not {"--items", "--max-section", "--max"} & add_tokens
 
 
 def test_foreign_or_extra_arguments_exit_two(tmp_path: Path) -> None:
@@ -1354,6 +1359,7 @@ def test_timezone_and_sections_file_without_root_exit_two(tmp_path: Path) -> Non
     try:
         code_tz = main(["--timezone", "Asia/Tokyo", "reconcile"])
         assert code_tz == 2
+        assert main(["--timezone", "UTC", "reconcile"]) == 2
         code_sec = main(["section", "--sections-file", str(sec)])
         assert code_sec == 2
     finally:
