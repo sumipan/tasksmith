@@ -389,6 +389,7 @@ Adopt store completion flags into pipeline state.
 | Flag | Default |
 |------|---------|
 | `--max-adopt` | `10` |
+| `--project`, `--json`, `--dry-run` | |
 
 Writes: yes (unless `--dry-run`). Exit: `0`, or `1` when adoption errors occur.
 
@@ -417,6 +418,7 @@ Rolling metrics from `state/metrics.jsonl`.
 | Flag | Default |
 |------|---------|
 | `--days` | `7` (>=1) |
+| `--json` | off |
 
 Writes: no. Exit: `0`.
 
@@ -426,11 +428,11 @@ Register tasks from a JSON array (`--items` file, repeatable `--tag`, optional `
 
 ### intake-seen
 
-Query intake seen ledger. `--unseen` (repeatable) lists unseen source IDs; otherwise prints count or JSON `{"count": n}`. Exit: `0`.
+Query intake seen ledger. `--unseen` (repeatable) lists unseen source IDs; otherwise prints the count (with `--json`, `{"count": n}`). Exit: `0`.
 
 ### tags
 
-Summarize tasks by tag. `--finished-since` / `--finished-until` filter finished groups by `finished_at` (timezone-less instants parsed as UTC; `--finished-until` is exclusive: groups with `finished_at >= until` are dropped). Exit: `0`, or `2` on bad instants.
+Summarize tasks by tag. Optional `--project`, `--json`. `--finished-since` / `--finished-until` filter finished groups by `finished_at` (timezone-less instants parsed as UTC; `--finished-until` is exclusive: groups with `finished_at >= until` are dropped). Exit: `0`, or `2` on bad instants.
 
 ### external add
 
@@ -442,7 +444,7 @@ Show one task. Positional: `task_gid`. `--history` (default 5). `--json` emits t
 
 ### list
 
-List tasks with filters (`--status`, `--owner`, `--tag`, `--due-before`, `--sort`). Exit: `0`.
+List tasks with filters (`--project`, `--status`, `--owner`, `--tag`, `--due-before`, `--sort`); `--json` for JSON. Exit: `0`.
 
 ### update
 
