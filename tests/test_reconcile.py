@@ -165,3 +165,54 @@ def test_reconcile_resolves_dependency_outside_listing(orchestration_env) -> Non
             executor_exists=lambda name: name == "demo",
         )
     )
+
+
+def test_overdue_uses_settings_timezone_today(
+    orchestration_env, monkeypatch
+) -> None:
+    """Refs: #8658 AC8."""
+    from datetime import datetime, timezone
+
+    store = orchestration_env
+    today = "2026-12-03"
+    body = build_controlled_notes(
+        objective="due",
+        owner=OwnerType.AI,
+        state=PipelineState.RUNNING,
+        flow="dag",
+        executor="skill:demo",
+    )
+    store.create_task("due task", body=body, due_on=today)
+
+    class _FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            base = datetime(2026, 12, 3, 15, 30, tzinfo=timezone.utc)
+            if tz is None:
+                return base
+            return base.astimezone(tz)
+
+    monkeypatch.setattr("tasksmith.reconcile.datetime", _FixedDatetime)
+    set_settings(
+        Settings(
+            state_dir=store._root.parent / "state",
+            project_id=None,
+            executor_exists=lambda name: name == "demo",
+            timezone="Asia/Tokyo",
+        )
+    )
+    tokyo = reconcile()
+    overdue_tokyo = {n.task_gid for n in tokyo.overdue}
+
+    set_settings(
+        Settings(
+            state_dir=store._root.parent / "state",
+            project_id=None,
+            executor_exists=lambda name: name == "demo",
+            timezone="UTC",
+        )
+    )
+    utc = reconcile()
+    overdue_utc = {n.task_gid for n in utc.overdue}
+    assert overdue_tokyo
+    assert not overdue_utc

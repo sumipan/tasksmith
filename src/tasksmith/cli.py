@@ -5,10 +5,12 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shlex
 import sys
 from dataclasses import asdict
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from tasksmith import ops
 from tasksmith.execution import GhdagExecutor, GhdagThinker, set_executor, set_thinker
@@ -19,11 +21,11 @@ from tasksmith.intake import parse_due_on, register_items, seen_ids, unseen
 from tasksmith.local import LocalTaskStore
 from tasksmith.reconcile import ReconcileResult, reconcile
 from tasksmith.runtime import set_human_channel, set_task_store, task_store
+from tasksmith.sections import SectionsConfig, sections_config_from_mapping
 from tasksmith.settings import Settings, set_settings, settings
 from tasksmith.store import TaskNotFoundError
 from tasksmith.tags import summarize
 from tasksmith.tick import (
-    SectionAssignment,
     adopt_completions,
     aggregate_metrics,
     assign_sections,
@@ -35,6 +37,46 @@ from tasksmith.tick import (
 )
 
 __all__ = ["main"]
+
+_AT_HAS_SECONDS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:")
+
+
+def _parse_timezone(name: str) -> str:
+    try:
+        ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+    return name
+
+
+def _at_least_one(value: str) -> int:
+    iv = int(value)
+    if iv < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return iv
+
+
+def _at_least_zero(value: str) -> int:
+    iv = int(value)
+    if iv < 0:
+        raise argparse.ArgumentTypeError("must be 0 or greater")
+    return iv
+
+
+def _load_sections_file(path: str) -> SectionsConfig:
+    spec = Path(path)
+    if not spec.is_file():
+        raise ValueError(f"sections file not found: {path}")
+    try:
+        raw = json.loads(spec.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(str(exc)) from exc
+    cfg, violations = sections_config_from_mapping(raw)
+    if violations:
+        raise ValueError(violations[0].message)
+    if cfg is None:
+        raise ValueError("invalid sections config")
+    return cfg
 
 
 def _parse_routes(route_args: list[str]) -> list[tuple[str, str]]:
@@ -53,6 +95,8 @@ def _install_root(
     *,
     routes: list[tuple[str, str]],
     queue_dir: Path | None,
+    timezone: str,
+    sections: SectionsConfig | None,
 ) -> None:
     root = root.resolve()
     tasks = root / ".tasks"
@@ -66,13 +110,17 @@ def _install_root(
             project_id=None,
             executor_exists=lambda _name: True,
             request_channel_id=str(tasks),
-            timezone="UTC",
+            timezone=timezone,
+            sections=sections,
         )
     )
     if routes:
         quoted_root = shlex.quote(str(root))
+        tz_flag = ""
+        if timezone != "UTC":
+            tz_flag = f" --timezone {shlex.quote(timezone)}"
         finish_template = (
-            f"python3 -m tasksmith --root {quoted_root} finish-node "
+            f"python3 -m tasksmith --root {quoted_root}{tz_flag} finish-node "
             "${task_id} --result ${queue_dir}/${llm_result_filename} "
             "--meta-digest ${meta_digest}"
         )
@@ -98,12 +146,22 @@ def _resolve_root(args: argparse.Namespace) -> Path | None:
     return Path(raw).resolve() if raw else None
 
 
-def _maybe_install_from_args(args: argparse.Namespace) -> list[tuple[str, str]]:
+def _maybe_install_from_args(
+    args: argparse.Namespace,
+    *,
+    sections: SectionsConfig | None,
+) -> list[tuple[str, str]]:
     routes = _parse_routes(args.route or [])
     root = _resolve_root(args)
     if root is not None:
         qd = Path(args.queue_dir).resolve() if args.queue_dir else None
-        _install_root(root, routes=routes, queue_dir=qd)
+        _install_root(
+            root,
+            routes=routes,
+            queue_dir=qd,
+            timezone=args.timezone,
+            sections=sections,
+        )
     return routes
 
 
@@ -179,135 +237,248 @@ def _format_reconcile_text(result: ReconcileResult) -> str:
     return "\n".join(lines)
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="tasksmith")
-    parser.add_argument("--root", default=None, help="local task store root (or TASKSMITH_ROOT)")
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="tasksmith", allow_abbrev=False)
+    parser.add_argument(
+        "--root",
+        default=None,
+        help="Local task store root (or TASKSMITH_ROOT).",
+    )
     parser.add_argument(
         "--queue-dir",
         default=None,
-        help="ghdag queue directory (default: <root>/jobs)",
+        help="Ghdag queue directory (default: <root>/jobs).",
     )
     parser.add_argument(
         "--route",
         action="append",
         default=None,
-        help="engine[:model] route (repeatable; required for tick / record-human-reply without host wiring)",
+        help="Engine[:model] route (repeatable; required for tick / record-human-reply).",
     )
     parser.add_argument(
-        "command",
-        choices=(
-            "reconcile",
-            "tick",
-            "section",
-            "adopt",
-            "finish-node",
-            "recover",
-            "request-human",
-            "record-human-reply",
-            "metrics",
-            "intake",
-            "intake-seen",
-            "tags",
-            "external",
-            "show",
-            "list",
-            "update",
-            "done",
-            "cancel",
-            "reopen",
-            "comment",
-        ),
+        "--timezone",
+        default="UTC",
+        type=_parse_timezone,
+        help="IANA timezone name for local-mode Settings (default UTC).",
     )
-    parser.add_argument("task_gid", nargs="?", default=None)
-    parser.add_argument("--result", dest="result_path", default=None)
-    parser.add_argument("--meta-digest", dest="meta_digest", default=None)
-    parser.add_argument("--project", dest="project_gid", default=None)
-    parser.add_argument("--json", action="store_true")
-    parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--max", dest="max_running", type=int, default=None)
-    parser.add_argument("--max-human", dest="max_human", type=int, default=3)
-    parser.add_argument("--max-review", dest="max_review", type=int, default=1)
-    parser.add_argument("--max-rollup", dest="max_rollup", type=int, default=5)
-    parser.add_argument("--max-adopt", dest="max_adopt", type=int, default=10)
-    parser.add_argument("--max-section", dest="max_section", type=int, default=5)
-    parser.add_argument("--max-external", dest="max_external", type=int, default=3)
-    parser.add_argument("--title", default=None)
-    parser.add_argument("--check", dest="external_check", default=None)
-    parser.add_argument("--at", dest="at_iso", default=None)
-    parser.add_argument("--in", dest="in_minutes", type=int, default=None)
-    parser.add_argument("--every", dest="check_every", type=int, default=60)
-    parser.add_argument("--window", dest="check_window", default=None)
-    parser.add_argument("--param", action="append", default=[])
-    parser.add_argument("--report-to", dest="report_to", default=None)
-    parser.add_argument("--message", default=None)
-    parser.add_argument("--ref", default=None)
-    parser.add_argument("--items", default=None, help="JSON file of intake items (intake)")
-    parser.add_argument("--reference", default=None, help="reference text for intake (intake)")
-    parser.add_argument("--tag", action="append", default=None, help="tag (intake, list filter, external add)")
-    parser.add_argument(
-        "--depends-on",
-        action="append",
+
+    subs = parser.add_subparsers(dest="command", required=True)
+
+    rec = subs.add_parser("reconcile", allow_abbrev=False, help="Classify incomplete tasks.")
+    rec.add_argument("--project", dest="project_gid", default=None, help="Project GID filter.")
+    rec.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+
+    tick_p = subs.add_parser("tick", allow_abbrev=False, help="Advance the pipeline.")
+    tick_p.add_argument("--project", dest="project_gid", default=None, help="Project GID filter.")
+    tick_p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+    tick_p.add_argument("--dry-run", action="store_true", help="Do not write changes.")
+    tick_p.add_argument("--max", type=_at_least_one, default=None, help="Max concurrent AI runs (>=1).")
+    tick_p.add_argument("--max-human", dest="max_human", type=int, default=3, help="Max human requests.")
+    tick_p.add_argument("--max-review", dest="max_review", type=int, default=1, help="Max review transitions.")
+    tick_p.add_argument("--max-rollup", dest="max_rollup", type=int, default=5, help="Max rollup actions.")
+    tick_p.add_argument("--max-adopt", dest="max_adopt", type=int, default=10, help="Max adoption actions.")
+    tick_p.add_argument(
+        "--max-section",
+        dest="max_section",
+        type=int,
+        default=5,
+        help="Max section assignments per tick.",
+    )
+    tick_p.add_argument(
+        "--max-external",
+        dest="max_external",
+        type=int,
+        default=3,
+        help="Max external probes per tick.",
+    )
+    tick_p.add_argument(
+        "--sections-file",
+        dest="sections_file",
         default=None,
-        dest="depends_on",
-        help="dependency task gid (external add; repeatable)",
+        help="JSON file describing section rules.",
     )
-    parser.add_argument("--set", action="append", default=None, help="field=value (update; repeatable)")
-    parser.add_argument("--add-tag", action="append", default=None, dest="add_tag")
-    parser.add_argument("--remove-tag", action="append", default=None, dest="remove_tag")
-    parser.add_argument("--history", type=int, default=5, help="story count for show")
-    parser.add_argument(
-        "--status",
-        default="open",
-        choices=("open", "done", "all"),
-        help="list filter (list)",
+
+    sec = subs.add_parser("section", allow_abbrev=False, help="Assign section metadata.")
+    sec.add_argument("--project", dest="project_gid", default=None, help="Project GID filter.")
+    sec.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+    sec.add_argument("--dry-run", action="store_true", help="Do not write changes.")
+    sec.add_argument(
+        "--max-section",
+        dest="max_section",
+        type=_at_least_zero,
+        default=200,
+        help="Max section assignments (>=0).",
     )
-    parser.add_argument("--owner", default=None, help="owner filter (list) or field value")
-    parser.add_argument("--due-before", dest="due_before", default=None, help="list filter YYYY-MM-DD")
-    parser.add_argument(
-        "--sort",
-        default="due",
-        choices=("due", "id"),
-        help="list sort order",
+    sec.add_argument(
+        "--sections-file",
+        dest="sections_file",
+        default=None,
+        help="JSON file describing section rules (required with --root).",
     )
-    parser.add_argument("--note", default="", help="note for done/cancel")
-    parser.add_argument("--text", default=None, help="comment text (comment)")
-    parser.add_argument(
+
+    adopt_p = subs.add_parser("adopt", allow_abbrev=False, help="Adopt store completion flags.")
+    adopt_p.add_argument("--project", dest="project_gid", default=None, help="Project GID filter.")
+    adopt_p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+    adopt_p.add_argument("--dry-run", action="store_true", help="Do not write changes.")
+    adopt_p.add_argument("--max-adopt", dest="max_adopt", type=int, default=10, help="Max adoptions.")
+
+    fin = subs.add_parser("finish-node", allow_abbrev=False, help="Apply a job result to a task.")
+    fin.add_argument("task_gid", help="Task GID.")
+    fin.add_argument("--result", dest="result_path", required=True, help="Result file path.")
+    fin.add_argument("--meta-digest", dest="meta_digest", required=True, help="Control meta digest.")
+    fin.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+    fin.add_argument("--dry-run", action="store_true", help="Do not write changes.")
+
+    recov = subs.add_parser("recover", allow_abbrev=False, help="Retry a stuck AI node.")
+    recov.add_argument("task_gid", help="Task GID.")
+    recov.add_argument("--project", dest="project_gid", default=None, help="Project GID filter.")
+    recov.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+    recov.add_argument("--dry-run", action="store_true", help="Do not write changes.")
+
+    rh = subs.add_parser("request-human", allow_abbrev=False, help="Send a human request.")
+    rh.add_argument("task_gid", help="Task GID.")
+    rh.add_argument("--project", dest="project_gid", default=None, help="Project GID filter.")
+    rh.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+    rh.add_argument("--dry-run", action="store_true", help="Do not write changes.")
+
+    rhr = subs.add_parser("record-human-reply", allow_abbrev=False, help="Record a human reply.")
+    rhr.add_argument("task_gid", help="Task GID.")
+    rhr.add_argument("--message", required=True, help="Reply message text.")
+    rhr.add_argument("--ref", required=True, help="Pending request reference.")
+    rhr.add_argument("--project", dest="project_gid", default=None, help="Project GID filter.")
+    rhr.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+    rhr.add_argument("--dry-run", action="store_true", help="Do not write changes.")
+
+    metrics_p = subs.add_parser("metrics", allow_abbrev=False, help="Show rolling metrics.")
+    metrics_p.add_argument(
+        "--days",
+        type=_at_least_one,
+        default=7,
+        help="Number of days to include (>=1).",
+    )
+    metrics_p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+
+    intake_p = subs.add_parser("intake", allow_abbrev=False, help="Register tasks from a JSON file.")
+    intake_p.add_argument("--items", required=True, help="JSON file of intake items.")
+    intake_p.add_argument("--tag", action="append", required=True, dest="tag", help="Tag (repeatable).")
+    intake_p.add_argument("--reference", default=None, help="Reference text for intake.")
+    intake_p.add_argument("--project", dest="project_gid", default=None, help="Project GID.")
+    intake_p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+    intake_p.add_argument("--dry-run", action="store_true", help="Do not write changes.")
+
+    seen_p = subs.add_parser("intake-seen", allow_abbrev=False, help="Query intake seen state.")
+    seen_p.add_argument(
         "--unseen",
         action="append",
         default=None,
         dest="unseen_ids",
-        help="source ID to filter as not yet seen (intake-seen; repeatable)",
+        help="Source IDs to filter as unseen (repeatable).",
     )
-    parser.add_argument("--finished-since", dest="finished_since", default=None)
-    parser.add_argument("--finished-until", dest="finished_until", default=None)
-    parser.add_argument("--days", type=int, default=7)
-    parser.add_argument(
-        "--due",
-        dest="due_on",
-        default=None,
-        help="due date YYYY-MM-DD (update)",
+    seen_p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+
+    tags_p = subs.add_parser("tags", allow_abbrev=False, help="Summarize tasks by tag.")
+    tags_p.add_argument("--project", dest="project_gid", default=None, help="Project GID filter.")
+    tags_p.add_argument("--finished-since", dest="finished_since", default=None, help="Filter ISO instant.")
+    tags_p.add_argument("--finished-until", dest="finished_until", default=None, help="Filter ISO instant.")
+    tags_p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+
+    ext = subs.add_parser("external", allow_abbrev=False, help="External-owner tasks.")
+    ext_sub = ext.add_subparsers(dest="external_command", required=True)
+    add = ext_sub.add_parser("add", allow_abbrev=False, help="Create an EXTERNAL task.")
+    add.add_argument("--title", required=True, help="Task title.")
+    add.add_argument("--check", dest="external_check", required=True, help="Probe name.")
+    at_group = add.add_mutually_exclusive_group(required=True)
+    at_group.add_argument("--at", dest="at_iso", default=None, help="Check at (YYYY-MM-DDTHH:MM).")
+    at_group.add_argument("--in", dest="in_minutes", type=int, default=None, help="Minutes from now.")
+    add.add_argument("--every", dest="check_every", type=int, default=60, help="Check interval minutes.")
+    add.add_argument(
+        "--check-max",
+        dest="check_max",
+        type=_at_least_one,
+        default=5,
+        help="Max check attempts (>=1).",
     )
+    add.add_argument("--window", dest="check_window", default=None, help="Check window HH:MM-HH:MM.")
+    add.add_argument("--param", action="append", default=[], help="Probe param key=value.")
+    add.add_argument("--report-to", dest="report_to", default=None, help="Report destination.")
+    add.add_argument("--depends-on", action="append", default=None, dest="depends_on", help="Dependency gid.")
+    add.add_argument("--tag", action="append", default=None, dest="tag", help="Tag (repeatable).")
+    add.add_argument("--project", dest="project_gid", default=None, help="Project GID.")
+    add.add_argument("--json", action="store_true", help='Emit {"gid": "..."} on stdout.')
+    add.add_argument("--dry-run", action="store_true", help="Do not write changes.")
+
+    show_p = subs.add_parser("show", allow_abbrev=False, help="Show one task.")
+    show_p.add_argument("task_gid", help="Task GID.")
+    show_p.add_argument("--history", type=int, default=5, help="Story count.")
+    show_p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+
+    list_p = subs.add_parser("list", allow_abbrev=False, help="List tasks.")
+    list_p.add_argument("--project", dest="project_gid", default=None, help="Project GID filter.")
+    list_p.add_argument(
+        "--status",
+        default="open",
+        choices=("open", "done", "all"),
+        help="Status filter.",
+    )
+    list_p.add_argument("--owner", default=None, help="Owner filter.")
+    list_p.add_argument("--tag", default=None, help="Tag filter.")
+    list_p.add_argument("--due-before", dest="due_before", default=None, help="Due before YYYY-MM-DD.")
+    list_p.add_argument("--sort", default="due", choices=("due", "id"), help="Sort order.")
+    list_p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+
+    upd = subs.add_parser("update", allow_abbrev=False, help="Patch task fields.")
+    upd.add_argument("task_gid", help="Task GID.")
+    upd.add_argument("--set", action="append", default=None, help="field=value (repeatable).")
+    upd.add_argument("--add-tag", action="append", default=None, dest="add_tag", help="Add tag.")
+    upd.add_argument("--remove-tag", action="append", default=None, dest="remove_tag", help="Remove tag.")
+    upd.add_argument("--due", dest="due_on", default=None, help="Due date YYYY-MM-DD.")
+    upd.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+    upd.add_argument("--dry-run", action="store_true", help="Do not write changes.")
+
+    for name, has_note in (("done", True), ("cancel", True), ("reopen", False)):
+        p = subs.add_parser(name, allow_abbrev=False, help=f"Mark task {name}.")
+        p.add_argument("task_gid", help="Task GID.")
+        if has_note:
+            p.add_argument("--note", default="", help="Note text.")
+        p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+        p.add_argument("--dry-run", action="store_true", help="Do not write changes.")
+
+    com = subs.add_parser("comment", allow_abbrev=False, help="Append a comment.")
+    com.add_argument("task_gid", help="Task GID.")
+    com.add_argument("--text", required=True, help="Comment text.")
+    com.add_argument("--json", action="store_true", help='Emit {"gid": "..."} on stdout.')
+    com.add_argument("--dry-run", action="store_true", help="Do not write changes.")
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = _build_parser()
     args = parser.parse_args(argv)
 
-    if args.command == "section":
-        if args.max_running is None:
-            args.max_running = 200
-        elif args.max_running < 0:
-            parser.error("--max must be 0 or greater")
-    elif args.command == "external":
-        if args.max_running is None:
-            args.max_running = 5
-        elif args.max_running < 1:
-            parser.error("--max must be at least 1")
-    elif args.max_running is None:
-        args.max_running = 1
-
     root = _resolve_root(args)
+    sections_path = getattr(args, "sections_file", None)
+    if root is None and (args.timezone != "UTC" or sections_path is not None):
+        print(
+            "error: --timezone and --sections-file require --root",
+            file=sys.stderr,
+        )
+        return 2
+
+    sections: SectionsConfig | None = None
+    if sections_path is not None:
+        try:
+            sections = _load_sections_file(sections_path)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+
     if root is not None and not root.is_dir():
         print(f"error: root does not exist: {root}", file=sys.stderr)
         return 2
 
-    routes = _maybe_install_from_args(args)
+    routes = _maybe_install_from_args(args, sections=sections)
     if root is None:
         try:
             task_store()
@@ -315,464 +486,456 @@ def main(argv: list[str] | None = None) -> int:
             print("error: --root or TASKSMITH_ROOT is required", file=sys.stderr)
             return 2
 
-    route_err = _require_route(args.command, routes, dry_run=args.dry_run)
+    command = args.command
+    if command == "external":
+        command = "external-add"
+
+    route_err = _require_route(
+        args.command,
+        routes,
+        dry_run=getattr(args, "dry_run", False),
+    )
     if route_err is not None:
         return route_err
 
-    try:
-        if args.command == "metrics":
-            if args.days < 1:
-                print("error: --days must be at least 1", file=sys.stderr)
-                return 1
-            summary = aggregate_metrics(days=args.days)
-            if args.json:
-                print(json.dumps(summary, ensure_ascii=False, indent=2))
-            else:
-                print(format_metrics_text(summary))
-            return 0
+    if command == "section" and root is not None and settings().sections is None:
+        print(
+            "error: section requires --sections-file when using --root",
+            file=sys.stderr,
+        )
+        return 2
 
-        if args.command == "intake":
-            if not args.items or not args.tag:
-                print("error: intake requires --items and at least one --tag", file=sys.stderr)
-                return 2
-            items_path = Path(args.items)
-            if not items_path.is_file():
-                print(f"error: items file not found: {items_path}", file=sys.stderr)
-                return 2
-            try:
-                raw_items = json.loads(items_path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError) as exc:
-                print(f"error: {exc}", file=sys.stderr)
-                return 2
-            if not isinstance(raw_items, list):
-                print("error: items file must contain a JSON array", file=sys.stderr)
-                return 2
-            result = register_items(
-                raw_items,
-                project_id=args.project_gid,
-                tags=args.tag,
-                store=task_store(),
-                reference=args.reference,
-                dry_run=args.dry_run,
-            )
+    try:
+        return _run_command(args, command, routes)
+    except TaskNotFoundError:
+        missing = getattr(args, "task_gid", None) or "?"
+        print(f"error: task not found: {missing}", file=sys.stderr)
+        return 1
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    except Exception as exc:
+        print(f"error: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 1
+
+
+def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str, str]]) -> int:
+    from datetime import datetime, timedelta, timezone
+
+    if command == "metrics":
+        summary = aggregate_metrics(days=args.days)
+        if args.json:
+            print(json.dumps(summary, ensure_ascii=False, indent=2))
+        else:
+            print(format_metrics_text(summary))
+        return 0
+
+    if command == "intake":
+        items_path = Path(args.items)
+        if not items_path.is_file():
+            print(f"error: items file not found: {items_path}", file=sys.stderr)
+            return 2
+        try:
+            raw_items = json.loads(items_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        if not isinstance(raw_items, list):
+            print("error: items file must contain a JSON array", file=sys.stderr)
+            return 2
+        result = register_items(
+            raw_items,
+            project_id=args.project_gid,
+            tags=args.tag,
+            store=task_store(),
+            reference=args.reference,
+            dry_run=args.dry_run,
+        )
+        if args.json:
             payload = asdict(result)
             if args.dry_run:
                 payload["dry_run"] = True
-            print(json.dumps(payload, ensure_ascii=False, indent=2 if args.json else None))
-            return 0 if not result.failed else 1
-
-        if args.command == "show":
-            if not args.task_gid:
-                print("error: show requires task_gid", file=sys.stderr)
-                return 2
-            data = ops.show(args.task_gid, history=args.history)
-            _emit_task_view(data, json_out=args.json)
-            return 0
-
-        if args.command == "list":
-            rows = ops.list_tasks(
-                project_id=args.project_gid,
-                status=args.status,
-                owner=args.owner,
-                tag=(args.tag[0] if args.tag else None),
-                due_before=args.due_before,
-                sort=args.sort,
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+        else:
+            prefix = "dry-run " if args.dry_run else ""
+            print(
+                f"{prefix}created={len(result.created)} "
+                f"skipped={len(result.skipped)} failed={len(result.failed)}"
             )
-            if args.json:
-                print(json.dumps(rows, ensure_ascii=False, indent=2))
-            else:
-                for row in rows:
-                    print(f"{row['gid']} {row.get('state')} {row.get('name')!r}")
-            return 0
+        return 0 if not result.failed else 1
 
-        if args.command == "update":
-            if not args.task_gid:
-                print("error: update requires task_gid", file=sys.stderr)
-                return 2
+    if command == "show":
+        data = ops.show(args.task_gid, history=args.history)
+        _emit_task_view(data, json_out=args.json)
+        return 0
+
+    if command == "list":
+        rows = ops.list_tasks(
+            project_id=args.project_gid,
+            status=args.status,
+            owner=args.owner,
+            tag=args.tag,
+            due_before=args.due_before,
+            sort=args.sort,
+        )
+        if args.json:
+            print(json.dumps(rows, ensure_ascii=False, indent=2))
+        else:
+            for row in rows:
+                print(f"{row['gid']} {row.get('state')} {row.get('name')!r}")
+        return 0
+
+    if command == "update":
+        try:
+            changes = _parse_set_changes(args.set)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        if args.due_on:
             try:
-                changes = _parse_set_changes(args.set)
+                changes["due_on"] = parse_due_on(args.due_on)
             except ValueError as exc:
                 print(f"error: {exc}", file=sys.stderr)
                 return 2
-            if args.due_on:
-                try:
-                    changes["due_on"] = parse_due_on(args.due_on)
-                except ValueError as exc:
-                    print(f"error: {exc}", file=sys.stderr)
-                    return 1
-            if not changes and not args.add_tag and not args.remove_tag:
-                print("error: update requires at least one change", file=sys.stderr)
-                return 2
-            if args.dry_run:
-                if args.json:
-                    print(
-                        json.dumps(
-                            {"dry_run": True, "gid": args.task_gid, "changes": changes},
-                            ensure_ascii=False,
-                        )
-                    )
-                else:
-                    print(f"dry-run: would update task {args.task_gid}")
-                return 0
-            data = ops.update(
-                args.task_gid,
-                changes,
-                add_tags=args.add_tag or (),
-                remove_tags=args.remove_tag or (),
-            )
-            _emit_task_view(data, json_out=args.json)
-            return 0
-
-        if args.command in ("done", "cancel", "reopen"):
-            if not args.task_gid:
-                print(f"error: {args.command} requires task_gid", file=sys.stderr)
-                return 2
-            if args.dry_run:
-                task_store().get_task(args.task_gid)
-                if args.json:
-                    print(
-                        json.dumps(
-                            {"dry_run": True, "gid": args.task_gid, "command": args.command},
-                            ensure_ascii=False,
-                        )
-                    )
-                else:
-                    print(f"dry-run: would {args.command} task {args.task_gid}")
-                return 0
-            if args.command == "done":
-                data = ops.done(args.task_gid, note=args.note or "")
-            elif args.command == "cancel":
-                data = ops.cancel(args.task_gid, note=args.note or "")
-            else:
-                data = ops.reopen(args.task_gid)
-            if args.json:
-                print(json.dumps(data, ensure_ascii=False, indent=2))
-            else:
-                print(f"{data['gid']} {data.get('state')}")
-            return 0
-
-        if args.command == "comment":
-            if not args.task_gid or not args.text:
-                print("error: comment requires task_gid and --text", file=sys.stderr)
-                return 2
-            if args.dry_run:
-                task_store().get_task(args.task_gid)
-                print(f"dry-run: would comment on task {args.task_gid}")
-                return 0
-            ops.comment(args.task_gid, args.text)
-            return 0
-
-        if args.command == "intake-seen":
-            if args.unseen_ids:
-                ids = unseen(args.unseen_ids)
-                if args.json:
-                    print(json.dumps(ids, ensure_ascii=False))
-                else:
-                    for sid in ids:
-                        print(sid)
-            else:
-                count = len(seen_ids())
-                if args.json:
-                    print(json.dumps({"count": count}, ensure_ascii=False))
-                else:
-                    print(count)
-            return 0
-
-        if args.command == "tags":
-            from datetime import datetime, timezone
-
-            groups = summarize(task_store().list_tasks(args.project_gid))
-            if args.finished_since is not None or args.finished_until is not None:
-
-                def _parse_instant(raw: str) -> datetime:
-                    text = raw.strip()
-                    if text.endswith("Z"):
-                        text = f"{text[:-1]}+00:00"
-                    dt = datetime.fromisoformat(text)
-                    if dt.tzinfo is None:
-                        dt = dt.replace(tzinfo=timezone.utc)
-                    return dt
-
-                try:
-                    since = (
-                        _parse_instant(args.finished_since)
-                        if args.finished_since is not None
-                        else None
-                    )
-                    until = (
-                        _parse_instant(args.finished_until)
-                        if args.finished_until is not None
-                        else None
-                    )
-                except ValueError as exc:
-                    print(f"error: {exc}", file=sys.stderr)
-                    return 2
-                filtered: list = []
-                for group in groups:
-                    if not group.finished or group.finished_at is None:
-                        continue
-                    try:
-                        at = _parse_instant(group.finished_at)
-                    except ValueError:
-                        print(f"error: invalid finished_at on tag {group.tag!r}", file=sys.stderr)
-                        return 2
-                    if since is not None and at < since:
-                        continue
-                    if until is not None and at >= until:
-                        continue
-                    filtered.append(group)
-                groups = filtered
-
+        if not changes and not args.add_tag and not args.remove_tag:
+            print("error: update requires at least one change", file=sys.stderr)
+            return 2
+        if args.dry_run:
             if args.json:
                 print(
                     json.dumps(
-                        [asdict(g) for g in groups],
+                        {"dry_run": True, "gid": args.task_gid, "changes": changes},
                         ensure_ascii=False,
-                        indent=2,
                     )
                 )
             else:
-                for group in groups:
-                    print(
-                        f"{group.tag} open={len(group.open)} "
-                        f"done={len(group.done)} finished={group.finished}"
-                    )
+                print(f"dry-run: would update task {args.task_gid}")
             return 0
+        data = ops.update(
+            args.task_gid,
+            changes,
+            add_tags=args.add_tag or (),
+            remove_tags=args.remove_tag or (),
+        )
+        _emit_task_view(data, json_out=args.json)
+        return 0
 
-        if args.command == "external":
-            if args.task_gid != "add":
-                print("error: external requires add", file=sys.stderr)
-                return 2
-            if not args.title or not args.external_check:
-                print("error: external add requires --title and --check", file=sys.stderr)
-                return 2
-            if (args.at_iso is None) == (args.in_minutes is None):
-                print("error: external add requires exactly one of --at or --in", file=sys.stderr)
-                return 2
-            params: dict[str, str] = {}
-            for spec in args.param:
-                if "=" not in spec:
-                    print("error: --param requires key=value", file=sys.stderr)
-                    return 2
-                key, val = spec.split("=", 1)
-                params[key] = val
-            st = settings()
-            from datetime import datetime, timedelta
-            from zoneinfo import ZoneInfo
-
-            tz = ZoneInfo(st.timezone)
-            if args.in_minutes is not None:
-                check_at = datetime.now(tz) + timedelta(minutes=args.in_minutes)
+    if command in ("done", "cancel", "reopen"):
+        if args.dry_run:
+            task_store().get_task(args.task_gid)
+            if args.json:
+                print(
+                    json.dumps(
+                        {"dry_run": True, "gid": args.task_gid, "command": command},
+                        ensure_ascii=False,
+                    )
+                )
             else:
+                print(f"dry-run: would {command} task {args.task_gid}")
+            return 0
+        if command == "done":
+            data = ops.done(args.task_gid, note=args.note or "")
+        elif command == "cancel":
+            data = ops.cancel(args.task_gid, note=args.note or "")
+        else:
+            data = ops.reopen(args.task_gid)
+        if args.json:
+            print(json.dumps(data, ensure_ascii=False, indent=2))
+        else:
+            print(f"{data['gid']} {data.get('state')}")
+        return 0
+
+    if command == "comment":
+        if args.dry_run:
+            task_store().get_task(args.task_gid)
+            if args.json:
+                print(json.dumps({"dry_run": True, "gid": args.task_gid}, ensure_ascii=False))
+            else:
+                print(f"dry-run: would comment on task {args.task_gid}")
+            return 0
+        ops.comment(args.task_gid, args.text)
+        if args.json:
+            print(json.dumps({"gid": args.task_gid}, ensure_ascii=False))
+        return 0
+
+    if command == "intake-seen":
+        if args.unseen_ids:
+            ids = unseen(args.unseen_ids)
+            if args.json:
+                print(json.dumps(ids, ensure_ascii=False))
+            else:
+                for sid in ids:
+                    print(sid)
+        else:
+            count = len(seen_ids())
+            if args.json:
+                print(json.dumps({"count": count}, ensure_ascii=False))
+            else:
+                print(count)
+        return 0
+
+    if command == "tags":
+        groups = summarize(task_store().list_tasks(args.project_gid))
+        if args.finished_since is not None or args.finished_until is not None:
+
+            def _parse_instant(raw: str) -> datetime:
+                text = raw.strip()
+                if text.endswith("Z"):
+                    text = f"{text[:-1]}+00:00"
+                dt = datetime.fromisoformat(text)
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                return dt
+
+            try:
+                since = (
+                    _parse_instant(args.finished_since)
+                    if args.finished_since is not None
+                    else None
+                )
+                until = (
+                    _parse_instant(args.finished_until)
+                    if args.finished_until is not None
+                    else None
+                )
+            except ValueError as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 2
+            filtered: list = []
+            for group in groups:
+                if not group.finished or group.finished_at is None:
+                    continue
                 try:
-                    check_at = parse_check_at(args.at_iso)
-                except ValueError as exc:
-                    print(f"error: {exc}", file=sys.stderr)
+                    at = _parse_instant(group.finished_at)
+                except ValueError:
+                    print(
+                        f"error: invalid finished_at on tag {group.tag!r}",
+                        file=sys.stderr,
+                    )
                     return 2
-            if args.in_minutes is not None and args.in_minutes < 0:
+                if since is not None and at < since:
+                    continue
+                if until is not None and at >= until:
+                    continue
+                filtered.append(group)
+            groups = filtered
+
+        if args.json:
+            print(json.dumps([asdict(g) for g in groups], ensure_ascii=False, indent=2))
+        else:
+            for group in groups:
+                print(
+                    f"{group.tag} open={len(group.open)} "
+                    f"done={len(group.done)} finished={group.finished}"
+                )
+        return 0
+
+    if command == "external-add":
+        if _AT_HAS_SECONDS_RE.match((args.at_iso or "").strip()):
+            print("error: --at must not include seconds", file=sys.stderr)
+            return 2
+        params: dict[str, str] = {}
+        for spec in args.param:
+            if "=" not in spec:
+                print("error: --param requires key=value", file=sys.stderr)
+                return 2
+            key, val = spec.split("=", 1)
+            params[key] = val
+        st = settings()
+        tz = ZoneInfo(st.timezone)
+        if args.in_minutes is not None:
+            if args.in_minutes < 0:
                 print("error: --in must be non-negative", file=sys.stderr)
                 return 2
-            body = new_external_body(
-                objective=args.title,
-                check=args.external_check,
-                check_at=check_at,
-                check_every=args.check_every,
-                check_max=args.max_running,
-                check_window=args.check_window,
-                params=params or None,
-                report_to=args.report_to,
-            )
-            from tasksmith.body import parse_sections
-            from tasksmith.external import external_violations
-
-            ext_secs = parse_sections(body)
-            violations = external_violations(ext_secs) if ext_secs else []
-            if violations:
-                print(f"error: {violations[0].message}", file=sys.stderr)
+            check_at = datetime.now(tz) + timedelta(minutes=args.in_minutes)
+        else:
+            try:
+                check_at = parse_check_at(args.at_iso or "")
+            except ValueError as exc:
+                print(f"error: {exc}", file=sys.stderr)
                 return 2
-            if args.dry_run:
-                if args.json:
-                    print(
-                        json.dumps(
-                            {"dry_run": True, "title": args.title},
-                            ensure_ascii=False,
-                        )
-                    )
-                else:
-                    print(f"dry-run: would create external task {args.title}")
-                return 0
-            from tasksmith.fields import apply, validate
+        body = new_external_body(
+            objective=args.title,
+            check=args.external_check,
+            check_at=check_at,
+            check_every=args.check_every,
+            check_max=args.check_max,
+            check_window=args.check_window,
+            params=params or None,
+            report_to=args.report_to,
+        )
+        from tasksmith.body import parse_sections
+        from tasksmith.external import external_violations
 
-            field_values: dict[str, object] = {}
-            if args.depends_on:
-                field_values["depends_on"] = list(args.depends_on)
-            if args.tag:
-                field_values["tags"] = list(args.tag)
-            if field_values:
-                validated = validate(field_values, for_create=True, store=task_store())
-                body, _store_args = apply(body, validated)
-            gid = task_store().create_task(
-                args.title,
-                body=body,
-                project_gid=args.project_gid,
-            )
+        ext_secs = parse_sections(body)
+        violations = external_violations(ext_secs) if ext_secs else []
+        if violations:
+            print(f"error: {violations[0].message}", file=sys.stderr)
+            return 2
+        if args.dry_run:
+            if args.json:
+                print(json.dumps({"dry_run": True, "title": args.title}, ensure_ascii=False))
+            else:
+                print(f"dry-run: would create external task {args.title}")
+            return 0
+        from tasksmith.fields import apply, validate
+
+        field_values: dict[str, object] = {}
+        if args.depends_on:
+            field_values["depends_on"] = list(args.depends_on)
+        if args.tag:
+            field_values["tags"] = list(args.tag)
+        if field_values:
+            validated = validate(field_values, for_create=True, store=task_store())
+            body, _store_args = apply(body, validated)
+        gid = task_store().create_task(
+            args.title,
+            body=body,
+            project_gid=args.project_gid,
+        )
+        if args.json:
+            print(json.dumps({"gid": gid}, ensure_ascii=False))
+        else:
             print(gid)
-            return 0
+        return 0
 
-        if args.command == "reconcile":
-            result = reconcile(args.project_gid)
-            if args.json:
-                print(json.dumps(result_to_dict(result), ensure_ascii=False, indent=2))
-            else:
-                print(_format_reconcile_text(result))
-            return 0
+    if command == "reconcile":
+        result = reconcile(args.project_gid)
+        if args.json:
+            print(json.dumps(result_to_dict(result), ensure_ascii=False, indent=2))
+        else:
+            print(_format_reconcile_text(result))
+        return 0
 
-        if args.command == "section":
-            rec = reconcile(args.project_gid)
-            config = settings().sections
-            if config is None:
-                print("assign_sections skipped: sections config missing", file=sys.stderr)
-                assignments: list[SectionAssignment] = []
-                warns: list[str] = []
-            else:
-                warns = []
-                assignments = assign_sections(
-                    rec,
-                    config=config,
-                    max_section=args.max_running,
-                    dry_run=args.dry_run,
-                    warnings=warns,
-                )
-            sec_counts = section_counts(assignments)
-            sec_counts["section_unresolved"] = len(rec.section_unresolved)
-            if args.json:
-                section_payload = {
-                    "assignments": [asdict(a) for a in assignments],
-                    "counts": sec_counts,
-                }
-                if args.dry_run:
-                    section_payload["dry_run"] = True
-                print(json.dumps(section_payload, ensure_ascii=False, indent=2))
-            else:
-                for a in assignments:
-                    print(f"{a.task_gid} {a.outcome} {a.section_id or '-'} {a.name}")
-                for w in warns:
-                    print(w)
-            return 0
+    if command == "section":
+        rec = reconcile(args.project_gid)
+        config = settings().sections
+        assert config is not None
+        warns: list[str] = []
+        assignments = assign_sections(
+            rec,
+            config=config,
+            max_section=args.max_section,
+            dry_run=args.dry_run,
+            warnings=warns,
+        )
+        sec_counts = section_counts(assignments)
+        sec_counts["section_unresolved"] = len(rec.section_unresolved)
+        if args.json:
+            section_payload = {
+                "assignments": [asdict(a) for a in assignments],
+                "counts": sec_counts,
+            }
+            if args.dry_run:
+                section_payload["dry_run"] = True
+            print(json.dumps(section_payload, ensure_ascii=False, indent=2))
+        else:
+            for a in assignments:
+                print(f"{a.task_gid} {a.outcome} {a.section_id or '-'} {a.name}")
+            for w in warns:
+                print(w)
+        return 0
 
-        if args.command == "adopt":
-            rec = reconcile(args.project_gid)
-            ar = adopt_completions(rec, max_adopt=args.max_adopt, dry_run=args.dry_run)
-            if args.json:
-                adopt_payload = asdict(ar)
-                if args.dry_run:
-                    adopt_payload["dry_run"] = True
-                print(json.dumps(adopt_payload, ensure_ascii=False, indent=2))
-            else:
-                print(
-                    f"{'dry-run ' if ar.dry_run else ''}adopted={len(ar.adopted)}"
-                    f" reopened={len(ar.reopened)} errors={len(ar.errors)}"
-                )
-            return 0 if not ar.errors else 1
-
-        if args.command == "tick":
-            tr = tick(
-                args.project_gid,
-                dry_run=args.dry_run,
-                max_running=args.max_running,
-                max_human=args.max_human,
-                max_review=args.max_review,
-                max_rollup=args.max_rollup,
-                max_adopt=args.max_adopt,
-                max_section=args.max_section,
-                max_external=args.max_external,
+    if command == "adopt":
+        rec = reconcile(args.project_gid)
+        ar = adopt_completions(rec, max_adopt=args.max_adopt, dry_run=args.dry_run)
+        if args.json:
+            adopt_payload = asdict(ar)
+            if args.dry_run:
+                adopt_payload["dry_run"] = True
+            print(json.dumps(adopt_payload, ensure_ascii=False, indent=2))
+        else:
+            print(
+                f"{'dry-run ' if ar.dry_run else ''}adopted={len(ar.adopted)}"
+                f" reopened={len(ar.reopened)} errors={len(ar.errors)}"
             )
-            if args.json:
-                tick_payload = {
-                    "status": tr.status,
-                    "task_gid": tr.task_gid,
-                    "name": tr.name,
-                    "message": tr.message,
-                    "request_text": tr.request_text,
-                    "reminded_gids": list(tr.reminded_gids),
-                    "counts": tr.counts,
-                    "warnings": list(tr.warnings),
-                }
-                if args.dry_run:
-                    tick_payload["dry_run"] = True
-                print(json.dumps(tick_payload, ensure_ascii=False, indent=2))
-            else:
-                print(tr.message)
-            return 0
+        return 0 if not ar.errors else 1
 
-        if args.command in (
-            "finish-node",
-            "recover",
-            "request-human",
-            "record-human-reply",
-        ) and not args.task_gid:
-            print(f"error: {args.command} requires task_gid", file=sys.stderr)
-            return 1
+    if command == "tick":
+        max_running = args.max if args.max is not None else 1
+        tr = tick(
+            args.project_gid,
+            dry_run=args.dry_run,
+            max_running=max_running,
+            max_human=args.max_human,
+            max_review=args.max_review,
+            max_rollup=args.max_rollup,
+            max_adopt=args.max_adopt,
+            max_section=args.max_section,
+            max_external=args.max_external,
+        )
+        if args.json:
+            tick_payload = {
+                "status": tr.status,
+                "task_gid": tr.task_gid,
+                "name": tr.name,
+                "message": tr.message,
+                "request_text": tr.request_text,
+                "reminded_gids": list(tr.reminded_gids),
+                "counts": tr.counts,
+                "warnings": list(tr.warnings),
+            }
+            if args.dry_run:
+                tick_payload["dry_run"] = True
+            print(json.dumps(tick_payload, ensure_ascii=False, indent=2))
+        else:
+            print(tr.message)
+        return 0
 
-        if args.command == "finish-node":
-            if not args.result_path or not args.meta_digest:
-                print("error: finish-node requires --result and --meta-digest", file=sys.stderr)
-                return 1
-            rr = finish_node(
-                args.task_gid,
-                result_path=Path(args.result_path),
-                meta_digest=args.meta_digest,
-                dry_run=args.dry_run,
+    if command == "finish-node":
+        rr = finish_node(
+            args.task_gid,
+            result_path=Path(args.result_path),
+            meta_digest=args.meta_digest,
+            dry_run=args.dry_run,
+        )
+        if args.json:
+            payload = asdict(rr)
+            if args.dry_run:
+                payload["dry_run"] = True
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+        else:
+            print(f"{rr.status}: {rr.reason} (gid={rr.task_gid})")
+        return 0
+
+    if command == "request-human":
+        hr = request_human(
+            args.task_gid,
+            project_gid=args.project_gid,
+            dry_run=args.dry_run,
+        )
+        if args.json:
+            payload = asdict(hr)
+            if args.dry_run:
+                payload["dry_run"] = True
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+        else:
+            print(hr.request_text)
+        return 0
+
+    if command == "record-human-reply":
+        rr = record_human_reply(
+            args.task_gid,
+            args.message,
+            ref=args.ref,
+            project_gid=args.project_gid,
+            dry_run=args.dry_run,
+        )
+        if args.json:
+            payload = asdict(rr)
+            if args.dry_run:
+                payload["dry_run"] = True
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+        elif args.dry_run:
+            print(
+                f"dry-run: reply not interpreted; would interpret it for the "
+                f"wait {args.ref} of task {args.task_gid}"
             )
-            if args.json:
-                payload = asdict(rr)
-                if args.dry_run:
-                    payload["dry_run"] = True
-                print(json.dumps(payload, ensure_ascii=False, indent=2))
-            else:
-                print(f"{rr.status}: {rr.reason} (gid={rr.task_gid})")
-            return 0
+        else:
+            print(f"{rr.decision} -> {rr.transitioned_to}")
+        return 0
 
-        if args.command == "request-human":
-            hr = request_human(
-                args.task_gid,
-                project_gid=args.project_gid,
-                dry_run=args.dry_run,
-            )
-            if args.json:
-                payload = asdict(hr)
-                if args.dry_run:
-                    payload["dry_run"] = True
-                print(json.dumps(payload, ensure_ascii=False, indent=2))
-            else:
-                print(hr.request_text)
-            return 0
-
-        if args.command == "record-human-reply":
-            if not args.message or not args.ref:
-                print("error: record-human-reply requires --message / --ref", file=sys.stderr)
-                return 1
-            rr = record_human_reply(
-                args.task_gid,
-                args.message,
-                ref=args.ref,
-                project_gid=args.project_gid,
-                dry_run=args.dry_run,
-            )
-            if args.json:
-                payload = asdict(rr)
-                if args.dry_run:
-                    payload["dry_run"] = True
-                print(json.dumps(payload, ensure_ascii=False, indent=2))
-            elif args.dry_run:
-                print(
-                    f"dry-run: reply not interpreted; would interpret it for the "
-                    f"wait {args.ref} of task {args.task_gid}"
-                )
-            else:
-                print(f"{rr.decision} -> {rr.transitioned_to}")
-            return 0
-
+    if command == "recover":
         rec = recover(
             args.task_gid,
             project_gid=args.project_gid,
@@ -792,13 +955,5 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(rec.message, file=sys.stderr)
         return 0 if rec.status == "recovered" else 1
-    except TaskNotFoundError:
-        missing = args.task_gid or "?"
-        print(f"error: task not found: {missing}", file=sys.stderr)
-        return 1
-    except ValueError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 1
-    except Exception as exc:
-        print(f"error: {type(exc).__name__}: {exc}", file=sys.stderr)
-        return 1
+
+    raise RuntimeError(f"unhandled command {command!r}")

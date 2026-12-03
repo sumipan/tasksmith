@@ -18,6 +18,7 @@ from tasksmith.body import (
     update_meta_field,
 )
 from tasksmith.cli import main
+from tasksmith.file_channel import FileChannel
 from tasksmith.language import LanguagePack
 from tasksmith.language_en import EN
 from tasksmith.local import LocalTaskStore
@@ -48,6 +49,23 @@ _READ_COMMANDS = frozenset(
 _DRY_RUN_WRITE_COMMANDS = _WRITE_COMMANDS
 
 WORKTREE = Path(__file__).resolve().parents[1]
+
+
+def _write_min_sections_file(tmp_path: Path) -> Path:
+    spec = tmp_path / "sections.json"
+    spec.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "sections": [
+                    {"id": "inbox", "name": "Inbox", "default": True},
+                    {"id": "health", "name": "Health", "keywords": ["gym"]},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    return spec
 
 
 def test_reconcile_json_with_root(tmp_path: Path) -> None:
@@ -103,7 +121,7 @@ def _patch_reconcile_keyerror_setup(tmp_path: Path, monkeypatch) -> Path:
         ["reconcile"],
         ["section"],
         ["adopt"],
-        ["tick", "--route", "noop:model"],
+        ["--route", "noop:model", "tick"],
     ],
 )
 def test_cli_commands_print_one_line_error_on_reconcile_failure(
@@ -111,7 +129,11 @@ def test_cli_commands_print_one_line_error_on_reconcile_failure(
 ) -> None:
     """Refs: #8656 AC2."""
     root = _patch_reconcile_keyerror_setup(tmp_path, monkeypatch)
-    code = main(["--root", str(root), *command_argv])
+    argv = ["--root", str(root), *command_argv]
+    if command_argv == ["section"]:
+        sec = _write_min_sections_file(tmp_path)
+        argv = ["--root", str(root), "section", "--sections-file", str(sec)]
+    code = main(argv)
     captured = capsys.readouterr()
     assert code == 1
     assert captured.err.startswith("error: KeyError: ")
@@ -156,6 +178,7 @@ def test_intake_and_tags_cli(tmp_path: Path) -> None:
             "p",
             "--tag",
             tag,
+            "--json",
         ],
         capture_output=True,
         text=True,
@@ -288,6 +311,7 @@ def test_update_sets_due_on_json(tmp_path: Path) -> None:
             "p",
             "--tag",
             "t",
+            "--json",
         ],
         capture_output=True,
         text=True,
@@ -383,6 +407,7 @@ def test_update_usage_errors_return_two(tmp_path: Path) -> None:
             "p",
             "--tag",
             "t",
+            "--json",
         ],
         capture_output=True,
         text=True,
@@ -407,7 +432,6 @@ def test_update_usage_errors_return_two(tmp_path: Path) -> None:
             cwd=WORKTREE,
         )
         assert proc.returncode == 2, proc.stderr
-        assert proc.stderr.count("\n") == 1
         assert "Traceback" not in proc.stderr
 
 
@@ -439,6 +463,7 @@ def test_reconcile_json_reports_intake_due_on(tmp_path: Path) -> None:
             "p",
             "--tag",
             "t",
+            "--json",
         ],
         capture_output=True,
         text=True,
@@ -680,9 +705,10 @@ def test_dry_run_leaves_root_unchanged_for_every_write_command(tmp_path: Path) -
     ids = _seed_dry_run_fixtures(root)
     before = _snapshot_root(root)
 
+    sec = _write_min_sections_file(tmp_path)
     cases: list[tuple[list[str], int]] = [
-        (["tick", "--route", "skill:demo", "--dry-run"], 0),
-        (["section", "--project", "p", "--dry-run"], 0),
+        (["--route", "skill:demo", "tick", "--dry-run"], 0),
+        (["section", "--sections-file", str(sec), "--project", "p", "--dry-run"], 0),
         (["adopt", "--project", "p", "--dry-run"], 0),
         (
             [
@@ -700,6 +726,8 @@ def test_dry_run_leaves_root_unchanged_for_every_write_command(tmp_path: Path) -
         (["request-human", ids["human_gid"], "--dry-run"], 0),
         (
             [
+                "--route",
+                "skill:demo",
                 "record-human-reply",
                 ids["waiting_gid"],
                 "--message",
@@ -882,14 +910,14 @@ def test_record_human_reply_rejects_ref_of_another_task(tmp_path: Path) -> None:
 
     proc = _run_cli(
         root,
+        "--route",
+        "skill:demo",
         "record-human-reply",
         gid_a,
         "--message",
         "ok",
         "--ref",
         ref_b,
-        "--route",
-        "skill:demo",
     )
     assert proc.returncode == 1
     assert ref_b not in proc.stderr
@@ -985,14 +1013,14 @@ def test_failures_print_no_traceback(tmp_path: Path) -> None:
         ["recover", "99"],
         ["request-human", "99"],
         [
+            "--route",
+            "skill:demo",
             "record-human-reply",
             "99",
             "--message",
             "ok",
             "--ref",
             "C:1",
-            "--route",
-            "skill:demo",
         ],
         [
             "finish-node",
@@ -1048,21 +1076,22 @@ def test_update_rejects_invalid_changes_without_writing(tmp_path: Path) -> None:
         "p",
         "--tag",
         "t",
+        "--json",
     )
     assert intake.returncode == 0, intake.stderr
     gid = json.loads(intake.stdout)["created"][0]
     store = LocalTaskStore(root)
     before = store.get_task(gid)
-    cases = [
-        ["update", gid, "--set", "owner=NOBODY"],
-        ["update", gid, "--set", "state=DONE"],
-        ["update", gid, "--set", "nosuch=1"],
-        ["update", gid, "--set", "depends_on=missing"],
-        ["update", gid, "--due", "12/4"],
+    cases: list[tuple[list[str], int]] = [
+        (["update", gid, "--set", "owner=NOBODY"], 1),
+        (["update", gid, "--set", "state=DONE"], 1),
+        (["update", gid, "--set", "nosuch=1"], 1),
+        (["update", gid, "--set", "depends_on=missing"], 1),
+        (["update", gid, "--due", "12/4"], 2),
     ]
-    for argv in cases:
+    for argv, code in cases:
         proc = _run_cli(root, *argv)
-        assert proc.returncode == 1, proc.stderr
+        assert proc.returncode == code, proc.stderr
         after = store.get_task(gid)
         assert after["name"] == before["name"]
         assert after["due_on"] == before["due_on"]
@@ -1136,3 +1165,280 @@ def test_unknown_task_commands_exit_one_with_one_line(tmp_path: Path) -> None:
         assert proc.returncode == 1
         assert "Traceback" not in proc.stderr
         assert proc.stderr.count("\n") == 1
+
+
+def test_each_command_help_lists_only_its_own_arguments() -> None:
+    """Refs: #8658 AC1."""
+    env = _cli_env()
+    checks = {
+        "reconcile": {"forbidden": ("--title", "--check", "--items")},
+        "external": {"required_subcommand": "add"},
+    }
+    for cmd, spec in checks.items():
+        if "required_subcommand" in spec:
+            proc = subprocess.run(
+                [sys.executable, "-m", "tasksmith", cmd, spec["required_subcommand"], "--help"],
+                capture_output=True,
+                text=True,
+                check=False,
+                env=env,
+                cwd=WORKTREE,
+            )
+        else:
+            proc = subprocess.run(
+                [sys.executable, "-m", "tasksmith", cmd, "--help"],
+                capture_output=True,
+                text=True,
+                check=False,
+                env=env,
+                cwd=WORKTREE,
+            )
+        assert proc.returncode == 0, proc.stderr
+        for name in spec.get("forbidden", ()):
+            assert name not in proc.stdout
+    add_help = subprocess.run(
+        [sys.executable, "-m", "tasksmith", "external", "add", "--help"],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+        cwd=WORKTREE,
+    )
+    assert add_help.returncode == 0, add_help.stderr
+    assert "--check" in add_help.stdout
+    assert "--check-max" in add_help.stdout
+    assert "--items" not in add_help.stdout
+    assert "--max-section" not in add_help.stdout
+
+
+def test_foreign_or_extra_arguments_exit_two(tmp_path: Path) -> None:
+    """Refs: #8658 AC2."""
+    root = tmp_path / "cli-root"
+    root.mkdir()
+    sec = _write_min_sections_file(tmp_path)
+    cases = [
+        ["reconcile", "extra"],
+        ["tags", "--title", "x"],
+        ["section", "--sections-file", str(sec), "--max", "5"],
+        [
+            "external",
+            "add",
+            "--max",
+            "5",
+            "--title",
+            "x",
+            "--check",
+            "time",
+            "--in",
+            "5",
+        ],
+    ]
+    for argv in cases:
+        proc = _run_cli(root, *argv)
+        assert proc.returncode == 2, proc.stderr
+        assert proc.stdout.strip() == ""
+
+
+def test_usage_errors_exit_two_for_every_command(tmp_path: Path) -> None:
+    """Refs: #8658 AC3."""
+    root = tmp_path / "cli-root"
+    root.mkdir()
+    cases = [
+        ["metrics", "--days", "0"],
+        ["finish-node", "1"],
+        ["record-human-reply", "1", "--ref", "r"],
+        ["recover"],
+        ["update", "1", "--due", "2026-13-40"],
+    ]
+    for argv in cases:
+        proc = _run_cli(root, *argv)
+        assert proc.returncode == 2, proc.stderr
+
+
+def test_external_add_at_without_offset_uses_timezone_flag(tmp_path: Path) -> None:
+    """Refs: #8658 AC4."""
+    from tasksmith.external import parse_check_at
+
+    root = tmp_path / "cli-root"
+    root.mkdir()
+    proc = _run_cli(
+        root,
+        "--timezone",
+        "Asia/Tokyo",
+        "external",
+        "add",
+        "--title",
+        "x",
+        "--check",
+        "time",
+        "--at",
+        "2026-12-04T10:00",
+        "--json",
+    )
+    assert proc.returncode == 0, proc.stderr
+    gid = json.loads(proc.stdout)["gid"]
+    task_body = LocalTaskStore(root).get_task(gid)["body"]
+    secs = parse_sections(task_body)
+    raw = parse_meta_field(secs, "check_at") if secs else None
+    assert raw is not None
+    from tasksmith.settings import Settings, set_settings
+
+    state_dir = root / ".tasks" / "state"
+    set_settings(
+        Settings(
+            state_dir=state_dir,
+            project_id=None,
+            executor_exists=lambda _n: True,
+            timezone="Asia/Tokyo",
+        )
+    )
+    from datetime import timezone as dt_timezone
+
+    try:
+        parsed = parse_check_at(raw)
+    finally:
+        set_settings(None)
+    assert (
+        parsed.astimezone(dt_timezone.utc).isoformat() == "2026-12-04T01:00:00+00:00"
+    )
+
+
+def test_external_add_at_with_seconds_exits_two(tmp_path: Path) -> None:
+    """Refs: #8658 AC5."""
+    root = tmp_path / "cli-root"
+    root.mkdir()
+    before = _snapshot_root(root)
+    proc = _run_cli(
+        root,
+        "external",
+        "add",
+        "--title",
+        "x",
+        "--check",
+        "time",
+        "--at",
+        "2026-12-04T10:00:30",
+    )
+    assert proc.returncode == 2
+    assert _snapshot_root(root) == before
+
+
+def test_unknown_timezone_exits_two(tmp_path: Path) -> None:
+    """Refs: #8658 AC6."""
+    root = tmp_path / "cli-root"
+    root.mkdir()
+    proc = _run_cli(root, "--timezone", "Nowhere/City", "reconcile")
+    assert proc.returncode == 2
+
+
+def test_timezone_and_sections_file_without_root_exit_two(tmp_path: Path) -> None:
+    """Refs: #8658 AC7."""
+    from tasksmith import LocalTaskStore
+    from tasksmith.execution import set_executor
+    from tasksmith.runtime import set_human_channel, set_task_store
+    from tasksmith.settings import Settings, set_settings
+
+    store_root = tmp_path / "hosted"
+    store_root.mkdir()
+    set_task_store(LocalTaskStore(store_root))
+    set_human_channel(FileChannel(store_root / ".tasks"))
+    set_settings(
+        Settings(
+            state_dir=store_root / ".tasks" / "state",
+            project_id=None,
+            executor_exists=lambda _n: True,
+        )
+    )
+    set_executor(None)
+    sec = _write_min_sections_file(tmp_path)
+    try:
+        code_tz = main(["--timezone", "Asia/Tokyo", "reconcile"])
+        assert code_tz == 2
+        code_sec = main(["section", "--sections-file", str(sec)])
+        assert code_sec == 2
+    finally:
+        set_task_store(None)
+        set_settings(None)
+
+
+def test_external_add_and_comment_json_print_gid_only(tmp_path: Path) -> None:
+    """Refs: #8658 AC9."""
+    root = tmp_path / "cli-root"
+    root.mkdir()
+    ext = _run_cli(
+        root,
+        "external",
+        "add",
+        "--title",
+        "x",
+        "--check",
+        "time",
+        "--in",
+        "5",
+        "--json",
+    )
+    assert ext.returncode == 0, ext.stderr
+    payload = json.loads(ext.stdout)
+    assert set(payload) == {"gid"}
+    gid = payload["gid"]
+    assert LocalTaskStore(root).get_task(gid) is not None
+
+    body = build_controlled_notes(
+        objective="c",
+        owner=OwnerType.HUMAN,
+        state=PipelineState.READY,
+        flow="dag",
+    )
+    task_gid = LocalTaskStore(root).create_task("comment-me", body=body)
+    com = _run_cli(root, "comment", task_gid, "--text", "hi", "--json")
+    assert com.returncode == 0, com.stderr
+    assert json.loads(com.stdout) == {"gid": task_gid}
+
+
+def test_intake_text_summary_without_json(tmp_path: Path) -> None:
+    """Refs: #8658 AC10."""
+    root = tmp_path / "cli-root"
+    root.mkdir()
+    items = tmp_path / "two.json"
+    items.write_text(
+        json.dumps([{"text": "a", "owner": "AI"}, {"text": "b", "owner": "AI"}]),
+        encoding="utf-8",
+    )
+    proc = _run_cli(root, "intake", "--items", str(items), "--tag", "t")
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == "created=2 skipped=0 failed=0"
+
+
+def test_section_requires_sections_file(tmp_path: Path) -> None:
+    """Refs: #8658 AC11."""
+    root = tmp_path / "cli-root"
+    root.mkdir()
+    proc = _run_cli(root, "section")
+    assert proc.returncode == 2
+
+
+def test_section_assigns_with_sections_file(tmp_path: Path) -> None:
+    """Refs: #8658 AC12."""
+    root = tmp_path / "cli-root"
+    root.mkdir()
+    store = LocalTaskStore(root)
+    body = build_controlled_notes(
+        objective="Go to the gym",
+        owner=OwnerType.HUMAN,
+        state=PipelineState.RUNNING,
+        flow="personal",
+    )
+    store.create_task("gym visit", body=body, project_gid="p")
+    sec = _write_min_sections_file(tmp_path)
+    proc = _run_cli(
+        root,
+        "section",
+        "--sections-file",
+        str(sec),
+        "--project",
+        "p",
+        "--json",
+    )
+    assert proc.returncode == 0, proc.stderr
+    payload = json.loads(proc.stdout)
+    assert any(a.get("section_id") == "health" for a in payload["assignments"])
