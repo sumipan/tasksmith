@@ -75,11 +75,15 @@ No `console_scripts` entry; invoke as `python -m tasksmith [--root DIR] [--queue
 - `python -m tasksmith request-human` — Send a human request (`task_gid`).
 - `python -m tasksmith record-human-reply` — Record a human reply (`task_gid --message TEXT --ref REF`). Requires `--route`.
 - `python -m tasksmith metrics` — Rolling metrics (`--days`, default 7).
-- `python -m tasksmith intake` — Register tasks from a JSON item file (`--items`, `--tag`, optional `--reference`; items may include optional `due_on` YYYY-MM-DD).
-- `python -m tasksmith update <task_gid> --due <YYYY-MM-DD>` — Set a task due date (`--json` optional).
+- `python -m tasksmith intake` — Register tasks from a JSON item file (`--items`, `--tag`, optional `--reference`; items accept unified field keys).
+- `python -m tasksmith show <task_gid>` — Show one task (`--history`, `--json`).
+- `python -m tasksmith list` — List tasks (`--status`, `--owner`, `--tag`, `--due-before`, `--sort`, `--json`).
+- `python -m tasksmith update <task_gid>` — Patch task fields (`--set field=value`, `--add-tag`, `--remove-tag`, `--due`, `--json`).
+- `python -m tasksmith done <task_gid>` / `cancel <task_gid>` / `reopen <task_gid>` — Lifecycle transitions (`--note` on done/cancel).
+- `python -m tasksmith comment <task_gid> --text TEXT` — Append a comment.
 - `python -m tasksmith intake-seen` — Filter items against seen source ids (`--unseen` repeatable).
 - `python -m tasksmith tags` — Summarize tasks by tag (`--json` optional).
-- `python -m tasksmith external` — Subcommand `external add` to create an EXTERNAL task (`--title`, `--check`, `--at` or `--in`).
+- `python -m tasksmith external add` — Create an EXTERNAL task (`--title`, `--check`, `--at` or `--in`, optional `--depends-on`, `--tag`).
 
 ## Optional
 

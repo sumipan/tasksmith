@@ -10,6 +10,7 @@ import sys
 from dataclasses import asdict
 from pathlib import Path
 
+from tasksmith import ops
 from tasksmith.execution import GhdagExecutor, GhdagThinker, set_executor, set_thinker
 from tasksmith.external import new_external_body, parse_check_at
 from tasksmith.file_channel import FileChannel
@@ -133,6 +134,29 @@ def _require_route(
     return None
 
 
+def _parse_set_changes(set_specs: list[str] | None) -> dict[str, object]:
+    changes: dict[str, object] = {}
+    for spec in set_specs or []:
+        if "=" not in spec:
+            raise ValueError("--set requires field=value")
+        key, raw = spec.split("=", 1)
+        key = key.strip()
+        if key == "tags":
+            raise ValueError("tags cannot be set directly; use --add-tag / --remove-tag")
+        if key == "depends_on":
+            changes[key] = [p.strip() for p in raw.split(",") if p.strip()]
+        else:
+            changes[key] = raw
+    return changes
+
+
+def _emit_task_view(data: dict, *, json_out: bool) -> None:
+    if json_out:
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+    else:
+        print(f"{data['gid']} {data.get('state')} {data.get('name')!r}")
+
+
 def result_to_dict(result: ReconcileResult) -> dict:
     d = asdict(result)
     d.pop("section_notes", None)
@@ -185,7 +209,13 @@ def main(argv: list[str] | None = None) -> int:
             "intake-seen",
             "tags",
             "external",
+            "show",
+            "list",
             "update",
+            "done",
+            "cancel",
+            "reopen",
+            "comment",
         ),
     )
     parser.add_argument("task_gid", nargs="?", default=None)
@@ -213,7 +243,34 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ref", default=None)
     parser.add_argument("--items", default=None, help="JSON file of intake items (intake)")
     parser.add_argument("--reference", default=None, help="reference text for intake (intake)")
-    parser.add_argument("--tag", action="append", default=None, help="tag name (intake; repeatable)")
+    parser.add_argument("--tag", action="append", default=None, help="tag (intake, list filter, external add)")
+    parser.add_argument(
+        "--depends-on",
+        action="append",
+        default=None,
+        dest="depends_on",
+        help="dependency task gid (external add; repeatable)",
+    )
+    parser.add_argument("--set", action="append", default=None, help="field=value (update; repeatable)")
+    parser.add_argument("--add-tag", action="append", default=None, dest="add_tag")
+    parser.add_argument("--remove-tag", action="append", default=None, dest="remove_tag")
+    parser.add_argument("--history", type=int, default=5, help="story count for show")
+    parser.add_argument(
+        "--status",
+        default="open",
+        choices=("open", "done", "all"),
+        help="list filter (list)",
+    )
+    parser.add_argument("--owner", default=None, help="owner filter (list) or field value")
+    parser.add_argument("--due-before", dest="due_before", default=None, help="list filter YYYY-MM-DD")
+    parser.add_argument(
+        "--sort",
+        default="due",
+        choices=("due", "id"),
+        help="list sort order",
+    )
+    parser.add_argument("--note", default="", help="note for done/cancel")
+    parser.add_argument("--text", default=None, help="comment text (comment)")
     parser.add_argument(
         "--unseen",
         action="append",
@@ -304,31 +361,105 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(payload, ensure_ascii=False, indent=2 if args.json else None))
             return 0 if not result.failed else 1
 
+        if args.command == "show":
+            if not args.task_gid:
+                print("error: show requires task_gid", file=sys.stderr)
+                return 2
+            data = ops.show(args.task_gid, history=args.history)
+            _emit_task_view(data, json_out=args.json)
+            return 0
+
+        if args.command == "list":
+            rows = ops.list_tasks(
+                project_id=args.project_gid,
+                status=args.status,
+                owner=args.owner,
+                tag=(args.tag[0] if args.tag else None),
+                due_before=args.due_before,
+                sort=args.sort,
+            )
+            if args.json:
+                print(json.dumps(rows, ensure_ascii=False, indent=2))
+            else:
+                for row in rows:
+                    print(f"{row['gid']} {row.get('state')} {row.get('name')!r}")
+            return 0
+
         if args.command == "update":
-            if not args.task_gid or not args.due_on:
-                print("error: update requires task_gid and --due YYYY-MM-DD", file=sys.stderr)
+            if not args.task_gid:
+                print("error: update requires task_gid", file=sys.stderr)
                 return 2
             try:
-                due = parse_due_on(args.due_on)
+                changes = _parse_set_changes(args.set)
             except ValueError as exc:
                 print(f"error: {exc}", file=sys.stderr)
                 return 2
-            try:
+            if args.due_on:
+                try:
+                    changes["due_on"] = parse_due_on(args.due_on)
+                except ValueError as exc:
+                    print(f"error: {exc}", file=sys.stderr)
+                    return 1
+            if not changes and not args.add_tag and not args.remove_tag:
+                print("error: update requires at least one change", file=sys.stderr)
+                return 2
+            if args.dry_run:
+                if args.json:
+                    print(
+                        json.dumps(
+                            {"dry_run": True, "gid": args.task_gid, "changes": changes},
+                            ensure_ascii=False,
+                        )
+                    )
+                else:
+                    print(f"dry-run: would update task {args.task_gid}")
+                return 0
+            data = ops.update(
+                args.task_gid,
+                changes,
+                add_tags=args.add_tag or (),
+                remove_tags=args.remove_tag or (),
+            )
+            _emit_task_view(data, json_out=args.json)
+            return 0
+
+        if args.command in ("done", "cancel", "reopen"):
+            if not args.task_gid:
+                print(f"error: {args.command} requires task_gid", file=sys.stderr)
+                return 2
+            if args.dry_run:
                 task_store().get_task(args.task_gid)
-            except TaskNotFoundError:
-                print(f"error: task not found: {args.task_gid}", file=sys.stderr)
-                return 1
-            if not args.dry_run:
-                task_store().update_task(args.task_gid, due_on=due)
-            if args.json:
-                update_payload: dict[str, object] = {"gid": args.task_gid, "due_on": due}
-                if args.dry_run:
-                    update_payload["dry_run"] = True
-                print(json.dumps(update_payload, ensure_ascii=False))
-            elif args.dry_run:
-                print(f"dry-run: would set due {due} on task {args.task_gid}")
+                if args.json:
+                    print(
+                        json.dumps(
+                            {"dry_run": True, "gid": args.task_gid, "command": args.command},
+                            ensure_ascii=False,
+                        )
+                    )
+                else:
+                    print(f"dry-run: would {args.command} task {args.task_gid}")
+                return 0
+            if args.command == "done":
+                data = ops.done(args.task_gid, note=args.note or "")
+            elif args.command == "cancel":
+                data = ops.cancel(args.task_gid, note=args.note or "")
             else:
-                print(f"{args.task_gid} {due}")
+                data = ops.reopen(args.task_gid)
+            if args.json:
+                print(json.dumps(data, ensure_ascii=False, indent=2))
+            else:
+                print(f"{data['gid']} {data.get('state')}")
+            return 0
+
+        if args.command == "comment":
+            if not args.task_gid or not args.text:
+                print("error: comment requires task_gid and --text", file=sys.stderr)
+                return 2
+            if args.dry_run:
+                task_store().get_task(args.task_gid)
+                print(f"dry-run: would comment on task {args.task_gid}")
+                return 0
+            ops.comment(args.task_gid, args.text)
             return 0
 
         if args.command == "intake-seen":
@@ -470,6 +601,16 @@ def main(argv: list[str] | None = None) -> int:
                 else:
                     print(f"dry-run: would create external task {args.title}")
                 return 0
+            from tasksmith.fields import apply, validate
+
+            field_values: dict[str, object] = {}
+            if args.depends_on:
+                field_values["depends_on"] = list(args.depends_on)
+            if args.tag:
+                field_values["tags"] = list(args.tag)
+            if field_values:
+                validated = validate(field_values, for_create=True, store=task_store())
+                body, _store_args = apply(body, validated)
             gid = task_store().create_task(
                 args.title,
                 body=body,
@@ -654,6 +795,9 @@ def main(argv: list[str] | None = None) -> int:
     except TaskNotFoundError:
         missing = args.task_gid or "?"
         print(f"error: task not found: {missing}", file=sys.stderr)
+        return 1
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
         return 1
     except Exception as exc:
         print(f"error: {type(exc).__name__}: {exc}", file=sys.stderr)

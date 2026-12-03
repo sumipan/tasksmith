@@ -11,12 +11,18 @@ from pathlib import Path
 
 import pytest
 
-from tasksmith.body import build_controlled_notes, parse_meta_field, parse_sections
+from tasksmith.body import (
+    build_controlled_notes,
+    parse_meta_field,
+    parse_sections,
+    update_meta_field,
+)
 from tasksmith.cli import main
 from tasksmith.language import LanguagePack
 from tasksmith.language_en import EN
 from tasksmith.local import LocalTaskStore
 from tasksmith.model import OwnerType, PipelineState
+from tasksmith.tags import set_tags
 
 _WRITE_COMMANDS = frozenset(
     {
@@ -30,9 +36,15 @@ _WRITE_COMMANDS = frozenset(
         "intake",
         "external",
         "update",
+        "done",
+        "cancel",
+        "reopen",
+        "comment",
     }
 )
-_READ_COMMANDS = frozenset({"reconcile", "tags", "metrics", "intake-seen"})
+_READ_COMMANDS = frozenset(
+    {"reconcile", "tags", "metrics", "intake-seen", "show", "list"}
+)
 _DRY_RUN_WRITE_COMMANDS = _WRITE_COMMANDS
 
 WORKTREE = Path(__file__).resolve().parents[1]
@@ -311,7 +323,9 @@ def test_update_sets_due_on_json(tmp_path: Path) -> None:
         cwd=WORKTREE,
     )
     assert update.returncode == 0, update.stderr
-    assert json.loads(update.stdout) == {"gid": gid, "due_on": "2026-12-04"}
+    payload = json.loads(update.stdout)
+    assert payload["due_on"] == "2026-12-04"
+    assert payload["gid"] == gid
     after = store.get_task(gid)
     assert after["due_on"] == "2026-12-04"
     assert after["body"] == before_body
@@ -380,7 +394,6 @@ def test_update_usage_errors_return_two(tmp_path: Path) -> None:
     gid = json.loads(intake.stdout)["created"][0]
 
     cases = [
-        ["update", gid, "--due", "12/4"],
         ["update", gid],
         ["update", "--due", "2026-12-04"],
     ]
@@ -725,6 +738,10 @@ def test_dry_run_leaves_root_unchanged_for_every_write_command(tmp_path: Path) -
             0,
         ),
         (["update", ids["review_gid"], "--due", "2030-01-01", "--dry-run"], 0),
+        (["done", ids["human_gid"], "--dry-run"], 0),
+        (["cancel", ids["review_gid"], "--dry-run"], 0),
+        (["reopen", ids["blocked_gid"], "--dry-run"], 0),
+        (["comment", ids["review_gid"], "--text", "x", "--dry-run"], 0),
     ]
     (tmp_path / "one.json").write_text(
         json.dumps(
@@ -1014,3 +1031,108 @@ def test_failures_print_no_traceback(tmp_path: Path) -> None:
     )
     assert bad_finish.returncode == 1
     assert "Traceback" not in bad_finish.stderr
+
+
+def test_update_rejects_invalid_changes_without_writing(tmp_path: Path) -> None:
+    """Refs: #8650 AC5."""
+    root = tmp_path / "cli-root"
+    root.mkdir()
+    items = tmp_path / "items.json"
+    items.write_text(json.dumps([{"text": "base"}]), encoding="utf-8")
+    intake = _run_cli(
+        root,
+        "intake",
+        "--items",
+        str(items),
+        "--project",
+        "p",
+        "--tag",
+        "t",
+    )
+    assert intake.returncode == 0, intake.stderr
+    gid = json.loads(intake.stdout)["created"][0]
+    store = LocalTaskStore(root)
+    before = store.get_task(gid)
+    cases = [
+        ["update", gid, "--set", "owner=NOBODY"],
+        ["update", gid, "--set", "state=DONE"],
+        ["update", gid, "--set", "nosuch=1"],
+        ["update", gid, "--set", "depends_on=missing"],
+        ["update", gid, "--due", "12/4"],
+    ]
+    for argv in cases:
+        proc = _run_cli(root, *argv)
+        assert proc.returncode == 1, proc.stderr
+        after = store.get_task(gid)
+        assert after["name"] == before["name"]
+        assert after["due_on"] == before["due_on"]
+        assert after["body"] == before["body"]
+
+
+def test_list_sorts_by_due_and_filters(tmp_path: Path) -> None:
+    """Refs: #8650 AC6."""
+    root = tmp_path / "cli-root"
+    root.mkdir()
+    store = LocalTaskStore(root)
+    for name, due in [
+        ("late", "2026-12-10"),
+        ("early", "2026-12-05"),
+        ("nodue", None),
+    ]:
+        body = build_controlled_notes(
+            objective=name,
+            owner=OwnerType.HUMAN,
+            state=PipelineState.REVIEW,
+            flow="personal",
+        )
+        store.create_task(name, project_gid="p", body=body, due_on=due)
+    proc = _run_cli(root, "list", "--project", "p", "--sort", "due", "--json")
+    assert proc.returncode == 0, proc.stderr
+    gids = [row["gid"] for row in json.loads(proc.stdout)]
+    names = [store.get_task(g)["name"] for g in gids]
+    assert names.index("early") < names.index("late") < names.index("nodue")
+    filtered = _run_cli(root, "list", "--project", "p", "--due-before", "2026-12-08", "--json")
+    assert filtered.returncode == 0
+    only = json.loads(filtered.stdout)
+    assert len(only) == 1
+    assert store.get_task(only[0]["gid"])["name"] == "early"
+
+    gids_by_name = {store.get_task(g)["name"]: g for g in gids}
+    store.update_task(
+        gids_by_name["late"],
+        body=set_tags(
+            update_meta_field(
+                update_meta_field(store.get_task(gids_by_name["late"])["body"], "owner", "AI"),
+                "flow",
+                "dag",
+            ),
+            ["t"],
+        ),
+    )
+    store.update_task(gids_by_name["nodue"], completed=True)
+
+    def _names(*argv: str) -> list[str]:
+        proc = _run_cli(root, "list", "--project", "p", "--json", *argv)
+        assert proc.returncode == 0, proc.stderr
+        return [row["name"] for row in json.loads(proc.stdout)]
+
+    assert _names("--owner", "AI") == ["late"]
+    assert _names("--tag", "t") == ["late"]
+    assert _names("--status", "done") == ["nodue"]
+
+
+def test_unknown_task_commands_exit_one_with_one_line(tmp_path: Path) -> None:
+    """Refs: #8650 AC9."""
+    root = tmp_path / "cli-root"
+    root.mkdir()
+    cases = [
+        ["show", "missing"],
+        ["update", "missing", "--set", "name=x"],
+        ["done", "missing"],
+        ["comment", "missing", "--text", "x"],
+    ]
+    for argv in cases:
+        proc = _run_cli(root, *argv)
+        assert proc.returncode == 1
+        assert "Traceback" not in proc.stderr
+        assert proc.stderr.count("\n") == 1

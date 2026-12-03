@@ -1,0 +1,268 @@
+"""CLI-facing task operations built on the unified field table."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Mapping, Sequence
+
+from tasksmith.body import parse_meta_field, parse_sections
+from tasksmith.fields import apply, read, validate
+from tasksmith.model import PipelineState
+from tasksmith.runtime import task_store
+from tasksmith.tags import parse_tags, set_tags
+from tasksmith.transition import transition_task
+
+__all__ = [
+    "cancel",
+    "comment",
+    "done",
+    "list_tasks",
+    "reopen",
+    "show",
+    "update",
+]
+
+
+def _gid_key(gid: str) -> tuple[int, str]:
+    try:
+        return (int(gid), gid)
+    except ValueError:
+        return (0, gid)
+
+
+def _flatten_tasks(rows: list[dict]) -> list[dict]:
+    out: list[dict] = []
+    seen: set[str] = set()
+    for row in rows:
+        gid = str(row.get("gid") or "")
+        if gid and gid not in seen:
+            seen.add(gid)
+            out.append(row)
+        for sub in row.get("subtasks") or []:
+            sgid = str(sub.get("gid") or "")
+            if sgid and sgid not in seen:
+                seen.add(sgid)
+                out.append(sub)
+    return out
+
+
+def _task_state(task: dict) -> str | None:
+    body = task.get("body") or ""
+    sections = parse_sections(body)
+    if sections is None:
+        return None
+    return parse_meta_field(sections, "state")
+
+
+def _list_row(task: dict) -> dict:
+    body = task.get("body") or ""
+    sections = parse_sections(body) if body else None
+    parent = task.get("parent")
+    parent_gid = parent.get("gid") if isinstance(parent, dict) else None
+    return {
+        "gid": task["gid"],
+        "name": task.get("name", ""),
+        "state": _task_state(task),
+        "owner": parse_meta_field(sections, "owner") if sections else None,
+        "due_on": task.get("due_on"),
+        "start_on": read(task).get("start_on"),
+        "tags": parse_tags(body),
+        "section": task.get("section_gid"),
+        "parent": parent_gid,
+    }
+
+
+def show(task_gid: str, *, history: int = 5) -> dict:
+    store = task_store()
+    task = store.get_task(task_gid)
+    fields = read(task)
+    stories = store.get_task_stories(task_gid)
+    tail = stories[-history:] if history > 0 else []
+    history_rows = [
+        {
+            "created_at": s.get("created_at"),
+            "text": s.get("text", ""),
+        }
+        for s in tail
+    ]
+    subtasks = []
+    for child in task.get("subtasks") or []:
+        subtasks.append(
+            {
+                "gid": child["gid"],
+                "name": child.get("name", ""),
+                "state": _task_state(child),
+            }
+        )
+    return {
+        **fields,
+        "gid": task_gid,
+        "state": _task_state(task),
+        "completed": bool(task.get("completed")),
+        "completed_at": task.get("completed_at"),
+        "permalink_url": task.get("permalink_url", ""),
+        "subtasks": subtasks,
+        "history": history_rows,
+    }
+
+
+def list_tasks(
+    *,
+    project_id: str | None = None,
+    status: str = "open",
+    owner: str | None = None,
+    tag: str | None = None,
+    due_before: str | None = None,
+    sort: str = "due",
+) -> list[dict]:
+    if status not in ("open", "done", "all"):
+        raise ValueError(f"invalid status: {status!r}")
+    if sort not in ("due", "id"):
+        raise ValueError(f"invalid sort: {sort!r}")
+    store = task_store()
+    rows = _flatten_tasks(store.list_tasks(project_id))
+    filtered: list[dict] = []
+    for row in rows:
+        completed = bool(row.get("completed"))
+        if status == "open" and completed:
+            continue
+        if status == "done" and not completed:
+            continue
+        if owner is not None:
+            body = row.get("body") or ""
+            sections = parse_sections(body)
+            row_owner = parse_meta_field(sections, "owner") if sections else None
+            if row_owner != owner:
+                continue
+        if tag is not None:
+            if tag not in parse_tags(row.get("body")):
+                continue
+        if due_before is not None:
+            due = row.get("due_on")
+            if not due or due >= due_before:
+                continue
+        filtered.append(_list_row(row))
+
+    if sort == "id":
+        filtered.sort(key=lambda r: _gid_key(str(r["gid"])))
+    else:
+        filtered.sort(
+            key=lambda r: (
+                0 if r.get("due_on") else 1,
+                r.get("due_on") or "",
+                _gid_key(str(r["gid"])),
+            )
+        )
+    return filtered
+
+
+def update(
+    task_gid: str,
+    changes: Mapping[str, object],
+    *,
+    add_tags: Sequence[str] = (),
+    remove_tags: Sequence[str] = (),
+) -> dict:
+    if not changes and not add_tags and not remove_tags:
+        raise ValueError("no changes specified")
+    store = task_store()
+    before = store.get_task(task_gid)
+    normalized = validate(dict(changes), for_create=False, store=store)
+    body = before.get("body") or ""
+    if not body:
+        raise ValueError("task has no body")
+    new_body, store_args = apply(body, normalized)
+    if add_tags or remove_tags:
+        current = parse_tags(new_body)
+        remove_set = {t.strip() for t in remove_tags if t and str(t).strip()}
+        kept = [t for t in current if t not in remove_set]
+        for raw in add_tags:
+            name = str(raw).strip()
+            if name and name not in kept:
+                kept.append(name)
+        new_body = set_tags(new_body, kept)
+    patch: dict[str, object] = {"body": new_body}
+    if "name" in store_args:
+        patch["name"] = store_args["name"]
+    if "due_on" in store_args:
+        patch["due_on"] = store_args["due_on"]
+    if "section_gid" in store_args:
+        patch["section_gid"] = store_args["section_gid"]
+    store.update_task(task_gid, **patch)  # type: ignore[arg-type]
+    return show(task_gid)
+
+
+def _execution_id() -> str:
+    return f"cli-{uuid.uuid4().hex[:8]}"
+
+
+def _current_state(task_gid: str) -> PipelineState:
+    task = task_store().get_task(task_gid)
+    raw = _task_state(task)
+    if raw is None:
+        raise ValueError("task has no pipeline state")
+    return PipelineState(raw)
+
+
+def done(task_gid: str, *, note: str = "") -> dict:
+    state = _current_state(task_gid)
+    if state == PipelineState.DONE:
+        return show(task_gid)
+    if state == PipelineState.RUNNING:
+        raise ValueError(
+            "cannot mark RUNNING task done; wait for execution or use finish-node"
+        )
+    if state not in (
+        PipelineState.READY,
+        PipelineState.REVIEW,
+        PipelineState.WAITING_HUMAN,
+        PipelineState.BLOCKED,
+    ):
+        raise ValueError(f"cannot mark {state.value} task done")
+    transition_task(
+        task_gid,
+        state=PipelineState.DONE,
+        actor="tasksmith-cli",
+        execution_id=_execution_id(),
+        detail=note,
+    )
+    return show(task_gid)
+
+
+def cancel(task_gid: str, *, note: str = "") -> dict:
+    state = _current_state(task_gid)
+    if state in (PipelineState.DONE, PipelineState.RUNNING):
+        raise ValueError(f"cannot cancel {state.value} task")
+    detail = "cancelled"
+    if note.strip():
+        detail = f"{detail}\n{note.strip()}"
+    transition_task(
+        task_gid,
+        state=PipelineState.BLOCKED,
+        actor="tasksmith-cli",
+        execution_id=_execution_id(),
+        detail=detail,
+    )
+    return show(task_gid)
+
+
+def reopen(task_gid: str) -> dict:
+    store = task_store()
+    state = _current_state(task_gid)
+    if state not in (PipelineState.DONE, PipelineState.BLOCKED):
+        raise ValueError(f"cannot reopen {state.value} task")
+    if state == PipelineState.DONE:
+        store.update_task(task_gid, completed=False)
+    transition_task(
+        task_gid,
+        state=PipelineState.READY,
+        actor="tasksmith-cli",
+        execution_id=_execution_id(),
+    )
+    return show(task_gid)
+
+
+def comment(task_gid: str, text: str) -> None:
+    if not text or not text.strip():
+        raise ValueError("comment text must not be empty")
+    task_store().add_comment(task_gid, text.strip())
