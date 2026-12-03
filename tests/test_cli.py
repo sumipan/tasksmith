@@ -8,12 +8,15 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from unittest.mock import patch
+
+import pytest
 
 from tasksmith.body import build_controlled_notes, parse_meta_field, parse_sections
 from tasksmith.cli import main
+from tasksmith.language import LanguagePack
+from tasksmith.language_en import EN
+from tasksmith.local import LocalTaskStore
 from tasksmith.model import OwnerType, PipelineState
-from tasksmith.reconcile import ReconcileResult
 
 _WRITE_COMMANDS = frozenset(
     {
@@ -53,46 +56,65 @@ def test_reconcile_json_with_root(tmp_path: Path) -> None:
     payload = json.loads(proc.stdout)
     for key in ("ready", "waiting_human", "blocked", "drift"):
         assert key in payload
-    assert payload.get("error") is None
 
 
-def _failed_reconcile_result() -> ReconcileResult:
-    diagnostic = "RuntimeError: store unavailable"
-    return ReconcileResult(
-        ready=[],
-        waiting_human=[],
-        blocked=[],
-        drift=[],
-        overdue=[],
-        unmanaged=[],
-        elapsed_seconds=0.0,
-        error=diagnostic,
-        warnings=[f"reconcile_failed: {diagnostic}"],
+def _patch_reconcile_keyerror_setup(tmp_path: Path, monkeypatch) -> Path:
+    root = tmp_path / "cli-root"
+    root.mkdir()
+    state_dir = root / ".tasks" / "state"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    store = LocalTaskStore(root)
+    ext_body = build_controlled_notes(
+        objective="external",
+        owner=OwnerType.EXTERNAL,
+        state=PipelineState.READY,
+        flow="dag",
     )
+    store.create_task("ext", body=ext_body)
+    messages = {k: v for k, v in EN.messages.items() if k != "reconcile.waiting_external"}
+    pack = LanguagePack(
+        headings=EN.headings,
+        original_notes_heading=EN.original_notes_heading,
+        meta_tip=EN.meta_tip,
+        messages=messages,
+        violations=EN.violations,
+        word_lists=EN.word_lists,
+        prompts=EN.prompts,
+    )
+    monkeypatch.setattr("tasksmith.reconcile.language", lambda: pack)
+    return root
 
 
-def test_reconcile_json_failure_outputs_error_and_returns_one(tmp_path: Path, capsys) -> None:
-    """Refs: #8110."""
+@pytest.mark.parametrize(
+    "command_argv",
+    [
+        ["reconcile"],
+        ["section"],
+        ["adopt"],
+        ["tick", "--route", "noop:model"],
+    ],
+)
+def test_cli_commands_print_one_line_error_on_reconcile_failure(
+    tmp_path: Path, capsys, monkeypatch, command_argv: list[str]
+) -> None:
+    """Refs: #8656 AC2."""
+    root = _patch_reconcile_keyerror_setup(tmp_path, monkeypatch)
+    code = main(["--root", str(root), *command_argv])
+    captured = capsys.readouterr()
+    assert code == 1
+    assert captured.err.startswith("error: KeyError: ")
+    assert "Traceback" not in captured.err
+
+
+def test_tick_json_includes_counts_and_warnings(tmp_path: Path) -> None:
+    """Refs: #8656 AC9."""
     root = tmp_path / "cli-root"
     root.mkdir()
-    failed = _failed_reconcile_result()
-    with patch("tasksmith.cli.reconcile", return_value=failed):
-        code = main(["--root", str(root), "reconcile", "--json"])
-    assert code == 1
-    payload = json.loads(capsys.readouterr().out)
-    assert payload["error"] == "RuntimeError: store unavailable"
-
-
-def test_reconcile_text_failure_outputs_error_and_returns_one(tmp_path: Path, capsys) -> None:
-    """Refs: #8110."""
-    root = tmp_path / "cli-root"
-    root.mkdir()
-    failed = _failed_reconcile_result()
-    with patch("tasksmith.cli.reconcile", return_value=failed):
-        code = main(["--root", str(root), "reconcile"])
-    assert code == 1
-    out = capsys.readouterr().out
-    assert "error=RuntimeError: store unavailable" in out
+    proc = _run_cli(root, "--route", "noop:model", "tick", "--json")
+    assert proc.returncode == 0, proc.stderr
+    payload = json.loads(proc.stdout)
+    assert isinstance(payload.get("counts"), dict)
+    assert isinstance(payload.get("warnings"), list)
 
 
 def test_intake_and_tags_cli(tmp_path: Path) -> None:

@@ -142,3 +142,183 @@ def test_record_human_reply_engine_unavailable_follows_up_once(human_env) -> Non
     assert store.get_task(gid)["body"] == before
     assert len(channel.follow_ups) == 1
     assert channel.follow_ups[0][0] == "1"
+
+
+def _ready_human_body() -> str:
+    return build_controlled_notes(
+        objective="human gate",
+        owner=OwnerType.HUMAN,
+        state=PipelineState.READY,
+        flow="dag",
+    )
+
+
+def test_request_human_blocks_node_when_ask_raises(human_env) -> None:
+    """Refs: #8656 AC5."""
+    from tasksmith.human import request_human
+    from tasksmith.tick import recover
+
+    store, _ch = human_env
+
+    @dataclass
+    class TrackedChannel:
+        ask_calls: int = 0
+        fail: bool = False
+
+        def ask(self, text: str) -> str:
+            del text
+            self.ask_calls += 1
+            if self.fail:
+                raise RuntimeError("down")
+            return "local:9"
+
+        def follow_up(self, ref: str, text: str) -> None:
+            del ref, text
+
+        def announce(self, text: str) -> None:
+            del text
+
+        def link(self, ref: str) -> str | None:
+            del ref
+            return None
+
+    down = TrackedChannel(fail=True)
+    set_human_channel(down)
+    gid = store.create_task("human", body=_ready_human_body())
+    with pytest.raises(RuntimeError, match="down"):
+        request_human(gid)
+    secs = parse_sections(store.get_task(gid)["body"])
+    assert secs and parse_meta_field(secs, "state") == PipelineState.BLOCKED.value
+    stories = store.get_task_stories(gid)
+    assert any("down" in (s.get("text") or "") for s in stories)
+    assert pending.find_by_loop_id(f"tasksmith:{gid}") is None
+
+    recover(gid)
+    ok = TrackedChannel()
+    set_human_channel(ok)
+    request_human(gid)
+    secs = parse_sections(store.get_task(gid)["body"])
+    assert secs and parse_meta_field(secs, "state") == PipelineState.WAITING_HUMAN.value
+    assert ok.ask_calls == 1
+
+
+def test_remind_blocks_waiting_human_without_pending_ref(human_env) -> None:
+    """Refs: #8656 AC6."""
+    from datetime import datetime, timedelta, timezone
+
+    from tasksmith.human import remind_waiting_humans
+    from tasksmith.reconcile import ReconcileNode
+
+    store, _ch = human_env
+    body = _waiting_body()
+    body = update_meta_field(
+        body,
+        "_waiting_since",
+        (datetime.now(timezone.utc) - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        create=True,
+    )
+    gid = store.create_task("wait", body=body)
+    node = ReconcileNode(
+        task_gid=gid,
+        name="wait",
+        category="waiting_human",
+        reason="test",
+        due_on=None,
+        owner_type=OwnerType.HUMAN.value,
+        pipeline_state=PipelineState.WAITING_HUMAN.value,
+        permalink_url=None,
+    )
+    remind_waiting_humans([node], remind_after_hours=1)
+    secs = parse_sections(store.get_task(gid)["body"])
+    assert secs and parse_meta_field(secs, "state") == PipelineState.BLOCKED.value
+
+
+def test_remind_continues_after_follow_up_raises(human_env) -> None:
+    """Refs: #8656 AC7."""
+    from datetime import datetime, timedelta, timezone
+
+    from tasksmith.human import remind_waiting_humans
+    from tasksmith.reconcile import ReconcileNode
+
+    store, _ch = human_env
+
+    @dataclass
+    class FlakyChannel:
+        follow_ups: list[tuple[str, str]] = field(default_factory=list)
+        fail_ref: str = ""
+
+        def ask(self, text: str) -> str:
+            del text
+            return "1"
+
+        def follow_up(self, ref: str, text: str) -> None:
+            if ref == self.fail_ref:
+                raise RuntimeError("nope")
+            self.follow_ups.append((ref, text))
+
+        def announce(self, text: str) -> None:
+            del text
+
+        def link(self, ref: str) -> str | None:
+            del ref
+            return None
+
+    since = (datetime.now(timezone.utc) - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    gid1 = store.create_task("one", body=update_meta_field(_waiting_body(), "_waiting_since", since, create=True))
+    gid2 = store.create_task("two", body=update_meta_field(_waiting_body(), "_waiting_since", since, create=True))
+    pending.register("r1", f"tasksmith:{gid1}")
+    pending.register("r2", f"tasksmith:{gid2}")
+    ch = FlakyChannel(fail_ref="r1")
+    set_human_channel(ch)
+    nodes = [
+        ReconcileNode(
+            task_gid=gid1,
+            name="one",
+            category="waiting_human",
+            reason="test",
+            due_on=None,
+            owner_type=OwnerType.HUMAN.value,
+            pipeline_state=PipelineState.WAITING_HUMAN.value,
+            permalink_url=None,
+        ),
+        ReconcileNode(
+            task_gid=gid2,
+            name="two",
+            category="waiting_human",
+            reason="test",
+            due_on=None,
+            owner_type=OwnerType.HUMAN.value,
+            pipeline_state=PipelineState.WAITING_HUMAN.value,
+            permalink_url=None,
+        ),
+    ]
+    acted = remind_waiting_humans(nodes, remind_after_hours=1)
+    assert acted == [gid2]
+    secs1 = parse_sections(store.get_task(gid1)["body"])
+    assert parse_meta_field(secs1, "_reminded_count") in (None, "0")
+    secs2 = parse_sections(store.get_task(gid2)["body"])
+    assert parse_meta_field(secs2, "_reminded_count") == "1"
+
+
+def test_record_human_reply_engine_failed_keeps_state_and_raises(human_env) -> None:
+    """Refs: #8656 AC8."""
+    from tasksmith.execution import EngineFailed
+
+    @dataclass
+    class FailedThinker:
+        def ask(self, prompt: str, *, weight: str, timeout: float) -> str:
+            del prompt, weight, timeout
+            raise EngineFailed("bad engine")
+
+    store, channel = human_env
+    gid = store.create_task("human gate", body=_waiting_body())
+    pending.register("1", f"tasksmith:{gid}")
+    set_thinker(FailedThinker())
+    before = store.get_task(gid)["body"]
+
+    with pytest.raises(EngineFailed):
+        record_human_reply(gid, "ok", ref="1")
+
+    assert store.get_task(gid)["body"] == before
+    assert pending.lookup("1") is not None
+    assert len(channel.follow_ups) == 1

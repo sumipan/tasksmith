@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import logging
-from unittest.mock import MagicMock
-
 import pytest
 
 from tasksmith import LocalTaskStore
 from tasksmith.body import build_controlled_notes, update_meta_field
 from tasksmith.execution import set_executor
+from tasksmith.language import LanguagePack
+from tasksmith.language_en import EN
 from tasksmith.model import OwnerType, PipelineState
 from tasksmith.reconcile import reconcile
 from tasksmith.runtime import set_task_store
@@ -89,34 +88,9 @@ def test_reconcile_detects_dependency_cycle(orchestration_env) -> None:
     assert gid_a in blocked and gid_b in blocked
 
 
-def test_reconcile_list_tasks_exception_returns_diagnostic_empty_result(
-    orchestration_env, monkeypatch
-) -> None:
-    """Refs: #8110."""
-    broken = MagicMock()
-    broken.list_tasks.side_effect = RuntimeError("store unavailable")
-    monkeypatch.setattr("tasksmith.reconcile.task_store", lambda: broken)
-
-    result = reconcile()
-
-    assert result.ready == []
-    assert result.blocked == []
-    assert result.error == "RuntimeError: store unavailable"
-    assert result.warnings == ["reconcile_failed: RuntimeError: store unavailable"]
-
-
-def test_reconcile_missing_waiting_external_message_returns_key_error(
-    orchestration_env,
-) -> None:
-    """Refs: #8110 / #8675 — invalid packs are rejected at set_language."""
-    from tasksmith.language import LanguagePack, language, set_language
-    from tasksmith.language_en import EN
-
-    set_language(None)
-    assert language() is EN
-
+def _language_without_waiting_external(monkeypatch) -> LanguagePack:
     messages = {k: v for k, v in EN.messages.items() if k != "reconcile.waiting_external"}
-    bad_pack = LanguagePack(
+    pack = LanguagePack(
         headings=EN.headings,
         original_notes_heading=EN.original_notes_heading,
         meta_tip=EN.meta_tip,
@@ -125,32 +99,69 @@ def test_reconcile_missing_waiting_external_message_returns_key_error(
         word_lists=EN.word_lists,
         prompts=EN.prompts,
     )
-    with pytest.raises(ValueError, match="reconcile.waiting_external"):
-        set_language(bad_pack)
-    assert language() is EN
-    set_language(None)
+    monkeypatch.setattr("tasksmith.reconcile.language", lambda: pack)
+    return pack
 
 
-def test_reconcile_success_has_no_failure_diagnostic(orchestration_env) -> None:
-    """Refs: #8110."""
+def _external_ready_body() -> str:
+    return build_controlled_notes(
+        objective="wait on vendor",
+        owner=OwnerType.EXTERNAL,
+        state=PipelineState.READY,
+        flow="dag",
+    )
+
+
+def test_reconcile_raises_on_missing_language_key(orchestration_env, monkeypatch) -> None:
+    """Refs: #8656 AC1."""
+    _language_without_waiting_external(monkeypatch)
     store = orchestration_env
-    store.create_task("solo", body=_ready_human_body("solo"))
-
-    result = reconcile()
-
-    assert result.error is None
-    assert not any(w.startswith("reconcile_failed") for w in result.warnings)
-
-
-def test_reconcile_exception_logs_traceback(orchestration_env, monkeypatch, caplog) -> None:
-    """Refs: #8110."""
-    broken = MagicMock()
-    broken.list_tasks.side_effect = RuntimeError("store unavailable")
-    monkeypatch.setattr("tasksmith.reconcile.task_store", lambda: broken)
-
-    with caplog.at_level(logging.ERROR, logger="tasksmith.reconcile"):
+    store.create_task("external gate", body=_external_ready_body())
+    with pytest.raises(KeyError, match="reconcile.waiting_external"):
         reconcile()
 
-    errors = [r for r in caplog.records if r.levelno == logging.ERROR]
-    assert len(errors) == 1
-    assert errors[0].exc_info is not None
+
+def test_reconcile_resolves_dependency_outside_listing(orchestration_env) -> None:
+    """Refs: #8656 AC10."""
+    store = orchestration_env
+    set_settings(
+        Settings(
+            state_dir=store._root.parent / "state",
+            project_id="proj-b",
+            executor_exists=lambda name: name == "demo",
+        )
+    )
+    done_body = build_controlled_notes(
+        objective="done dep",
+        owner=OwnerType.HUMAN,
+        state=PipelineState.DONE,
+        flow="dag",
+    )
+    dep_gid = store.create_task("dep", body=done_body, project_gid="proj-a")
+    store.update_task(dep_gid, completed=True)
+    child_gid = store.create_task(
+        "child",
+        body=_ready_human_body("child", depends=dep_gid),
+        project_gid="proj-b",
+    )
+    result = reconcile()
+    assert child_gid in [n.task_gid for n in result.ready]
+
+    missing = "999991"
+    blocked_gid = store.create_task(
+        "blocked child",
+        body=_ready_human_body("blocked", depends=missing),
+        project_gid="proj-b",
+    )
+    result2 = reconcile()
+    blocked = [n for n in result2.blocked if n.task_gid == blocked_gid]
+    assert blocked
+    assert missing in blocked[0].reason
+    assert blocked_gid not in [n.task_gid for n in result2.ready]
+    set_settings(
+        Settings(
+            state_dir=store._root.parent / "state",
+            project_id=None,
+            executor_exists=lambda name: name == "demo",
+        )
+    )

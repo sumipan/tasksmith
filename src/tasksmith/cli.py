@@ -19,7 +19,7 @@ from tasksmith.local import LocalTaskStore
 from tasksmith.reconcile import ReconcileResult, reconcile
 from tasksmith.runtime import set_human_channel, set_task_store, task_store
 from tasksmith.settings import Settings, set_settings, settings
-from tasksmith.store import TaskNotFoundError, TaskStoreError
+from tasksmith.store import TaskNotFoundError
 from tasksmith.tags import summarize
 from tasksmith.tick import (
     SectionAssignment,
@@ -150,8 +150,6 @@ def _format_reconcile_text(result: ReconcileResult) -> str:
         f"waiting_human={len(result.waiting_human)} blocked={len(result.blocked)} "
         f"drift={len(result.drift)}"
     ]
-    if result.error is not None:
-        lines.append(f"error={result.error}")
     for node in result.ready:
         lines.append(f"  ready: {node.task_gid} {node.name!r}")
     return "\n".join(lines)
@@ -486,7 +484,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(json.dumps(result_to_dict(result), ensure_ascii=False, indent=2))
             else:
                 print(_format_reconcile_text(result))
-            return 1 if result.error is not None else 0
+            return 0
 
         if args.command == "section":
             rec = reconcile(args.project_gid)
@@ -556,6 +554,8 @@ def main(argv: list[str] | None = None) -> int:
                     "message": tr.message,
                     "request_text": tr.request_text,
                     "reminded_gids": list(tr.reminded_gids),
+                    "counts": tr.counts,
+                    "warnings": list(tr.warnings),
                 }
                 if args.dry_run:
                     tick_payload["dry_run"] = True
@@ -655,6 +655,6 @@ def main(argv: list[str] | None = None) -> int:
         missing = args.task_gid or "?"
         print(f"error: task not found: {missing}", file=sys.stderr)
         return 1
-    except (TaskStoreError, ValueError, OSError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
+    except Exception as exc:
+        print(f"error: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1

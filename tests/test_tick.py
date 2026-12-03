@@ -385,6 +385,101 @@ def test_tick_failed_job_blocked_even_if_name_no_longer_exists(tmp_path, orchest
     assert skill_track.failure_calls == [key]
 
 
+def _language_without_waiting_external(monkeypatch):
+    from tasksmith.language import LanguagePack
+    from tasksmith.language_en import EN
+
+    messages = {k: v for k, v in EN.messages.items() if k != "reconcile.waiting_external"}
+    pack = LanguagePack(
+        headings=EN.headings,
+        original_notes_heading=EN.original_notes_heading,
+        meta_tip=EN.meta_tip,
+        messages=messages,
+        violations=EN.violations,
+        word_lists=EN.word_lists,
+        prompts=EN.prompts,
+    )
+    monkeypatch.setattr("tasksmith.reconcile.language", lambda: pack)
+    return pack
+
+
+def test_tick_raises_and_writes_error_metrics_on_reconcile_failure(
+    orchestration_env, tmp_path, monkeypatch
+) -> None:
+    """Refs: #8656 AC3."""
+    from tasksmith.body import build_controlled_notes
+    from tasksmith.model import OwnerType, PipelineState
+
+    store = orchestration_env
+    store.create_task(
+        "external gate",
+        body=build_controlled_notes(
+            objective="vendor",
+            owner=OwnerType.EXTERNAL,
+            state=PipelineState.READY,
+            flow="dag",
+        ),
+    )
+    _language_without_waiting_external(monkeypatch)
+    metrics_path = tmp_path / "metrics.jsonl"
+    with pytest.raises(KeyError):
+        tick(metrics_path=metrics_path)
+    last = json.loads(metrics_path.read_text(encoding="utf-8").strip().splitlines()[-1])
+    assert last["status"] == "error"
+    assert "KeyError" in last["message"]
+
+
+@dataclass
+class BoomExecutor:
+    def used(self, idempotency_key: str) -> bool:
+        return False
+
+    def submit(
+        self,
+        task_id: str,
+        prompt: str,
+        *,
+        idempotency_key: str,
+        meta_digest: str,
+    ) -> str | None:
+        del task_id, prompt, idempotency_key, meta_digest
+        raise RuntimeError("boom")
+
+    def failure(self, idempotency_key: str) -> str | None:
+        del idempotency_key
+        return None
+
+
+def test_tick_blocks_ai_node_when_submit_raises(orchestration_env) -> None:
+    """Refs: #8656 AC4."""
+    store = orchestration_env
+    body = build_controlled_notes(
+        objective="Run demo skill",
+        owner=OwnerType.AI,
+        state=PipelineState.READY,
+        flow="dag",
+        executor="skill:demo",
+        acceptance=["Save output to docs/out.md"],
+        deliverables="- docs/out.md",
+    )
+    gid = store.create_task("AI node", body=body)
+    set_executor(BoomExecutor())
+    with pytest.raises(RuntimeError, match="boom"):
+        tick()
+    task = store.get_task(gid)
+    secs = parse_sections(task["body"])
+    assert secs and "state: BLOCKED" in secs["control"]
+    stories = store.get_task_stories(gid)
+    assert any("boom" in (s.get("text") or "") for s in stories)
+
+    recover(gid)
+    set_executor(RecordingExecutor())
+    tick()
+    task = store.get_task(gid)
+    secs = parse_sections(task["body"])
+    assert secs and "state: RUNNING" in secs["control"]
+
+
 def test_aggregate_metrics_counts_non_numeric_task_ids(tmp_path) -> None:
     """Refs: #8675 AC6."""
     metrics_path = tmp_path / "metrics.jsonl"

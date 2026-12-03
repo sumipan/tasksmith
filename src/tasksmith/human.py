@@ -26,7 +26,7 @@ from tasksmith.body import (
     update_meta_field,
 )
 from tasksmith.events import EventSink, first_line
-from tasksmith.execution import EngineFailed, EngineUnavailable, thinker
+from tasksmith.execution import thinker
 from tasksmith.gates import check_design_doc, format_violations_comment
 from tasksmith.language import language
 from tasksmith.model import OwnerType, PipelineState
@@ -340,7 +340,18 @@ def request_human(
         detail="request_human: READY → WAITING_HUMAN",
     )
 
-    ref = human_channel().ask(request_text)
+    try:
+        ref = human_channel().ask(request_text)
+    except Exception as exc:
+        detail = f"ask failed: {type(exc).__name__}: {(str(exc).splitlines() or [''])[0]}"
+        transition_task(
+            task_gid,
+            state=PipelineState.BLOCKED,
+            actor="tasksmith-request-human",
+            execution_id=exec_id,
+            detail=detail,
+        )
+        raise
     loops_pending.register(ref, f"tasksmith:{task_gid}")
     loops_pending.set_question(ref, task_gid)
     _emit_event(
@@ -1047,23 +1058,16 @@ def record_human_reply(
     choices = parse_judgment_choices(_judgment_text(sections) or _objective_text(sections))
     prompt = _build_human_reply_prompt(message=message, sections=sections, choices=choices)
 
-    engine_err = ""
     try:
         engine_stdout = thinker().ask(prompt, weight="light", timeout=600)
-    except EngineUnavailable:
+    except Exception:
+        # Any thinker failure (EngineUnavailable, EngineFailed, TimeoutError, ...)
+        # pauses the reply: notify once and re-raise without touching state.
         if not dry_run and human_channel_installed():
             human_channel().follow_up(ref, language().messages["human_reply.engine_paused"])
         raise
-    except (EngineFailed, TimeoutError) as exc:
-        engine_stdout = ""
-        engine_err = str(exc)
-    except Exception as exc:  # noqa: BLE001 - normalize a thinker failure into an empty reply
-        engine_stdout = ""
-        engine_err = str(exc)
 
     stdout = engine_stdout
-    if engine_err and not stdout:
-        stdout = engine_err
 
     payload = _extract_payload(stdout)
     violations = collect_human_reply_violations(payload, choices=choices, today=today)
@@ -1617,6 +1621,14 @@ def remind_waiting_humans(
             continue
         ref = loops_pending.find_by_loop_id(f"tasksmith:{node.task_gid}")
         if ref is None:
+            if not dry_run:
+                transition_task(
+                    node.task_gid,
+                    state=PipelineState.BLOCKED,
+                    actor="tasksmith-remind",
+                    execution_id=_execution_id("remind", node.task_gid),
+                    detail="no pending ref for WAITING_HUMAN",
+                )
             continue
 
         if count >= remind_max_count:
@@ -1624,8 +1636,16 @@ def remind_waiting_humans(
                 language().messages["remind.escalated"].format(name=node.name)
             )
             if not dry_run:
-                if human_channel_installed():
-                    human_channel().follow_up(ref, escalate_text)
+                try:
+                    if human_channel_installed():
+                        human_channel().follow_up(ref, escalate_text)
+                except Exception:
+                    _log.warning(
+                        "remind follow_up failed gid=%s",
+                        node.task_gid,
+                        exc_info=True,
+                    )
+                    continue
                 transition_task(
                     node.task_gid,
                     state=PipelineState.REVIEW,
@@ -1658,8 +1678,16 @@ def remind_waiting_humans(
         text = "\n".join(lines)
         new_count = count + 1
         if not dry_run:
-            if human_channel_installed():
-                human_channel().follow_up(ref, text)
+            try:
+                if human_channel_installed():
+                    human_channel().follow_up(ref, text)
+            except Exception:
+                _log.warning(
+                    "remind follow_up failed gid=%s",
+                    node.task_gid,
+                    exc_info=True,
+                )
+                continue
             assert notes_s is not None
             updated = update_meta_field(
                 notes_s, "_reminded_count", str(new_count), create=True
