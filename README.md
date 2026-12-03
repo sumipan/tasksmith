@@ -114,6 +114,7 @@ ready=0 review=0 waiting_human=0 blocked=0 drift=0
 **External wait demo** — use another empty directory. No runner or LLM is required; `tick` must still pass `--route`, but EXTERNAL probes do not enqueue ghdag jobs.
 
 ```bash
+mkdir -p /tmp/tasksmith-wait
 python -m tasksmith --root /tmp/tasksmith-wait external add --title "wait demo" --check time --in 0 --param text=hello
 ```
 
@@ -156,7 +157,7 @@ python -m tasksmith --root /tmp/tasksmith-intake intake --items /tmp/tasksmith-i
 ```
 
 ```
-{"created": ["1", "2"], "skipped": [], "failed": []}
+created=2 skipped=0 failed=0
 ```
 
 ```bash
@@ -172,7 +173,7 @@ python -m tasksmith --root /tmp/tasksmith-intake intake --items /tmp/tasksmith-i
 ```
 
 ```
-{"created": [], "skipped": [{"text": "Draft the agenda", "reason": "already registered"}, {"text": "Summarize the notes", "reason": "already registered"}], "failed": []}
+created=0 skipped=2 failed=0
 ```
 
 ## Concepts
