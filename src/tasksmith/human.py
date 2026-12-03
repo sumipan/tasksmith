@@ -76,13 +76,23 @@ def _extract_payload(text: str) -> dict[str, Any] | None:
 
 @runtime_checkable
 class HumanChannel(Protocol):
-    def ask(self, text: str) -> str: ...
+    """Deliver human requests and announcements; return opaque request refs."""
 
-    def follow_up(self, ref: str, text: str) -> None: ...
+    def ask(self, text: str) -> str:
+        """Post a new request and return a ref string the host can correlate."""
 
-    def announce(self, text: str) -> None: ...
+    def follow_up(self, ref: str, text: str) -> None:
+        """Append follow-up text to an existing request.
 
-    def link(self, ref: str) -> str | None: ...
+        Implementations may raise ``FileNotFoundError`` (or similar) when
+        ``ref`` is unknown.
+        """
+
+    def announce(self, text: str) -> None:
+        """Broadcast text outside a single request thread."""
+
+    def link(self, ref: str) -> str | None:
+        """Return a URL for ``ref``, or ``None`` when the ref is not found."""
 
 
 __all__ = [

@@ -16,20 +16,20 @@ from tasksmith.file_channel import FileChannel
 from tasksmith.human import record_human_reply, request_human
 from tasksmith.intake import parse_due_on, register_items, seen_ids, unseen
 from tasksmith.local import LocalTaskStore
-from tasksmith.reconcile import ReconcileResult, _load_sections_config, reconcile
+from tasksmith.reconcile import ReconcileResult, reconcile
 from tasksmith.runtime import set_human_channel, set_task_store, task_store
 from tasksmith.settings import Settings, set_settings, settings
 from tasksmith.store import TaskNotFoundError, TaskStoreError
 from tasksmith.tags import summarize
 from tasksmith.tick import (
     SectionAssignment,
-    _section_counts,
     adopt_completions,
     aggregate_metrics,
     assign_sections,
     finish_node,
     format_metrics_text,
     recover,
+    section_counts,
     tick,
 )
 
@@ -490,7 +490,7 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "section":
             rec = reconcile(args.project_gid)
-            config = _load_sections_config()
+            config = settings().sections
             if config is None:
                 print("assign_sections skipped: sections config missing", file=sys.stderr)
                 assignments: list[SectionAssignment] = []
@@ -504,7 +504,7 @@ def main(argv: list[str] | None = None) -> int:
                     dry_run=args.dry_run,
                     warnings=warns,
                 )
-            sec_counts = _section_counts(assignments)
+            sec_counts = section_counts(assignments)
             sec_counts["section_unresolved"] = len(rec.section_unresolved)
             if args.json:
                 section_payload = {

@@ -41,7 +41,13 @@ class EngineFailed(Exception):
 
 
 class Thinker(Protocol):
-    def ask(self, prompt: str, *, weight: str, timeout: float) -> str: ...
+    """LLM surface used for judgment-style prompts."""
+
+    def ask(self, prompt: str, *, weight: str, timeout: float) -> str:
+        """Return model text for ``prompt``.
+
+        The core currently calls with ``weight="light"`` and ``timeout=600``.
+        """
 
 
 def thinker() -> Thinker:
@@ -111,13 +117,33 @@ def executor_kind(kind: str) -> ExecutorKind | None:
 
 
 class Executor(Protocol):
-    def used(self, idempotency_key: str) -> bool: ...
+    """Enqueue or run AI work for a DAG node."""
+
+    def used(self, idempotency_key: str) -> bool:
+        """Return whether ``idempotency_key`` already consumed a submission slot.
+
+        After returning ``True`` once for a key, implementations must keep
+        returning ``True`` for that key. The core may call this many times per
+        node when deciding generations.
+        """
 
     def submit(
         self, task_id: str, prompt: str, *, idempotency_key: str, meta_digest: str
-    ) -> str | None: ...
+    ) -> str | None:
+        """Start work or report the key as already used.
 
-    def failure(self, idempotency_key: str) -> str | None: ...
+        Return a job identifier string on success, or ``None`` when the
+        ``idempotency_key`` is already used. Custom executors must arrange for
+        ``finish_node`` to run with a result file that includes the standard
+        ``PIPELINE_STATUS:`` / related markers when the job completes.
+        """
+
+    def failure(self, idempotency_key: str) -> str | None:
+        """Return a failure reason when a prior submission for the key failed.
+
+        The core catches ``RuntimeError`` from executor calls; other exceptions
+        propagate. Return ``None`` when there is no recorded failure.
+        """
 
 
 def executor() -> Executor:

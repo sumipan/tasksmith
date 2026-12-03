@@ -27,11 +27,6 @@ __all__ = [
     "ReconcileNode",
     "ReconcileResult",
     "reconcile",
-    "_SECTION_UNRESOLVED_KEY",
-    "_body_meta",
-    "_flatten_incomplete_tasks",
-    "_load_sections_config",
-    "_project_gid",
 ]
 
 # Body states for which completed=true may adopt DONE as the state (RUNNING is excluded because the running order writes it)
