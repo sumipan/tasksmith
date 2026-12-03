@@ -1362,6 +1362,8 @@ def test_timezone_and_sections_file_without_root_exit_two(tmp_path: Path) -> Non
         assert main(["--timezone", "UTC", "reconcile"]) == 2
         code_sec = main(["section", "--sections-file", str(sec)])
         assert code_sec == 2
+        # Host Settings without sections keep the previous skip (exit 0).
+        assert main(["section"]) == 0
     finally:
         set_task_store(None)
         set_settings(None)

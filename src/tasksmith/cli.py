@@ -810,15 +810,20 @@ def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str,
     if command == "section":
         rec = reconcile(args.project_gid)
         config = settings().sections
-        assert config is not None
         warns: list[str] = []
-        assignments = assign_sections(
-            rec,
-            config=config,
-            max_section=args.max_section,
-            dry_run=args.dry_run,
-            warnings=warns,
-        )
+        if config is None:
+            # Host-installed Settings without sections (no --root): keep the
+            # previous skip; the --root form is rejected earlier in main().
+            print("assign_sections skipped: sections config missing", file=sys.stderr)
+            assignments = []
+        else:
+            assignments = assign_sections(
+                rec,
+                config=config,
+                max_section=args.max_section,
+                dry_run=args.dry_run,
+                warnings=warns,
+            )
         sec_counts = section_counts(assignments)
         sec_counts["section_unresolved"] = len(rec.section_unresolved)
         if args.json:
