@@ -5,11 +5,12 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import time
 from collections.abc import Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterator
 
@@ -22,6 +23,18 @@ from tasksmith.tags import parse_tags, set_tags
 __all__ = ["IntakeResult", "mark_seen", "register_items", "seen_ids", "unseen"]
 
 _VALID_OUTCOMES = frozenset({"created", "duplicate", "not_registered"})
+_DUE_ON_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def parse_due_on(value: object) -> str:
+    """Return value unchanged when it is a real calendar date in YYYY-MM-DD form; raise ValueError otherwise."""
+    if not isinstance(value, str) or not _DUE_ON_RE.match(value):
+        raise ValueError(f"invalid due_on: {value!r} (expected YYYY-MM-DD)")
+    try:
+        date.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError(f"invalid due_on: {value!r} (expected YYYY-MM-DD)") from exc
+    return value
 
 
 @dataclass
@@ -189,6 +202,14 @@ def _source_id_value(item: dict) -> str | None | bool:
     return text
 
 
+def _due_on_value(item: dict) -> str | None:
+    """Return the item's validated due_on, or None when absent/null; raise ValueError if malformed."""
+    raw = item.get("due_on")
+    if raw is None:
+        return None
+    return parse_due_on(raw)
+
+
 def _already_registered(
     existing: list[dict],
     *,
@@ -238,6 +259,12 @@ def _process_plain_item(
         failed.append({"text": text, "error": f"invalid owner: {raw_owner}"})
         return
 
+    try:
+        due_on = _due_on_value(item)
+    except ValueError as exc:
+        failed.append({"text": text, "error": str(exc)})
+        return
+
     if _already_registered(existing, tags=normalized_tags, text=text) or text in seen_texts:
         skipped.append({"text": text, "reason": "already registered"})
         seen_texts.add(text)
@@ -261,6 +288,7 @@ def _process_plain_item(
             project_gid=project_id,
             section_gid=section_gid,
             body=body,
+            due_on=due_on,
         )
     except TaskStoreError as exc:
         failed.append({"text": text, "error": str(exc)})
@@ -328,6 +356,12 @@ def _process_seen_item(
             failed.append({"text": text, "error": f"invalid owner: {raw_owner}"})
             return
 
+        try:
+            due_on = _due_on_value(item)
+        except ValueError as exc:
+            failed.append({"text": text, "error": str(exc)})
+            return
+
         if _already_registered(existing, tags=normalized_tags, text=text):
             skipped.append({"text": text, "reason": "already registered"})
             _append_record(
@@ -357,6 +391,7 @@ def _process_seen_item(
                 project_gid=project_id,
                 section_gid=section_gid,
                 body=body,
+                due_on=due_on,
             )
         except TaskStoreError as exc:
             failed.append({"text": text, "error": str(exc)})

@@ -206,6 +206,210 @@ def test_intake_seen_unseen_json(tmp_path: Path) -> None:
     assert json.loads(proc.stdout) == ["a"]
 
 
+def test_update_sets_due_on_json(tmp_path: Path) -> None:
+    """Refs: #8649 AC5."""
+    root = tmp_path / "cli-root"
+    items = tmp_path / "items.json"
+    items.write_text(json.dumps([{"text": "due task"}]), encoding="utf-8")
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(WORKTREE / "src")
+
+    intake = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "tasksmith",
+            "--root",
+            str(root),
+            "intake",
+            "--items",
+            str(items),
+            "--project",
+            "p",
+            "--tag",
+            "t",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+        cwd=WORKTREE,
+    )
+    assert intake.returncode == 0, intake.stderr
+    gid = json.loads(intake.stdout)["created"][0]
+
+    from tasksmith.local import LocalTaskStore
+
+    store = LocalTaskStore(root)
+    before_body = store.get_task(gid)["body"]
+
+    update = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "tasksmith",
+            "--root",
+            str(root),
+            "update",
+            gid,
+            "--due",
+            "2026-12-04",
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+        cwd=WORKTREE,
+    )
+    assert update.returncode == 0, update.stderr
+    assert json.loads(update.stdout) == {"gid": gid, "due_on": "2026-12-04"}
+    after = store.get_task(gid)
+    assert after["due_on"] == "2026-12-04"
+    assert after["body"] == before_body
+
+
+def test_update_unknown_task_returns_one(tmp_path: Path) -> None:
+    """Refs: #8649 AC6."""
+    root = tmp_path / "cli-root"
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(WORKTREE / "src")
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "tasksmith",
+            "--root",
+            str(root),
+            "update",
+            "missing-gid",
+            "--due",
+            "2026-12-04",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+        cwd=WORKTREE,
+    )
+    assert proc.returncode == 1
+    assert "Traceback" not in proc.stderr
+    assert proc.stderr.count("\n") == 1
+    assert proc.stderr.strip() == "error: task not found: missing-gid"
+
+
+def test_update_usage_errors_return_two(tmp_path: Path) -> None:
+    """Refs: #8649 AC7."""
+    root = tmp_path / "cli-root"
+    items = tmp_path / "items.json"
+    items.write_text(json.dumps([{"text": "x"}]), encoding="utf-8")
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(WORKTREE / "src")
+    intake = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "tasksmith",
+            "--root",
+            str(root),
+            "intake",
+            "--items",
+            str(items),
+            "--project",
+            "p",
+            "--tag",
+            "t",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+        cwd=WORKTREE,
+    )
+    assert intake.returncode == 0, intake.stderr
+    gid = json.loads(intake.stdout)["created"][0]
+
+    cases = [
+        ["update", gid, "--due", "12/4"],
+        ["update", gid],
+        ["update", "--due", "2026-12-04"],
+    ]
+    for argv_tail in cases:
+        proc = subprocess.run(
+            [sys.executable, "-m", "tasksmith", "--root", str(root), *argv_tail],
+            capture_output=True,
+            text=True,
+            check=False,
+            env=env,
+            cwd=WORKTREE,
+        )
+        assert proc.returncode == 2, proc.stderr
+        assert proc.stderr.count("\n") == 1
+        assert "Traceback" not in proc.stderr
+
+
+def test_reconcile_json_reports_intake_due_on(tmp_path: Path) -> None:
+    """Refs: #8649 AC8."""
+    from datetime import date, timedelta
+
+    root = tmp_path / "cli-root"
+    yesterday = (date.today() - timedelta(days=1)).isoformat()
+    items = tmp_path / "items.json"
+    items.write_text(
+        json.dumps([{"text": "past due review", "due_on": yesterday}]),
+        encoding="utf-8",
+    )
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(WORKTREE / "src")
+    intake = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "tasksmith",
+            "--root",
+            str(root),
+            "intake",
+            "--items",
+            str(items),
+            "--project",
+            "p",
+            "--tag",
+            "t",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+        cwd=WORKTREE,
+    )
+    assert intake.returncode == 0, intake.stderr
+    gid = json.loads(intake.stdout)["created"][0]
+
+    rec = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "tasksmith",
+            "--root",
+            str(root),
+            "reconcile",
+            "--project",
+            "p",
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+        cwd=WORKTREE,
+    )
+    assert rec.returncode == 0, rec.stderr
+    payload = json.loads(rec.stdout)
+    review = {node["task_gid"]: node for node in payload["review"]}
+    assert gid in review
+    assert review[gid]["due_on"] == yesterday
+
+
 def test_intake_seen_count_outputs(tmp_path: Path) -> None:
     """Refs: #7906 AC7."""
     root = tmp_path / "cli-root"
