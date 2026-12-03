@@ -109,9 +109,11 @@ def test_reconcile_missing_waiting_external_message_returns_key_error(
     orchestration_env,
 ) -> None:
     """Refs: #8110 / #8675 — invalid packs are rejected at set_language."""
-    import pytest
-    from tasksmith.language import LanguagePack, set_language
+    from tasksmith.language import LanguagePack, language, set_language
     from tasksmith.language_en import EN
+
+    set_language(None)
+    assert language() is EN
 
     messages = {k: v for k, v in EN.messages.items() if k != "reconcile.waiting_external"}
     bad_pack = LanguagePack(
@@ -125,6 +127,7 @@ def test_reconcile_missing_waiting_external_message_returns_key_error(
     )
     with pytest.raises(ValueError, match="reconcile.waiting_external"):
         set_language(bad_pack)
+    assert language() is EN
     set_language(None)
 
 
