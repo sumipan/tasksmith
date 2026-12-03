@@ -4,9 +4,29 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 
 ## Unreleased
 
+## 0.12.0 - 2026-12-04
+
 ### Changed
 
 - docs: align README with Public API, CLI, settings, and on-disk layout
+- ci: raise supported Python floor to 3.14
+- readme: require Python 3.14 to match pyproject
+- readme: align OSS docs with CLI and public API
+
+### Added
+
+- intake: add due_on on intake items and update CLI command
+- tasksmith: validate language packs and tighten public ports (#8675)
+- cli: unify task fields across intake, update, and show
+- cli: per-command parsers, timezone, and section config file
+
+### Fixed
+
+- cli: guard write commands with dry-run, validation, and state checks
+- repair: create CLI root in external integration test (#8655)
+- repair: reconcile test imports and assert coverage (#8675)
+- asana: align AsanaTaskStore with TaskStore contract
+- tasksmith: surface failures instead of silent noop (#8656)
 
 ## 0.11.1 - 2026-12-02
 
