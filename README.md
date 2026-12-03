@@ -11,6 +11,8 @@ pip install -e ".[dev]"
 
 Python 3.14 or newer. The only runtime dependency is `ghdag`. `pyproject.toml` declares only a lower bound (`ghdag>=0.152.2`) and no source, so install ghdag first; the host that uses tasksmith decides which ghdag version to install.
 
+The only environment variable the CLI reads is `TASKSMITH_ROOT` (same meaning as `--root`).
+
 ## Quick start
 
 Use an empty directory as `--root` and run the steps below in order. Task creation is short Python, or use `intake` / `external add` from the CLI.
@@ -182,9 +184,9 @@ python -m tasksmith --root /tmp/tasksmith-intake intake --items /tmp/tasksmith-i
 **External nodes** wait on an outside condition instead of an executor or a human reply. During `tick`, tasksmith probes nodes that are `flow: dag`, `state: READY`, and `owner: EXTERNAL` once `check_at` has passed.
 
 - **Built-in probes** (`external.BUILTIN_PROBES`): `time` marks the node `DONE` when due; the `check_params` key `text` becomes the announcement body. `file_exists` completes when `check_params.path` exists (`~` is expanded).
-- **Host probes**: `Settings(probes={"name": probe})` where `probe(task: dict, params: dict[str, str]) -> ProbeResult`. `ProbeResult.status` is `done` (complete), `continue` (poll again), or `speak` (announce `report`, then poll again). Names in `Settings.probes` override built-ins with the same name (`external.resolve_probe`).
-- **Control metadata** (`external.new_external_body`): `check`, `check_at` (`YYYY-MM-DDTHH:MM`; no offset uses `Settings.timezone`), `check_every` (minutes, default 60), `check_max` (default 5), optional `check_window` (`HH:MM-HH:MM`, midnight wrap allowed), optional `check_params` (JSON object of strings), optional `report_to`, and `_checks` (attempt count, written by tasksmith). Invalid values or unknown `check` names are sent to `REVIEW` by the design gate on `tick` (`external.external_violations`; rule ids `design_doc.external_check_unknown` / `design_doc.external_meta_invalid`).
-- **Scheduling**: Outside `check_window`, `check_at` moves to the next window opening. During `Settings.quiet_hours`, probes are skipped. Each `tick` runs at most `--max-external` nodes (default 3). Non-`done` outcomes and probe errors count as one check; when `_checks` reaches `check_max`, the node becomes `BLOCKED`.
+- **Host probes**: `Settings(probes={"name": probe})` where `probe(task: dict, params: dict[str, str]) -> ProbeResult`. `ProbeResult.status` is `done` (complete), `continue` (poll again), or `speak` (announce `report`, then poll again). `ProbeResult.notify` (default `True`) controls whether tasksmith sends the report through the human channel. Names in `Settings.probes` override built-ins with the same name (`external.resolve_probe`).
+- **Control metadata** (`external.new_external_body`): `check`, `check_at` (`YYYY-MM-DDTHH:MM`; no offset uses `Settings.timezone`), `check_every` and `check_max` (both required positive integers in the body for design validation; `external add` defaults them to 60 and 5), `check_window` (`HH:MM-HH:MM`, midnight wrap allowed), optional `check_params` (JSON object of strings), optional `report_to`, optional `check_in_quiet` (`yes` to allow probes during `quiet_hours`), and `_checks` (attempt count, written by tasksmith). Invalid values or unknown `check` names are sent to `REVIEW` by the design gate on `tick` (`external.external_violations`; rule ids `design_doc.external_check_unknown` / `design_doc.external_meta_invalid`).
+- **Scheduling**: Outside `check_window`, `check_at` moves to the next window opening. During `Settings.quiet_hours`, probes are skipped unless `check_in_quiet: yes`. Each `tick` runs at most `--max-external` nodes (default 3). Non-`done` outcomes and probe errors count as one check; when `_checks` reaches `check_max`, the node becomes `BLOCKED`.
 - **Notifications**: With `report_to`, `HumanChannel.follow_up(report_to, text)`; otherwise `HumanChannel.announce(text)` (the bundled `FileChannel` appends to `.tasks/announcements.md`). Default completion text is `External task <name> completed`; exhaustion is `External task <name> exhausted after <n> checks` (`language_en`).
 
 **Body shape**: eight sections — `Objective`, `Deliverables`, `Procedure and constraints`, `Acceptance criteria`, `Open decisions`, `Working draft`, `References`, `Control metadata` (headings come from the bundled English pack). In `Control metadata`, common fields include `format: tasksmith/v1`, `state`, `owner`, `flow`, `executor`, `tags`, `inputs`, `outputs`, and `depends_on`. Fields whose names start with `_` are internal and written by tasksmith. Humans may edit `EDITABLE_SECTIONS` only: `Working draft` and `Acceptance criteria` (`body.EDITABLE_SECTIONS`).
@@ -195,13 +197,38 @@ python -m tasksmith --root /tmp/tasksmith-intake intake --items /tmp/tasksmith-i
 
 ## Intake
 
-`tasksmith.intake.register_items` and the CLI `intake` command accept a JSON array of items (`text`; `owner` is `HUMAN` or `AI` (default `HUMAN`); `section`; `register` (default true); `reason`).
+`tasksmith.intake.register_items` and the CLI `intake` command accept a JSON array of items. Each item is a JSON object.
+
+| Key | Role |
+|-----|------|
+| `text` | Required task title / objective source |
+| `owner` | `HUMAN` or `AI` (default `HUMAN`) |
+| `register` | `true` / `false` (default `true`) — skip creation when `false` |
+| `reason` | Text recorded when `register` is `false` |
+| `source_id` | Optional stable id for the intake-seen ledger |
+| `name`, `due_on`, `section`, `executor`, `depends_on`, `start_on`, `tags`, `objective`, `deliverables`, `procedure`, `acceptance`, `judgments`, `references`, `parent` | Same fields as `update --set` / create (see **Operator workflows**) |
 
 Created tasks use `state: REVIEW`; `HUMAN` gets `flow: personal`, `AI` gets `flow: dag`. All specified tags are attached; `--reference` text goes in the `References` section.
 
 Duplicate suppression: among parentless tasks in the same project (including completed ones), if any task with the same `text` already carries one of the given tags, no new task is created. The second item with the same `text` in one call is also skipped (reason `already registered`).
 
-CLI: `intake --items <file> [--project <id>] --tag <name> [--tag ...] [--reference <text>]`. Output is JSON `{"created", "skipped", "failed"}` (indented only with `--json`). Exit code 0 when `failed` is empty, 1 otherwise; 2 when `--items` or any `--tag` is missing.
+CLI: `intake --items <file> [--project <id>] --tag <name> [--tag ...] [--reference <text>]`. With `--json`, stdout is `{"created", "skipped", "failed"}` (indented). Exit `0` when `failed` is empty, `1` otherwise, `2` when `--items` or any `--tag` is missing or the items file is invalid.
+
+`intake-seen` reads `state/intake-seen.jsonl`. With `--unseen ID` (repeatable), stdout lists source IDs from the arguments that are not yet in the ledger. Without `--unseen`, stdout is the count of recorded source IDs (or JSON `{"count": n}`).
+
+## Operator workflows
+
+These commands operate on the task store without advancing the DAG (except where noted). Field keys match `tasksmith.fields.FIELDS` (`fields` is not public API).
+
+| Goal | Command |
+|------|---------|
+| Register from JSON | `intake --items … --tag …` |
+| Query intake ledger | `intake-seen` / `intake-seen --unseen …` |
+| Inspect one task | `show <gid> [--history N]` |
+| List tasks | `list [--status open|done|all] [--owner …] [--tag …] [--due-before …] [--sort due|id]` |
+| Patch fields | `update <gid> --set field=value … [--add-tag …] [--remove-tag …] [--due YYYY-MM-DD]` |
+| Complete / cancel / reopen | `done` / `cancel` / `reopen` |
+| Comment | `comment <gid> --text …` |
 
 ## Ports
 
@@ -214,9 +241,21 @@ Four ports define how tasksmith talks to storage, humans, execution, and LLM int
 | Executor | `tasksmith.execution.Executor` — `used`, `submit`, `failure` | `GhdagExecutor` | `tasksmith.execution.set_executor` |
 | Thinker | `tasksmith.execution.Thinker` — `ask` | `GhdagThinker` | `tasksmith.execution.set_thinker` |
 
-Hosts also call `tasksmith.settings.set_settings(Settings(...))` — including `Settings.probes` for custom EXTERNAL probes (see **External nodes** above) — and may attach `tasksmith.events.EventSink` listeners. The CLI `--root` wires these four ports plus `Settings` with `LocalTaskStore`, `FileChannel`, and the ghdag-backed executor and thinker.
+Hosts also call `tasksmith.settings.set_settings(Settings(...))` — including `Settings.probes` for custom EXTERNAL probes (see **External nodes** above) and `Settings.executor_kinds` for non-`skill` executors — and may attach `tasksmith.events.EventSink` listeners. The CLI `--root` wires these four ports plus `Settings` with `LocalTaskStore`, `FileChannel`, and the ghdag-backed executor and thinker.
 
 Task dicts from the store include `completed_at` (ISO 8601 UTC, or `None` when incomplete). `list_tasks` returns completed tasks as well.
+
+### Port contracts (implementations)
+
+| Port | What callers must provide |
+|------|---------------------------|
+| `TaskStore` | Docstrings in `tasksmith.store.TaskStore` — task and story dict shapes, exceptions on missing ids |
+| `HumanChannel` | `ask` returns an opaque ref; `follow_up` / `announce` / `link` behave as in `tasksmith.human.HumanChannel` |
+| `Executor` | Idempotent `used` / `submit` / `failure`; custom executors must arrange `finish_node` with standard result markers (`tasksmith.execution.Executor`) |
+| `Thinker` | `ask(prompt, *, weight, timeout) -> str` (core uses `weight="light"`, `timeout=600`) |
+| `Probe` | Callable returning `ProbeResult` (`status`, optional `report`, `notify`) |
+| `ExecutorKind` | `exists`, `executor`, optional `relaxed_design_doc` registered in `Settings.executor_kinds` |
+| `EventSink` | Accept `TasksmithEvent` records (`tasksmith.events.EventSink`) |
 
 ## Asana as a task store
 
@@ -275,6 +314,9 @@ Under `<root>/.tasks/`:
 | `channel.lock` | Channel writer lock |
 | `state/pending.json` | Pending human interactions |
 | `state/metrics.jsonl` | Metrics events |
+| `state/digest.json` | Review digest cursor state |
+| `state/intake-seen.jsonl` | Intake source_id ledger (UTC `at` per line) |
+| `state/intake-seen.jsonl.lock` | Lock while appending intake-seen records |
 
 CLI commands with `--route` also use `<root>/jobs/` (ghdag queue; override with `--queue-dir`) and `<root>/.pipeline-state/`.
 
@@ -283,53 +325,227 @@ Ids are decimal strings allocated from `counter` with an `O_CREAT|O_EXCL` lock s
 ## CLI
 
 ```
-python -m tasksmith [--root DIR] [--queue-dir DIR] [--route ENGINE[:MODEL]]... COMMAND
+python -m tasksmith [--root DIR] [--queue-dir DIR] [--route ENGINE[:MODEL]]... [--timezone TZ] COMMAND ...
 ```
 
-| Command | Purpose |
-|---------|---------|
-| `reconcile` | Scan tasks and report ready, review, waiting human, blocked, and drift buckets. |
-| `tick` | Advance the pipeline (enqueue AI work, request humans, run EXTERNAL probes). **Requires `--route`.** `--max-external` (default 3) caps probes per tick. |
-| `external add` | Create an EXTERNAL task. Requires `--title` and `--check`; exactly one of `--at ISO` or `--in MINUTES`; optional `--every`, `--max` (`check_max`, default 5), `--window`, repeated `--param key=value`, `--report-to`, `--project`. Prints the new task id. |
-| `intake` | Register tasks from a JSON item list (`--items FILE [--project ID] --tag NAME ...` [`--reference TEXT`]; JSON result). Exit 0 when `failed` is empty, 1 if any failures, 2 if required flags missing. |
-| `tags` | Summarize tasks by tag (`[--project ID] [--finished-since ISO] [--finished-until ISO]`; `--json` for JSON). Without `--json`, one line per tag: `<tag> open=<n> done=<n> finished=<bool>`. Time values without a timezone are UTC; unparseable values exit 2. |
-| `section` | Assign section ids from host rules (`--max` default 200). |
-| `adopt` | Adopt store completion flags into pipeline state. |
-| `finish-node` | Apply a job result to a task (`task_gid --result PATH --meta-digest DIGEST`). |
-| `recover` | Retry a stuck AI node (`task_gid`). |
-| `request-human` | Send a human request for a task (`task_gid`). |
-| `record-human-reply` | Record and interpret a human reply (`task_gid --message TEXT --ref REF`). **Requires `--route`.** |
-| `metrics` | Print rolling metrics (`--days`, default 7). |
+Global options (before the command):
 
-Shared flags: `--json`, `--dry-run`, `--project`.
+| Flag | Meaning |
+|------|---------|
+| `--root` | Local store root; falls back to `TASKSMITH_ROOT` |
+| `--queue-dir` | Ghdag queue directory (default `<root>/jobs` when `--root` is set) |
+| `--route` | Engine[:model] route (repeatable). Required for `tick` and `record-human-reply` when using `--root` without a host-injected executor/thinker |
+| `--timezone` | IANA timezone for `Settings.timezone` when using `--root` (default `UTC`) |
+
+`--timezone` and per-command `--sections-file` require `--root`. Most store-mutating commands exit `2` when `--root` / `TASKSMITH_ROOT` is missing.
+
+### reconcile
+
+Classify incomplete tasks.
+
+| Flag | Notes |
+|------|-------|
+| `--project` | Project filter |
+| `--json` | Reconcile buckets as JSON (lists of nodes; bodies stripped) |
+
+Writes: no. Exit: `0`. Text line: `ready=… review=… waiting_human=… blocked=… drift=…` plus `ready:` lines.
+
+### tick
+
+Advance the pipeline (AI runs, human requests, external probes, section assign, adopt, rollup, review transitions).
+
+| Flag | Default | Notes |
+|------|---------|-------|
+| `--project` | — | Project filter |
+| `--json` | off | `status`, `task_gid`, `name`, `message`, `request_text`, `reminded_gids`, `counts`, `warnings`, optional `dry_run` |
+| `--dry-run` | off | No writes |
+| `--max` | `1` when unset | Max concurrent AI runs (>=1) |
+| `--max-human` | `3` | Max human requests per tick |
+| `--max-review` | `1` | Max review transitions |
+| `--max-rollup` | `5` | Max rollup actions |
+| `--max-adopt` | `10` | Max adoption actions inside tick |
+| `--max-section` | `5` | Max section assignments per tick |
+| `--max-external` | `3` | Max external probes per tick |
+| `--sections-file` | — | Section rules JSON (with `--root`, merged into Settings) |
+
+Writes: yes (unless `--dry-run`). Exit: `0`, or `2` when `--route` is required but missing.
+
+### section
+
+Assign section metadata from `Settings.sections` / `--sections-file`.
+
+| Flag | Default | Notes |
+|------|---------|-------|
+| `--project`, `--json`, `--dry-run` | | |
+| `--max-section` | `200` | Max assignments (>=0) |
+| `--sections-file` | — | Required with `--root` when sections are not pre-installed |
+
+Writes: yes (unless `--dry-run`). Exit: `0`, or `2` when sections file missing with `--root`.
+
+### adopt
+
+Adopt store completion flags into pipeline state.
+
+| Flag | Default |
+|------|---------|
+| `--max-adopt` | `10` |
+
+Writes: yes (unless `--dry-run`). Exit: `0`, or `1` when adoption errors occur.
+
+### finish-node
+
+Apply a ghdag job result file to a task.
+
+Positional: `task_gid`. Requires `--result` and `--meta-digest`. Optional `--json`, `--dry-run`. Writes: yes (unless `--dry-run`). Exit: `0`.
+
+### recover
+
+Retry a stuck AI node. Positional: `task_gid`. Optional `--project`, `--json`, `--dry-run`. Writes: yes (unless `--dry-run`). Exit: `0` when recovered, `1` otherwise.
+
+### request-human
+
+Send a human request for a task. Positional: `task_gid`. Optional `--project`, `--json`, `--dry-run`. Writes: yes (unless `--dry-run`). Exit: `0`.
+
+### record-human-reply
+
+Record and interpret a human reply. Positional: `task_gid`. Requires `--message` and `--ref`. Optional `--project`, `--json`, `--dry-run`. Needs `--route` (or host thinker). Writes: yes (unless `--dry-run`). Exit: `0`.
+
+### metrics
+
+Rolling metrics from `state/metrics.jsonl`.
+
+| Flag | Default |
+|------|---------|
+| `--days` | `7` (>=1) |
+
+Writes: no. Exit: `0`.
+
+### intake
+
+Register tasks from a JSON array (`--items` file, repeatable `--tag`, optional `--reference`, `--project`, `--json`, `--dry-run`). JSON stdout: `created`, `skipped`, `failed`. Exit: `0` / `1` / `2` as in **Intake**.
+
+### intake-seen
+
+Query intake seen ledger. `--unseen` (repeatable) lists unseen source IDs; otherwise prints count or JSON `{"count": n}`. Exit: `0`.
+
+### tags
+
+Summarize tasks by tag. `--finished-since` / `--finished-until` filter finished groups by `finished_at` (timezone-less instants parsed as UTC; `--finished-until` is exclusive: groups with `finished_at >= until` are dropped). Exit: `0`, or `2` on bad instants.
+
+### external add
+
+Create an EXTERNAL task. Requires `--title`, `--check`, and exactly one of `--at YYYY-MM-DDTHH:MM` or `--in MINUTES`. Optional `--every` (default 60), `--check-max` (default 5), `--window`, `--param key=value` (repeatable), `--report-to`, `--depends-on`, `--tag`, `--project`, `--json`, `--dry-run`. Writes: yes (unless `--dry-run`). Exit: `0` / `2`.
+
+### show
+
+Show one task. Positional: `task_gid`. `--history` (default 5). `--json` emits the ops view dict. Exit: `0`, `1` when not found.
+
+### list
+
+List tasks with filters (`--status`, `--owner`, `--tag`, `--due-before`, `--sort`). Exit: `0`.
+
+### update
+
+Patch task fields. Positional: `task_gid`. `--set field=value` (repeatable), `--add-tag`, `--remove-tag`, `--due`, `--json`, `--dry-run`. Exit: `0` / `1` / `2`.
+
+### done / cancel / reopen / comment
+
+Lifecycle and comments. `done` / `cancel` accept optional `--note`. `comment` requires `--text`. All support `--json` and `--dry-run` where applicable. Exit: `0` (or `1` on store errors).
+
+## Control metadata
+
+Keys in the **Control metadata** section that the core reads (from `src/tasksmith/`):
+
+| Key | Who sets | Meaning |
+|-----|----------|---------|
+| `format` | Core / templates | `tasksmith/v1` marker |
+| `state` | Core / operators | Pipeline state |
+| `owner` | Core / operators | `HUMAN` / `AI` / `EXTERNAL` |
+| `flow` | Core | `dag` or `personal` |
+| `executor` | Operators | `<kind>:<name>` when `owner: AI` |
+| `depends_on` | Operators | Comma-separated task ids |
+| `inputs` / `outputs` | Operators | Opaque labels (finish_node digest) |
+| `tags` | Operators | Comma-separated tag names |
+| `section` | Operators / assign_sections | Section id |
+| `start_on` | Operators | `YYYY-MM-DD` schedule hint |
+| `location` | Operators | Parent location hint for reconcile |
+| `check` / `check_at` / `check_every` / `check_max` | EXTERNAL setup | Probe scheduling (see **External nodes**) |
+| `check_window` / `check_params` / `report_to` / `check_in_quiet` | EXTERNAL setup | Optional probe behaviour |
+| `_checks` | Core | External probe attempt count |
+| `_remind` | Operators | `off` disables reminders |
+| `_waiting_since` | Core | ISO timestamp when human wait started |
+| `_reminded_count` | Core | Human reminder count |
+| `_request_id` | Core | Human channel request ref |
+| `_review_requested` | Core | Review digest timestamp |
+| `_replan_count` | Core | Human replan generation |
+| `_section_unresolved` | Core | Section assignment failure marker |
+| `_andon_id` | Legacy | Old request id alias (read only) |
+
+## Settings
+
+`Settings` is a frozen dataclass; pass keyword arguments only (`tasksmith.settings.set_settings`).
+
+| Field | Required | Default | Use |
+|-------|----------|---------|-----|
+| `state_dir` | yes | — | Directory for `pending.json`, `metrics.jsonl`, `digest.json`, `intake-seen.jsonl` |
+| `project_id` | yes | — | Default project id (may be `None` locally) |
+| `executor_exists` | yes | — | Callable checking executor name availability |
+| `executor_kinds` | no | `{}` | Map kind name → `ExecutorKind` |
+| `request_channel_id` | no | `None` | Channel id for human requests |
+| `timezone` | no | `"UTC"` | IANA zone for local timestamps and external scheduling |
+| `sections` | no | `None` | `SectionsConfig` for `assign_sections` |
+| `remind_after_hours` | no | `24` | First human reminder threshold |
+| `remind_max_count` | no | `3` | Max reminders per wait |
+| `review_daily_cap` | no | `3` | Cap review digest entries per day |
+| `quiet_hours` | no | `None` | `(start, end)` `HH:MM` pair in `timezone` |
+| `digest_at` | no | `None` | Review digest schedule hint |
+| `probes` | no | `{}` | Custom external probes |
+
+## Time and timezones
+
+| Input | Zone |
+|-------|------|
+| `external add --at` without offset | `Settings.timezone` |
+| `check_at` stored on EXTERNAL bodies | `Settings.timezone` (formatted without offset) |
+| `Settings.quiet_hours` | `Settings.timezone` |
+| `tags --finished-since` / `--finished-until` without offset | UTC |
+| `completed_at` on tasks | UTC |
+| `intake-seen.jsonl` `at` field | UTC (timezone-aware) |
+| `due_on` / `start_on` | Calendar dates (`YYYY-MM-DD`), not clock time |
+
+CLI local mode sets `Settings.timezone` from `--timezone` (default `UTC` when `--root` is used).
+
+## Language packs
+
+The bundled pack is English (`tasksmith.language_en.EN`). Hosts provide other languages by building a `LanguagePack` and calling `tasksmith.language.set_language(pack)` (`None` resets to English). `set_language` calls `validate_pack` and raises `ValueError` with one line per problem when headings, messages, violations, word_lists keys, or format-string placeholders diverge from `language_en.EN`.
+
+A pack controls section headings and the strings tasksmith writes in comments and violation messages.
 
 ## Public API
 
-Only the modules and names below are public. Names not listed here, and any module without a listing, are not part of the stable API.
+Only the modules and names below are public. Names not listed here, and any module without a listing, are not part of the stable API. Modules such as `tasksmith.local`, `tasksmith.store`, `tasksmith.pending`, `tasksmith.fields`, `tasksmith.ops`, and submodules under `tasksmith.asana.*` are internal (some define `__all__` for in-package use only).
 
 | Module | Names |
 |--------|-------|
-| `tasksmith` | `LocalTaskStore`, `TaskNotFoundError`, `TaskStore`, `TaskStoreError` |
+| `tasksmith` | `LocalTaskStore`, `TaskNotFoundError`, `TaskStore`, `TaskStoreError`, `__version__` |
+| `tasksmith.asana` | `AsanaAPIError`, `AsanaClient`, `AsanaConfigError`, `AsanaError`, `AsanaRateLimitError`, `AsanaTaskStore` |
 | `tasksmith.body` | `EDITABLE_SECTIONS`, `FORMAT_MARKER`, `FORMAT_VERSION`, `build_controlled_notes`, `format_version`, `is_controlled_notes`, `new_controlled_notes`, `parse_meta_field`, `parse_sections`, `parse_start_on`, `remove_meta_field`, `replace_editable_sections`, `section_items`, `serialize_sections`, `set_start_on`, `update_meta_field` |
 | `tasksmith.cli` | `main` |
 | `tasksmith.events` | `EVENT_KINDS`, `EventKind`, `EventSink`, `NullSink`, `TasksmithEvent`, `first_line`, `safe_emit`, `utc_now_iso` |
-| `tasksmith.execution` | `EngineFailed`, `EngineUnavailable`, `Executor`, `GhdagExecutor`, `GhdagThinker`, `Thinker`, `executor`, `set_executor`, `set_thinker`, `thinker` |
+| `tasksmith.execution` | `EngineFailed`, `EngineUnavailable`, `Executor`, `ExecutorKind`, `GhdagExecutor`, `GhdagThinker`, `Thinker`, `executor`, `set_executor`, `set_thinker`, `thinker` |
 | `tasksmith.external` | `BUILTIN_PROBES`, `Probe`, `ProbeResult`, `external_violations`, `format_check_at`, `in_window`, `new_external_body`, `next_window_start`, `parse_check_at`, `parse_check_params`, `resolve_probe` |
+| `tasksmith.file_channel` | `FileChannel` |
 | `tasksmith.gates` | `AC_MAX_COUNT`, `AC_MIN_COUNT`, `check_design_doc`, `format_violations_comment` |
 | `tasksmith.human` | `HumanChannel`, `RequestHumanResult`, `RequestReviewResult`, `RecordHumanReplyResult`, `build_human_request_text`, `request_human`, `build_review_request_text`, `request_review`, `post_review_digest`, `collect_human_reply_violations`, `record_human_reply`, `remind_waiting_humans`, `parse_judgment_choices` |
-| `tasksmith.language` | `LanguagePack`, `SECTION_IDS`, `language`, `language_installed`, `set_language` |
+| `tasksmith.intake` | `IntakeResult`, `mark_seen`, `register_items`, `seen_ids`, `unseen` |
+| `tasksmith.language` | `LanguagePack`, `SECTION_IDS`, `language`, `language_installed`, `set_language`, `validate_pack` |
 | `tasksmith.language_en` | `EN` |
 | `tasksmith.model` | `FLOW_DAG`, `FLOW_PERSONAL`, `OwnerType`, `PipelineState`, `Violation` |
 | `tasksmith.reconcile` | `ReconcileNode`, `ReconcileResult`, `reconcile` |
 | `tasksmith.runtime` | `human_channel`, `human_channel_installed`, `set_human_channel`, `set_task_store`, `task_store` |
 | `tasksmith.sections` | `SectionDef`, `SectionsConfig`, `classify_section`, `evaluate_classification`, `sections_config_from_mapping` |
 | `tasksmith.settings` | `Settings`, `set_settings`, `settings`, `settings_installed` |
-| `tasksmith.tick` | `AdoptResult`, `FinishNodeResult`, `RecoverResult`, `SectionAssignment`, `TickResult`, `adopt_completions`, `aggregate_metrics`, `assign_sections`, `finish_node`, `format_metrics_text`, `recover`, `tick` |
 | `tasksmith.tags` | `TagGroup`, `parse_tags`, `set_tags`, `summarize` |
-| `tasksmith.intake` | `IntakeResult`, `register_items` |
+| `tasksmith.tick` | `AdoptResult`, `FinishNodeResult`, `RecoverResult`, `SectionAssignment`, `TickResult`, `adopt_completions`, `aggregate_metrics`, `assign_sections`, `finish_node`, `format_metrics_text`, `recover`, `section_counts`, `tick` |
 | `tasksmith.transition` | `RollupResult`, `pipeline_status_comment`, `plan_parent_due`, `rollup_parent_due`, `rollup_parent_of_task`, `transition_task`, `validate_subtask_row` |
-| `tasksmith.file_channel` | `FileChannel` |
 
-## Language packs
-
-The bundled pack is English (`tasksmith.language_en.EN`). Hosts provide other languages by building a `LanguagePack` and calling `tasksmith.language.set_language(pack)` (`None` resets to English). A pack controls section headings and the strings tasksmith writes in comments and violation messages.
