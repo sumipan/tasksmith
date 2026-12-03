@@ -26,7 +26,7 @@ from tasksmith.body import (
     update_meta_field,
 )
 from tasksmith.events import EventSink, first_line
-from tasksmith.execution import EngineFailed, EngineUnavailable, thinker
+from tasksmith.execution import thinker
 from tasksmith.gates import check_design_doc, format_violations_comment
 from tasksmith.language import language
 from tasksmith.model import OwnerType, PipelineState
@@ -343,7 +343,7 @@ def request_human(
     try:
         ref = human_channel().ask(request_text)
     except Exception as exc:
-        detail = f"ask failed: {type(exc).__name__}: {str(exc).splitlines()[0]}"
+        detail = f"ask failed: {type(exc).__name__}: {(str(exc).splitlines() or [''])[0]}"
         transition_task(
             task_gid,
             state=PipelineState.BLOCKED,
@@ -1060,11 +1060,9 @@ def record_human_reply(
 
     try:
         engine_stdout = thinker().ask(prompt, weight="light", timeout=600)
-    except EngineUnavailable:
-        if not dry_run and human_channel_installed():
-            human_channel().follow_up(ref, language().messages["human_reply.engine_paused"])
-        raise
-    except EngineFailed:
+    except Exception:
+        # Any thinker failure (EngineUnavailable, EngineFailed, TimeoutError, ...)
+        # pauses the reply: notify once and re-raise without touching state.
         if not dry_run and human_channel_installed():
             human_channel().follow_up(ref, language().messages["human_reply.engine_paused"])
         raise

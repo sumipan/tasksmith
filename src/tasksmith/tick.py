@@ -1248,7 +1248,7 @@ def _tick_body(
             )
         except Exception as exc:
             detail = (
-                f"submit failed: {type(exc).__name__}: {str(exc).splitlines()[0]}"
+                f"submit failed: {type(exc).__name__}: {(str(exc).splitlines() or [''])[0]}"
             )
             try:
                 transition_task(
