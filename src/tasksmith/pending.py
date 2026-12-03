@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from tasksmith.intake import _seen_lock
 from tasksmith.settings import settings
 
 __all__ = [
@@ -91,26 +92,28 @@ def _delivered_ids(entry: dict[str, Any]) -> list[str]:
 
 
 def register(ref: str, loop_id: str) -> None:
-    data = _load_map()
-    existing = data.get(ref)
-    delivered_event_ids = _delivered_ids(existing) if isinstance(existing, dict) else []
-    data[ref] = {
-        "loop_id": loop_id,
-        "question_id": None,
-        "delivered_event_ids": delivered_event_ids,
-    }
-    _atomic_write(data)
+    with _seen_lock(pending_path()):
+        data = _load_map()
+        existing = data.get(ref)
+        delivered_event_ids = _delivered_ids(existing) if isinstance(existing, dict) else []
+        data[ref] = {
+            "loop_id": loop_id,
+            "question_id": None,
+            "delivered_event_ids": delivered_event_ids,
+        }
+        _atomic_write(data)
 
 
 def set_question(ref: str, question_id: str) -> None:
-    data = _load_map()
-    entry = data.get(ref)
-    if not isinstance(entry, dict):
-        return
-    entry = dict(entry)
-    entry["question_id"] = question_id
-    data[ref] = entry
-    _atomic_write(data)
+    with _seen_lock(pending_path()):
+        data = _load_map()
+        entry = data.get(ref)
+        if not isinstance(entry, dict):
+            return
+        entry = dict(entry)
+        entry["question_id"] = question_id
+        data[ref] = entry
+        _atomic_write(data)
 
 
 def lookup(ref: str) -> PendingLoop | None:
@@ -133,19 +136,21 @@ def find_by_loop_id(loop_id: str) -> str | None:
 
 
 def clear_question(ref: str) -> None:
-    data = _load_map()
-    entry = data.get(ref)
-    if not isinstance(entry, dict):
-        return
-    entry = dict(entry)
-    entry["question_id"] = None
-    data[ref] = entry
-    _atomic_write(data)
+    with _seen_lock(pending_path()):
+        data = _load_map()
+        entry = data.get(ref)
+        if not isinstance(entry, dict):
+            return
+        entry = dict(entry)
+        entry["question_id"] = None
+        data[ref] = entry
+        _atomic_write(data)
 
 
 def unregister(ref: str) -> None:
-    data = _load_map()
-    if ref not in data:
-        return
-    del data[ref]
-    _atomic_write(data)
+    with _seen_lock(pending_path()):
+        data = _load_map()
+        if ref not in data:
+            return
+        del data[ref]
+        _atomic_write(data)

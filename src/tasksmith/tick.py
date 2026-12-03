@@ -1239,12 +1239,32 @@ def _tick_body(
             execution_id=_execution_id("tick", node.task_gid),
             detail=language().messages["tick.running_detail"].format(generation=generation),
         )
-        llm_uuid = run_ex.submit(
-            node.task_gid,
-            prompt,
-            idempotency_key=idem_key,
-            meta_digest=meta_digest,
-        )
+        try:
+            llm_uuid = run_ex.submit(
+                node.task_gid,
+                prompt,
+                idempotency_key=idem_key,
+                meta_digest=meta_digest,
+            )
+        except Exception as exc:
+            detail = (
+                f"submit failed: {type(exc).__name__}: {str(exc).splitlines()[0]}"
+            )
+            try:
+                transition_task(
+                    node.task_gid,
+                    state=PipelineState.BLOCKED,
+                    actor="tasksmith-tick",
+                    execution_id=_execution_id("tick", node.task_gid),
+                    detail=detail,
+                )
+            except Exception:
+                _log.exception(
+                    "failed to block node %s after submit failure",
+                    node.task_gid,
+                )
+                raise exc from None
+            raise
         if llm_uuid is None:
             messages.append(language().messages["tick.skip_enqueue_key_in_use"].format(task_gid=node.task_gid))
         else:
