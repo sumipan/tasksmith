@@ -4,6 +4,12 @@ from __future__ import annotations
 
 from typing import Protocol, runtime_checkable
 
+__all__ = [
+    "TaskNotFoundError",
+    "TaskStore",
+    "TaskStoreError",
+]
+
 
 class TaskStoreError(Exception):
     """Base error for task store operations."""
@@ -38,16 +44,27 @@ class TaskStore(Protocol):
     """
 
     def get_task(self, task_gid: str) -> dict:
-        """Return one task by id."""
+        """Return one task by id.
+
+        Raises ``TaskNotFoundError`` when the id does not exist.
+        """
 
     def list_tasks(self, project_gid: str | None = None) -> list[dict]:
-        """Return top-level tasks for a project (or all projects when omitted).
+        """Return top-level tasks (children appear only under ``subtasks``, not here).
 
-        Includes completed tasks; each row exposes ``completed_at`` when completed.
+        When ``project_gid`` is ``None``, scope depends on the implementation:
+        remote stores typically use their configured default project; local file
+        storage returns every top-level task. Includes completed tasks; each row
+        exposes ``completed_at`` when completed.
         """
 
     def get_task_stories(self, task_gid: str) -> list[dict]:
-        """Return comment and system stories in append order."""
+        """Return comment and system stories in append order.
+
+        Raises ``TaskNotFoundError`` when the task id does not exist. Drift
+        detection in reconcile looks at ``type == "system"`` lines whose text
+        matches description/name change phrases.
+        """
 
     def create_task(
         self,
@@ -59,7 +76,11 @@ class TaskStore(Protocol):
         body: str | None = None,
         assign_owner: str | None = None,
     ) -> str:
-        """Create a top-level task and return its id."""
+        """Create a top-level task and return its id.
+
+        ``assign_owner`` is accepted for API compatibility; implementations may
+        ignore it.
+        """
 
     def create_subtask(
         self,
@@ -72,7 +93,11 @@ class TaskStore(Protocol):
         body: str | None = None,
         assign_owner: str | None = None,
     ) -> str:
-        """Create a child task and return its id."""
+        """Create a child task and return its id.
+
+        ``assign_owner`` is accepted for API compatibility; implementations may
+        ignore it. Raises ``TaskNotFoundError`` when ``parent_gid`` is missing.
+        """
 
     def update_task(
         self,
@@ -84,10 +109,19 @@ class TaskStore(Protocol):
         body: str | None = None,
         completed: bool | None = None,
     ) -> None:
-        """Patch fields that are not ``None``."""
+        """Patch fields that are not ``None``.
+
+        Omitted fields must remain unchanged. Setting ``completed=True`` should
+        populate ``completed_at``. Parent due-date roll-up in the core expects
+        child tasks to expose boolean ``completed`` and string ``gid``.
+        Raises ``TaskNotFoundError`` when the task id does not exist.
+        """
 
     def add_comment(self, task_gid: str, text: str) -> None:
-        """Append a comment story."""
+        """Append a comment story.
+
+        Raises ``TaskNotFoundError`` when the task id does not exist.
+        """
 
     def ai_actor_names(self) -> frozenset[str]:
         """Names treated as automation when reading story authors."""

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 
 import pytest
 
@@ -12,7 +14,7 @@ from tasksmith.execution import ExecutorKind, set_executor
 from tasksmith.model import OwnerType, PipelineState
 from tasksmith.runtime import set_task_store
 from tasksmith.settings import Settings, set_settings
-from tasksmith.tick import finish_node, recover, tick
+from tasksmith.tick import aggregate_metrics, finish_node, recover, tick
 
 
 @dataclass
@@ -381,3 +383,19 @@ def test_tick_failed_job_blocked_even_if_name_no_longer_exists(tmp_path, orchest
     secs = parse_sections(store.get_task(gid)["body"])
     assert secs and "state: BLOCKED" in secs["control"]
     assert skill_track.failure_calls == [key]
+
+
+def test_aggregate_metrics_counts_non_numeric_task_ids(tmp_path) -> None:
+    """Refs: #8675 AC6."""
+    metrics_path = tmp_path / "metrics.jsonl"
+    now = datetime(2026, 6, 1, 12, 0, 0, tzinfo=timezone.utc)
+    record = {
+        "kind": "tasksmith_tick",
+        "task_gid": "abc-1",
+        "timestamp": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "status": "ok",
+    }
+    metrics_path.write_text(json.dumps(record) + "\n", encoding="utf-8")
+    summary = aggregate_metrics(metrics_path, days=7, now=now)
+    assert summary["tick_count"] == 1
+    assert "fixture_excluded" not in summary

@@ -63,6 +63,7 @@ __all__ = [
     "finish_node",
     "format_metrics_text",
     "recover",
+    "section_counts",
     "tick",
 ]
 
@@ -822,7 +823,7 @@ def assign_sections(
     return out
 
 
-def _section_counts(assignments: Sequence[SectionAssignment]) -> dict[str, int]:
+def section_counts(assignments: Sequence[SectionAssignment]) -> dict[str, int]:
     counts = {k: 0 for k in SECTION_OUTCOMES}
     for a in assignments:
         counts[a.outcome] = counts.get(a.outcome, 0) + 1
@@ -850,7 +851,7 @@ def _assign_sections_step(
         now=now,
         warnings=messages,
     )
-    by_outcome = _section_counts(assignments)
+    by_outcome = section_counts(assignments)
     sectioned = sum(by_outcome[k] for k in ("moved", "adopted", "classified", "inherited"))
     counts["sectioned"] = sectioned
     if dry_run:
@@ -1657,14 +1658,13 @@ def aggregate_metrics(
     days: int = 7,
     now: datetime | None = None,
 ) -> dict[str, Any]:
-    """Aggregate the tasksmith metrics JSONL (deterministic; fixture gids are excluded)."""
+    """Aggregate the tasksmith metrics JSONL (deterministic)."""
     path = metrics_path if metrics_path is not None else _default_metrics_path()
     clock = now or datetime.now(timezone.utc)
     if clock.tzinfo is None:
         clock = clock.replace(tzinfo=timezone.utc)
     cutoff = clock - timedelta(days=days)
 
-    fixture_excluded = 0
     tick_rows: list[dict[str, Any]] = []
     human_rows: list[dict[str, Any]] = []
     template_rows: list[dict[str, Any]] = []
@@ -1680,10 +1680,6 @@ def aggregate_metrics(
                 except json.JSONDecodeError:
                     continue
                 if not isinstance(record, dict):
-                    continue
-                task_gid = record.get("task_gid")
-                if isinstance(task_gid, str) and task_gid and not task_gid.isdigit():
-                    fixture_excluded += 1
                     continue
                 ts = _parse_metrics_timestamp(record.get("timestamp"))
                 if ts is None:
@@ -1789,7 +1785,6 @@ def aggregate_metrics(
             "created_total": created_total,
             "error_total": error_total,
         },
-        "fixture_excluded": fixture_excluded,
     }
 
 
@@ -1798,7 +1793,6 @@ def format_metrics_text(summary: dict[str, Any]) -> str:
     lines = [
         f"period_days: {summary['period_days']}",
         f"tick_count: {summary['tick_count']}",
-        f"fixture_excluded: {summary['fixture_excluded']}",
         "tick_status:",
     ]
     for status, n in sorted(summary.get("tick_status", {}).items()):

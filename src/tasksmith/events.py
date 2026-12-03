@@ -56,7 +56,14 @@ class TasksmithEvent:
 
 
 class EventSink(Protocol):
-    def emit(self, event: TasksmithEvent) -> None: ...
+    """Receive structured tasksmith action events from the core."""
+
+    def emit(self, event: TasksmithEvent) -> None:
+        """Record one event.
+
+        Implementations should not raise; the core uses ``safe_emit`` which
+        logs and swallows exceptions when a sink is provided.
+        """
 
 
 class NullSink:

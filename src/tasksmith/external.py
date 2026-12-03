@@ -37,12 +37,15 @@ _WINDOW_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]):([0-5]\d)$"
 
 @dataclass(frozen=True)
 class ProbeResult:
+    """Outcome of an external-owner probe invocation."""
+
     status: str  # done | continue | speak
     report: str = ""
     notify: bool = True
 
 
 Probe = Callable[[dict[str, Any], dict[str, str]], ProbeResult]
+"""Callable that inspects a task dict and control meta; must return ``ProbeResult``."""
 
 
 def _tz() -> ZoneInfo:

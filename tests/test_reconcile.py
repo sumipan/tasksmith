@@ -108,43 +108,24 @@ def test_reconcile_list_tasks_exception_returns_diagnostic_empty_result(
 def test_reconcile_missing_waiting_external_message_returns_key_error(
     orchestration_env,
 ) -> None:
-    """Refs: #8110."""
+    """Refs: #8110 / #8675 — invalid packs are rejected at set_language."""
+    import pytest
     from tasksmith.language import LanguagePack, set_language
     from tasksmith.language_en import EN
 
     messages = {k: v for k, v in EN.messages.items() if k != "reconcile.waiting_external"}
-    set_language(
-        LanguagePack(
-            headings=EN.headings,
-            original_notes_heading=EN.original_notes_heading,
-            meta_tip=EN.meta_tip,
-            messages=messages,
-            violations=EN.violations,
-            word_lists=EN.word_lists,
-            prompts=EN.prompts,
-        )
+    bad_pack = LanguagePack(
+        headings=EN.headings,
+        original_notes_heading=EN.original_notes_heading,
+        meta_tip=EN.meta_tip,
+        messages=messages,
+        violations=EN.violations,
+        word_lists=EN.word_lists,
+        prompts=EN.prompts,
     )
-    try:
-        store = orchestration_env
-        store.create_task(
-            "ext",
-            body=build_controlled_notes(
-                objective="Wait",
-                owner=OwnerType.EXTERNAL,
-                state=PipelineState.READY,
-                flow="dag",
-                acceptance=["Done"],
-            ),
-        )
-
-        result = reconcile()
-
-        assert result.error == "KeyError: 'reconcile.waiting_external'"
-        assert result.warnings == [
-            "reconcile_failed: KeyError: 'reconcile.waiting_external'"
-        ]
-    finally:
-        set_language(None)
+    with pytest.raises(ValueError, match="reconcile.waiting_external"):
+        set_language(bad_pack)
+    set_language(None)
 
 
 def test_reconcile_success_has_no_failure_diagnostic(orchestration_env) -> None:

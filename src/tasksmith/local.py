@@ -14,6 +14,8 @@ from typing import Any, Iterator
 
 from tasksmith.store import TaskNotFoundError, TaskStoreError
 
+__all__ = ["LocalTaskStore"]
+
 
 def _utcnow() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -50,6 +52,12 @@ class LocalTaskStore:
         return self._public_task(task_gid, raw, include_subtasks=not raw.get("parent"))
 
     def list_tasks(self, project_gid: str | None = None) -> list[dict]:
+        """List top-level tasks from disk.
+
+        Unlike the remote Asana store, ``project_gid=None`` returns tasks from
+        every project folder (no default-project filter). Tasks with a ``parent``
+        field are omitted from this list and only appear under ``subtasks``.
+        """
         if not self._tasks_dir.is_dir():
             return []
         items: list[dict] = []

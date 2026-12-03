@@ -21,7 +21,7 @@ __all__ = [
 _settings: Settings | None = None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class Settings:
     state_dir: Path
     project_id: str | None

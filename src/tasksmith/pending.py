@@ -1,7 +1,7 @@
-"""tasksmith pending map: ref -> loop_id / question_id / delivered_event_ids.
+"""Pending map: human-channel ref -> loop / question metadata.
 
-Moved from the old `tools.loops_host.pending` and dedicated to tasksmith (Human-as-a-Node).
-Persisted to `jobs/tasksmith/pending.json` (#3320).
+Persists to ``<Settings.state_dir>/pending.json``. Hosts map request refs
+from ``HumanChannel.ask`` to loop identifiers while humans respond.
 """
 from __future__ import annotations
 
@@ -14,6 +14,17 @@ from pathlib import Path
 from typing import Any
 
 from tasksmith.settings import settings
+
+__all__ = [
+    "PendingLoop",
+    "clear_question",
+    "find_by_loop_id",
+    "lookup",
+    "pending_path",
+    "register",
+    "set_question",
+    "unregister",
+]
 
 
 def pending_path() -> Path:
