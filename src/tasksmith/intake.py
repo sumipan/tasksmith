@@ -202,20 +202,8 @@ def _source_id_value(item: dict) -> str | None | bool:
     return text
 
 
-def _due_on_error(item: dict) -> str | None:
-    if "due_on" not in item:
-        return None
-    raw = item.get("due_on")
-    if raw is None:
-        return None
-    try:
-        parse_due_on(raw)
-    except ValueError as exc:
-        return str(exc)
-    return None
-
-
 def _due_on_value(item: dict) -> str | None:
+    """Return the item's validated due_on, or None when absent/null; raise ValueError if malformed."""
     raw = item.get("due_on")
     if raw is None:
         return None
@@ -271,11 +259,11 @@ def _process_plain_item(
         failed.append({"text": text, "error": f"invalid owner: {raw_owner}"})
         return
 
-    due_err = _due_on_error(item)
-    if due_err is not None:
-        failed.append({"text": text, "error": due_err})
+    try:
+        due_on = _due_on_value(item)
+    except ValueError as exc:
+        failed.append({"text": text, "error": str(exc)})
         return
-    due_on = _due_on_value(item) if "due_on" in item and item.get("due_on") is not None else None
 
     if _already_registered(existing, tags=normalized_tags, text=text) or text in seen_texts:
         skipped.append({"text": text, "reason": "already registered"})
@@ -368,11 +356,11 @@ def _process_seen_item(
             failed.append({"text": text, "error": f"invalid owner: {raw_owner}"})
             return
 
-        due_err = _due_on_error(item)
-        if due_err is not None:
-            failed.append({"text": text, "error": due_err})
+        try:
+            due_on = _due_on_value(item)
+        except ValueError as exc:
+            failed.append({"text": text, "error": str(exc)})
             return
-        due_on = _due_on_value(item) if "due_on" in item and item.get("due_on") is not None else None
 
         if _already_registered(existing, tags=normalized_tags, text=text):
             skipped.append({"text": text, "reason": "already registered"})
