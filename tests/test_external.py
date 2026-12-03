@@ -239,6 +239,7 @@ def test_unknown_check_goes_to_review(external_env) -> None:
 def test_cli_external_add_then_tick_done(external_env, tmp_path: Path) -> None:
     """Refs: #7536 AC7."""
     root = tmp_path / "cli-root"
+    root.mkdir()
     env = os.environ.copy()
     env["PYTHONPATH"] = str(WORKTREE / "src")
     add = subprocess.run(

@@ -292,6 +292,9 @@ def request_human(
     owner = parse_meta_field(sections, "owner")
     if owner != OwnerType.HUMAN.value:
         raise ValueError(f"owner is not HUMAN (current: {owner})")
+    state = parse_meta_field(sections, "state")
+    if state != PipelineState.READY.value:
+        raise ValueError(f"task is not READY (current: {state})")
 
     task_name = str(task.get("name") or task_gid)
     request_text = build_human_request_text(task_name=task_name, sections=sections)
@@ -1011,6 +1014,26 @@ def record_human_reply(
     if sections is None:
         raise ValueError("Body is not in the fixed format")
 
+    state = parse_meta_field(sections, "state")
+    if state not in (PipelineState.WAITING_HUMAN.value, PipelineState.REVIEW.value):
+        raise ValueError(
+            f"task is not WAITING_HUMAN or REVIEW (current: {state})"
+        )
+    pending_entry = loops_pending.lookup(ref)
+    expected_loop = f"tasksmith:{task_gid}"
+    if pending_entry is None or pending_entry.loop_id != expected_loop:
+        raise ValueError(f"ref does not match task {task_gid}")
+
+    if dry_run:
+        return RecordHumanReplyResult(
+            task_gid=task_gid,
+            decision="not_interpreted",
+            choice=None,
+            note=None,
+            transitioned_to=state,
+            violations=[],
+        )
+
     choices = parse_judgment_choices(_judgment_text(sections) or _objective_text(sections))
     prompt = _build_human_reply_prompt(message=message, sections=sections, choices=choices)
 
@@ -1034,8 +1057,7 @@ def record_human_reply(
 
     payload = _extract_payload(stdout)
     violations = collect_human_reply_violations(payload, choices=choices, today=today)
-    pending_entry = loops_pending.lookup(ref)
-    can_clarify = pending_entry is not None and pending_entry.question_id is not None
+    can_clarify = pending_entry.question_id is not None
 
     def _comment(detail: str, state: PipelineState) -> None:
         if dry_run:

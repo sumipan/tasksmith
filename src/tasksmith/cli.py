@@ -106,7 +106,9 @@ def _maybe_install_from_args(args: argparse.Namespace) -> list[tuple[str, str]]:
     return routes
 
 
-def _require_route(command: str, routes: list[tuple[str, str]]) -> int | None:
+def _require_route(
+    command: str, routes: list[tuple[str, str]], *, dry_run: bool = False
+) -> int | None:
     if command not in ("tick", "record-human-reply") or routes:
         return None
     from tasksmith.execution import executor as executor_fn
@@ -122,7 +124,7 @@ def _require_route(command: str, routes: list[tuple[str, str]]) -> int | None:
         thinker_fn()
     except RuntimeError:
         missing_thinker = True
-    if command == "record-human-reply" and missing_thinker:
+    if command == "record-human-reply" and missing_thinker and not dry_run:
         print(f"error: --route is required for {command}", file=sys.stderr)
         return 2
     if command == "tick" and missing_executor and missing_thinker:
@@ -245,8 +247,12 @@ def main(argv: list[str] | None = None) -> int:
     elif args.max_running is None:
         args.max_running = 1
 
-    routes = _maybe_install_from_args(args)
     root = _resolve_root(args)
+    if root is not None and not root.is_dir():
+        print(f"error: root does not exist: {root}", file=sys.stderr)
+        return 2
+
+    routes = _maybe_install_from_args(args)
     if root is None:
         try:
             task_store()
@@ -254,7 +260,7 @@ def main(argv: list[str] | None = None) -> int:
             print("error: --root or TASKSMITH_ROOT is required", file=sys.stderr)
             return 2
 
-    route_err = _require_route(args.command, routes)
+    route_err = _require_route(args.command, routes, dry_run=args.dry_run)
     if route_err is not None:
         return route_err
 
@@ -274,15 +280,30 @@ def main(argv: list[str] | None = None) -> int:
             if not args.items or not args.tag:
                 print("error: intake requires --items and at least one --tag", file=sys.stderr)
                 return 2
-            items = json.loads(Path(args.items).read_text(encoding="utf-8"))
+            items_path = Path(args.items)
+            if not items_path.is_file():
+                print(f"error: items file not found: {items_path}", file=sys.stderr)
+                return 2
+            try:
+                raw_items = json.loads(items_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 2
+            if not isinstance(raw_items, list):
+                print("error: items file must contain a JSON array", file=sys.stderr)
+                return 2
             result = register_items(
-                items,
+                raw_items,
                 project_id=args.project_gid,
                 tags=args.tag,
                 store=task_store(),
                 reference=args.reference,
+                dry_run=args.dry_run,
             )
-            print(json.dumps(asdict(result), ensure_ascii=False, indent=2 if args.json else None))
+            payload = asdict(result)
+            if args.dry_run:
+                payload["dry_run"] = True
+            print(json.dumps(payload, ensure_ascii=False, indent=2 if args.json else None))
             return 0 if not result.failed else 1
 
         if args.command == "update":
@@ -299,14 +320,15 @@ def main(argv: list[str] | None = None) -> int:
             except TaskNotFoundError:
                 print(f"error: task not found: {args.task_gid}", file=sys.stderr)
                 return 1
-            task_store().update_task(args.task_gid, due_on=due)
+            if not args.dry_run:
+                task_store().update_task(args.task_gid, due_on=due)
             if args.json:
-                print(
-                    json.dumps(
-                        {"gid": args.task_gid, "due_on": due},
-                        ensure_ascii=False,
-                    )
-                )
+                update_payload: dict[str, object] = {"gid": args.task_gid, "due_on": due}
+                if args.dry_run:
+                    update_payload["dry_run"] = True
+                print(json.dumps(update_payload, ensure_ascii=False))
+            elif args.dry_run:
+                print(f"dry-run: would set due {due} on task {args.task_gid}")
             else:
                 print(f"{args.task_gid} {due}")
             return 0
@@ -418,6 +440,9 @@ def main(argv: list[str] | None = None) -> int:
                 except ValueError as exc:
                     print(f"error: {exc}", file=sys.stderr)
                     return 2
+            if args.in_minutes is not None and args.in_minutes < 0:
+                print("error: --in must be non-negative", file=sys.stderr)
+                return 2
             body = new_external_body(
                 objective=args.title,
                 check=args.external_check,
@@ -428,6 +453,25 @@ def main(argv: list[str] | None = None) -> int:
                 params=params or None,
                 report_to=args.report_to,
             )
+            from tasksmith.body import parse_sections
+            from tasksmith.external import external_violations
+
+            ext_secs = parse_sections(body)
+            violations = external_violations(ext_secs) if ext_secs else []
+            if violations:
+                print(f"error: {violations[0].message}", file=sys.stderr)
+                return 2
+            if args.dry_run:
+                if args.json:
+                    print(
+                        json.dumps(
+                            {"dry_run": True, "title": args.title},
+                            ensure_ascii=False,
+                        )
+                    )
+                else:
+                    print(f"dry-run: would create external task {args.title}")
+                return 0
             gid = task_store().create_task(
                 args.title,
                 body=body,
@@ -463,13 +507,13 @@ def main(argv: list[str] | None = None) -> int:
             sec_counts = _section_counts(assignments)
             sec_counts["section_unresolved"] = len(rec.section_unresolved)
             if args.json:
-                print(
-                    json.dumps(
-                        {"assignments": [asdict(a) for a in assignments], "counts": sec_counts},
-                        ensure_ascii=False,
-                        indent=2,
-                    )
-                )
+                section_payload = {
+                    "assignments": [asdict(a) for a in assignments],
+                    "counts": sec_counts,
+                }
+                if args.dry_run:
+                    section_payload["dry_run"] = True
+                print(json.dumps(section_payload, ensure_ascii=False, indent=2))
             else:
                 for a in assignments:
                     print(f"{a.task_gid} {a.outcome} {a.section_id or '-'} {a.name}")
@@ -481,7 +525,10 @@ def main(argv: list[str] | None = None) -> int:
             rec = reconcile(args.project_gid)
             ar = adopt_completions(rec, max_adopt=args.max_adopt, dry_run=args.dry_run)
             if args.json:
-                print(json.dumps(asdict(ar), ensure_ascii=False, indent=2))
+                adopt_payload = asdict(ar)
+                if args.dry_run:
+                    adopt_payload["dry_run"] = True
+                print(json.dumps(adopt_payload, ensure_ascii=False, indent=2))
             else:
                 print(
                     f"{'dry-run ' if ar.dry_run else ''}adopted={len(ar.adopted)}"
@@ -502,20 +549,17 @@ def main(argv: list[str] | None = None) -> int:
                 max_external=args.max_external,
             )
             if args.json:
-                print(
-                    json.dumps(
-                        {
-                            "status": tr.status,
-                            "task_gid": tr.task_gid,
-                            "name": tr.name,
-                            "message": tr.message,
-                            "request_text": tr.request_text,
-                            "reminded_gids": list(tr.reminded_gids),
-                        },
-                        ensure_ascii=False,
-                        indent=2,
-                    )
-                )
+                tick_payload = {
+                    "status": tr.status,
+                    "task_gid": tr.task_gid,
+                    "name": tr.name,
+                    "message": tr.message,
+                    "request_text": tr.request_text,
+                    "reminded_gids": list(tr.reminded_gids),
+                }
+                if args.dry_run:
+                    tick_payload["dry_run"] = True
+                print(json.dumps(tick_payload, ensure_ascii=False, indent=2))
             else:
                 print(tr.message)
             return 0
@@ -537,9 +581,13 @@ def main(argv: list[str] | None = None) -> int:
                 args.task_gid,
                 result_path=Path(args.result_path),
                 meta_digest=args.meta_digest,
+                dry_run=args.dry_run,
             )
             if args.json:
-                print(json.dumps(asdict(rr), ensure_ascii=False, indent=2))
+                payload = asdict(rr)
+                if args.dry_run:
+                    payload["dry_run"] = True
+                print(json.dumps(payload, ensure_ascii=False, indent=2))
             else:
                 print(f"{rr.status}: {rr.reason} (gid={rr.task_gid})")
             return 0
@@ -551,7 +599,10 @@ def main(argv: list[str] | None = None) -> int:
                 dry_run=args.dry_run,
             )
             if args.json:
-                print(json.dumps(asdict(hr), ensure_ascii=False, indent=2))
+                payload = asdict(hr)
+                if args.dry_run:
+                    payload["dry_run"] = True
+                print(json.dumps(payload, ensure_ascii=False, indent=2))
             else:
                 print(hr.request_text)
             return 0
@@ -568,23 +619,42 @@ def main(argv: list[str] | None = None) -> int:
                 dry_run=args.dry_run,
             )
             if args.json:
-                print(json.dumps(asdict(rr), ensure_ascii=False, indent=2))
+                payload = asdict(rr)
+                if args.dry_run:
+                    payload["dry_run"] = True
+                print(json.dumps(payload, ensure_ascii=False, indent=2))
+            elif args.dry_run:
+                print(
+                    f"dry-run: reply not interpreted; would interpret it for the "
+                    f"wait {args.ref} of task {args.task_gid}"
+                )
             else:
                 print(f"{rr.decision} -> {rr.transitioned_to}")
             return 0
 
-        rec = recover(args.task_gid, project_gid=args.project_gid)
+        rec = recover(
+            args.task_gid,
+            project_gid=args.project_gid,
+            dry_run=args.dry_run,
+        )
         if args.json:
-            print(
-                json.dumps(
-                    {"status": rec.status, "task_gid": rec.task_gid, "message": rec.message},
-                    ensure_ascii=False,
-                    indent=2,
-                )
-            )
-        else:
+            payload = {
+                "status": rec.status,
+                "task_gid": rec.task_gid,
+                "message": rec.message,
+            }
+            if args.dry_run:
+                payload["dry_run"] = True
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+        elif rec.status == "recovered":
             print(rec.message)
+        else:
+            print(rec.message, file=sys.stderr)
         return 0 if rec.status == "recovered" else 1
-    except (TaskStoreError, ValueError) as exc:
+    except TaskNotFoundError:
+        missing = args.task_gid or "?"
+        print(f"error: task not found: {missing}", file=sys.stderr)
+        return 1
+    except (TaskStoreError, ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

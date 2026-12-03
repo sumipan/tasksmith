@@ -4,13 +4,33 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
 from unittest.mock import patch
 
+from tasksmith.body import build_controlled_notes, parse_meta_field, parse_sections
 from tasksmith.cli import main
+from tasksmith.model import OwnerType, PipelineState
 from tasksmith.reconcile import ReconcileResult
+
+_WRITE_COMMANDS = frozenset(
+    {
+        "tick",
+        "section",
+        "adopt",
+        "finish-node",
+        "recover",
+        "request-human",
+        "record-human-reply",
+        "intake",
+        "external",
+        "update",
+    }
+)
+_READ_COMMANDS = frozenset({"reconcile", "tags", "metrics", "intake-seen"})
+_DRY_RUN_WRITE_COMMANDS = _WRITE_COMMANDS
 
 WORKTREE = Path(__file__).resolve().parents[1]
 
@@ -18,6 +38,7 @@ WORKTREE = Path(__file__).resolve().parents[1]
 def test_reconcile_json_with_root(tmp_path: Path) -> None:
     """Refs: #7528 AC6."""
     root = tmp_path / "cli-root"
+    root.mkdir()
     env = os.environ.copy()
     env["PYTHONPATH"] = str(WORKTREE / "src")
     proc = subprocess.run(
@@ -53,6 +74,7 @@ def _failed_reconcile_result() -> ReconcileResult:
 def test_reconcile_json_failure_outputs_error_and_returns_one(tmp_path: Path, capsys) -> None:
     """Refs: #8110."""
     root = tmp_path / "cli-root"
+    root.mkdir()
     failed = _failed_reconcile_result()
     with patch("tasksmith.cli.reconcile", return_value=failed):
         code = main(["--root", str(root), "reconcile", "--json"])
@@ -64,6 +86,7 @@ def test_reconcile_json_failure_outputs_error_and_returns_one(tmp_path: Path, ca
 def test_reconcile_text_failure_outputs_error_and_returns_one(tmp_path: Path, capsys) -> None:
     """Refs: #8110."""
     root = tmp_path / "cli-root"
+    root.mkdir()
     failed = _failed_reconcile_result()
     with patch("tasksmith.cli.reconcile", return_value=failed):
         code = main(["--root", str(root), "reconcile"])
@@ -75,6 +98,7 @@ def test_reconcile_text_failure_outputs_error_and_returns_one(tmp_path: Path, ca
 def test_intake_and_tags_cli(tmp_path: Path) -> None:
     """Refs: #7778 AC6."""
     root = tmp_path / "cli-root"
+    root.mkdir()
     items = tmp_path / "items.json"
     tag = "t"
     items.write_text(
@@ -166,6 +190,7 @@ def test_intake_and_tags_cli(tmp_path: Path) -> None:
 def test_intake_seen_unseen_json(tmp_path: Path) -> None:
     """Refs: #7906 AC6."""
     root = tmp_path / "cli-root"
+    root.mkdir()
     ledger = root / ".tasks" / "state" / "intake-seen.jsonl"
     ledger.parent.mkdir(parents=True)
     ledger.write_text(
@@ -209,6 +234,7 @@ def test_intake_seen_unseen_json(tmp_path: Path) -> None:
 def test_update_sets_due_on_json(tmp_path: Path) -> None:
     """Refs: #8649 AC5."""
     root = tmp_path / "cli-root"
+    root.mkdir()
     items = tmp_path / "items.json"
     items.write_text(json.dumps([{"text": "due task"}]), encoding="utf-8")
     env = os.environ.copy()
@@ -272,6 +298,7 @@ def test_update_sets_due_on_json(tmp_path: Path) -> None:
 def test_update_unknown_task_returns_one(tmp_path: Path) -> None:
     """Refs: #8649 AC6."""
     root = tmp_path / "cli-root"
+    root.mkdir()
     env = os.environ.copy()
     env["PYTHONPATH"] = str(WORKTREE / "src")
     proc = subprocess.run(
@@ -301,6 +328,7 @@ def test_update_unknown_task_returns_one(tmp_path: Path) -> None:
 def test_update_usage_errors_return_two(tmp_path: Path) -> None:
     """Refs: #8649 AC7."""
     root = tmp_path / "cli-root"
+    root.mkdir()
     items = tmp_path / "items.json"
     items.write_text(json.dumps([{"text": "x"}]), encoding="utf-8")
     env = os.environ.copy()
@@ -353,6 +381,7 @@ def test_reconcile_json_reports_intake_due_on(tmp_path: Path) -> None:
     from datetime import date, timedelta
 
     root = tmp_path / "cli-root"
+    root.mkdir()
     yesterday = (date.today() - timedelta(days=1)).isoformat()
     items = tmp_path / "items.json"
     items.write_text(
@@ -413,6 +442,7 @@ def test_reconcile_json_reports_intake_due_on(tmp_path: Path) -> None:
 def test_intake_seen_count_outputs(tmp_path: Path) -> None:
     """Refs: #7906 AC7."""
     root = tmp_path / "cli-root"
+    root.mkdir()
     ledger = root / ".tasks" / "state" / "intake-seen.jsonl"
     ledger.parent.mkdir(parents=True)
     rows = [
@@ -459,3 +489,506 @@ def test_intake_seen_count_outputs(tmp_path: Path) -> None:
     )
     assert as_json.returncode == 0, as_json.stderr
     assert json.loads(as_json.stdout) == {"count": 2}
+
+
+def _cli_env() -> dict[str, str]:
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(WORKTREE / "src")
+    return env
+
+
+def _run_cli(root: Path, *argv: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-m", "tasksmith", "--root", str(root), *argv],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=_cli_env(),
+        cwd=WORKTREE,
+    )
+
+
+def _snapshot_root(root: Path) -> dict[str, bytes]:
+    if not root.exists():
+        return {}
+    out: dict[str, bytes] = {}
+    for path in root.rglob("*"):
+        if path.is_file():
+            out[str(path.relative_to(root))] = path.read_bytes()
+    return out
+
+
+def _argparse_command_choices() -> set[str]:
+    proc = subprocess.run(
+        [sys.executable, "-m", "tasksmith", "not-a-command"],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=_cli_env(),
+        cwd=WORKTREE,
+    )
+    match = re.search(r"choose from (.+)\)", proc.stderr)
+    assert match, proc.stderr
+    return {
+        part.strip().strip("'").strip('"') for part in match.group(1).split(",")
+    }
+
+
+def _seed_dry_run_fixtures(root: Path) -> dict[str, str]:
+    from tasksmith import pending as loops_pending
+    from tasksmith.body import parse_sections
+    from tasksmith.execution import set_executor
+    from tasksmith.file_channel import FileChannel
+    from tasksmith.local import LocalTaskStore
+    from tasksmith.runtime import set_human_channel, set_task_store
+    from tasksmith.settings import Settings, set_settings
+
+    class _StubExecutor:
+        def used(self, key: str) -> bool:
+            return False
+
+        def submit(self, *_a, **_k) -> str:
+            return "job-1"
+
+        def failure(self, key: str) -> str | None:
+            return None
+
+    store = LocalTaskStore(root)
+    state_dir = root / ".tasks" / "state"
+    set_task_store(store)
+    set_human_channel(FileChannel(root / ".tasks"))
+    set_settings(
+        Settings(
+            state_dir=state_dir,
+            project_id=None,
+            executor_exists=lambda _n: True,
+            request_channel_id="C1",
+            timezone="UTC",
+        )
+    )
+    set_executor(_StubExecutor())
+
+    blocked = build_controlled_notes(
+        objective="blocked",
+        owner=OwnerType.AI,
+        state=PipelineState.BLOCKED,
+        flow="dag",
+    )
+    blocked_gid = store.create_task("blocked", body=blocked, project_gid="p")
+
+    running = build_controlled_notes(
+        objective="running",
+        owner=OwnerType.AI,
+        state=PipelineState.RUNNING,
+        flow="dag",
+        executor="skill:demo",
+    )
+    running_gid = store.create_task("running", body=running, project_gid="p")
+
+    human_ready = build_controlled_notes(
+        objective="need human",
+        owner=OwnerType.HUMAN,
+        state=PipelineState.READY,
+        flow="dag",
+    )
+    human_gid = store.create_task("human", body=human_ready, project_gid="p")
+
+    waiting = build_controlled_notes(
+        objective="waiting",
+        owner=OwnerType.HUMAN,
+        state=PipelineState.WAITING_HUMAN,
+        flow="dag",
+    )
+    waiting_gid = store.create_task("waiting", body=waiting, project_gid="p")
+    ref = "C1:1234.5678"
+    loops_pending.register(ref, f"tasksmith:{waiting_gid}")
+    loops_pending.set_question(ref, waiting_gid)
+
+    review = build_controlled_notes(
+        objective="review",
+        owner=OwnerType.AI,
+        state=PipelineState.REVIEW,
+        flow="dag",
+    )
+    review_gid = store.create_task("review", body=review, project_gid="p")
+
+    result_path = root / "result.txt"
+    result_path.write_text("ok\nPIPELINE_STATUS: DONE\n", encoding="utf-8")
+    sections = parse_sections(store.get_task(running_gid)["body"])
+    digest = "0000000000000000"
+    if sections:
+        from tasksmith.tick import _control_meta_digest
+
+        digest = _control_meta_digest(sections)
+
+    set_task_store(None)
+    set_settings(None)
+    set_executor(None)
+    set_human_channel(None)
+
+    return {
+        "blocked_gid": blocked_gid,
+        "running_gid": running_gid,
+        "human_gid": human_gid,
+        "waiting_gid": waiting_gid,
+        "waiting_ref": ref,
+        "review_gid": review_gid,
+        "digest": digest,
+        "result_path": str(result_path),
+    }
+
+
+def test_dry_run_leaves_root_unchanged_for_every_write_command(tmp_path: Path) -> None:
+    """Refs: #8655 AC1."""
+    root = tmp_path / "cli-root"
+    root.mkdir()
+    ids = _seed_dry_run_fixtures(root)
+    before = _snapshot_root(root)
+
+    cases: list[tuple[list[str], int]] = [
+        (["tick", "--route", "skill:demo", "--dry-run"], 0),
+        (["section", "--project", "p", "--dry-run"], 0),
+        (["adopt", "--project", "p", "--dry-run"], 0),
+        (
+            [
+                "finish-node",
+                ids["running_gid"],
+                "--result",
+                ids["result_path"],
+                "--meta-digest",
+                ids["digest"],
+                "--dry-run",
+            ],
+            0,
+        ),
+        (["recover", ids["blocked_gid"], "--dry-run"], 0),
+        (["request-human", ids["human_gid"], "--dry-run"], 0),
+        (
+            [
+                "record-human-reply",
+                ids["waiting_gid"],
+                "--message",
+                "ok",
+                "--ref",
+                ids["waiting_ref"],
+                "--dry-run",
+            ],
+            0,
+        ),
+        (
+            [
+                "intake",
+                "--items",
+                str(tmp_path / "one.json"),
+                "--project",
+                "p",
+                "--tag",
+                "t",
+                "--dry-run",
+            ],
+            0,
+        ),
+        (
+            [
+                "external",
+                "add",
+                "--title",
+                "ext",
+                "--check",
+                "time",
+                "--in",
+                "5",
+                "--dry-run",
+            ],
+            0,
+        ),
+        (["update", ids["review_gid"], "--due", "2030-01-01", "--dry-run"], 0),
+    ]
+    (tmp_path / "one.json").write_text(
+        json.dumps(
+            [
+                {"text": "solo", "owner": "AI"},
+                {"text": "seen", "source_id": "src-1"},
+                {"text": "", "source_id": "src-2"},
+                {"text": "skip", "register": False, "source_id": "src-3"},
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    for argv, code in cases:
+        proc = _run_cli(root, *argv)
+        assert proc.returncode == code, proc.stderr
+        assert _snapshot_root(root) == before, argv
+
+    all_cmds = _argparse_command_choices()
+    classified = _WRITE_COMMANDS | _READ_COMMANDS
+    assert all_cmds == classified
+    assert _DRY_RUN_WRITE_COMMANDS <= _WRITE_COMMANDS
+
+
+def test_finish_node_rejects_non_running_task_and_missing_result(tmp_path: Path) -> None:
+    """Refs: #8655 AC2."""
+    root = tmp_path / "cli-root"
+    root.mkdir()
+    from tasksmith.local import LocalTaskStore
+
+    store = LocalTaskStore(root)
+    for state in (PipelineState.REVIEW, PipelineState.READY, PipelineState.DONE):
+        body = build_controlled_notes(
+            objective="x",
+            owner=OwnerType.AI,
+            state=state,
+            flow="dag",
+            executor="skill:demo",
+        )
+        gid = store.create_task(f"task-{state.value}", body=body)
+        before = store.get_task(gid)["body"]
+        proc = _run_cli(
+            root,
+            "finish-node",
+            gid,
+            "--result",
+            str(tmp_path / "r.txt"),
+            "--meta-digest",
+            "abc",
+        )
+        assert proc.returncode == 1
+        assert proc.stdout == ""
+        assert "Traceback" not in proc.stderr
+        assert store.get_task(gid)["body"] == before
+
+    running = build_controlled_notes(
+        objective="run",
+        owner=OwnerType.AI,
+        state=PipelineState.RUNNING,
+        flow="dag",
+        executor="skill:demo",
+    )
+    running_gid = store.create_task("running", body=running)
+    before_run = store.get_task(running_gid)["body"]
+    proc2 = _run_cli(
+        root,
+        "finish-node",
+        running_gid,
+        "--result",
+        str(tmp_path / "missing.txt"),
+        "--meta-digest",
+        "abc",
+    )
+    assert proc2.returncode == 1
+    after_run = store.get_task(running_gid)["body"]
+    assert after_run == before_run
+    assert parse_meta_field(parse_sections(after_run) or {}, "state") == PipelineState.RUNNING.value
+
+
+def test_request_human_rejects_task_already_waiting(tmp_path: Path) -> None:
+    """Refs: #8655 AC3."""
+    root = tmp_path / "cli-root"
+    root.mkdir()
+    from tasksmith.local import LocalTaskStore
+
+    store = LocalTaskStore(root)
+    body = build_controlled_notes(
+        objective="w",
+        owner=OwnerType.HUMAN,
+        state=PipelineState.WAITING_HUMAN,
+        flow="dag",
+    )
+    gid = store.create_task("wait", body=body)
+    requests_dir = root / ".tasks" / "requests"
+    before_req = _snapshot_root(requests_dir) if requests_dir.exists() else {}
+
+    proc = _run_cli(root, "request-human", gid)
+    assert proc.returncode == 1
+    assert proc.stdout == ""
+    after_req = _snapshot_root(requests_dir) if requests_dir.exists() else {}
+    assert after_req == before_req
+
+
+def test_record_human_reply_rejects_ref_of_another_task(tmp_path: Path) -> None:
+    """Refs: #8655 AC4."""
+    root = tmp_path / "cli-root"
+    root.mkdir()
+    from tasksmith import pending as loops_pending
+    from tasksmith.local import LocalTaskStore
+    from tasksmith.settings import Settings, set_settings
+
+    state_dir = root / ".tasks" / "state"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    set_settings(
+        Settings(state_dir=state_dir, project_id=None, executor_exists=lambda _: True)
+    )
+    store = LocalTaskStore(root)
+    body_a = build_controlled_notes(
+        objective="a",
+        owner=OwnerType.HUMAN,
+        state=PipelineState.WAITING_HUMAN,
+        flow="dag",
+    )
+    body_b = build_controlled_notes(
+        objective="b",
+        owner=OwnerType.HUMAN,
+        state=PipelineState.WAITING_HUMAN,
+        flow="dag",
+    )
+    gid_a = store.create_task("a", body=body_a)
+    gid_b = store.create_task("b", body=body_b)
+    ref_b = "C9:99.00"
+    try:
+        loops_pending.register(ref_b, f"tasksmith:{gid_b}")
+        loops_pending.set_question(ref_b, gid_b)
+    finally:
+        set_settings(None)
+
+    proc = _run_cli(
+        root,
+        "record-human-reply",
+        gid_a,
+        "--message",
+        "ok",
+        "--ref",
+        ref_b,
+        "--route",
+        "skill:demo",
+    )
+    assert proc.returncode == 1
+    assert ref_b not in proc.stderr
+    pending_data = json.loads((state_dir / "pending.json").read_text(encoding="utf-8"))
+    assert ref_b in pending_data
+
+
+def test_missing_root_exits_two(tmp_path: Path) -> None:
+    """Refs: #8655 AC5."""
+    missing = tmp_path / "no-such-root"
+    for cmd in ("reconcile", "tags", "intake"):
+        if cmd == "intake":
+            items = tmp_path / "items.json"
+            items.write_text("[]", encoding="utf-8")
+            proc = _run_cli(missing, cmd, "--items", str(items), "--tag", "t")
+        else:
+            proc = _run_cli(missing, cmd)
+        assert proc.returncode == 2
+        assert not missing.exists()
+
+    empty = tmp_path / "empty-root"
+    empty.mkdir()
+    ok = _run_cli(empty, "reconcile", "--json")
+    assert ok.returncode == 0
+
+
+def test_external_add_rejects_invalid_options(tmp_path: Path) -> None:
+    """Refs: #8655 AC6."""
+    root = tmp_path / "cli-root"
+    root.mkdir()
+    cases = [
+        ["external", "add", "--title", "x", "--check", "nosuch", "--in", "5"],
+        ["external", "add", "--title", "x", "--check", "time", "--every", "0", "--in", "5"],
+        ["external", "add", "--title", "x", "--check", "time", "--in", "-1"],
+        ["external", "add", "--title", "x", "--check", "time", "--in", "5", "--window", "x"],
+    ]
+    for argv in cases:
+        proc = _run_cli(root, *argv)
+        assert proc.returncode == 2, proc.stderr
+        assert proc.stdout.strip() == ""
+
+
+def test_intake_rejects_bad_file_and_counts_bad_items_as_failed(tmp_path: Path) -> None:
+    """Refs: #8655 AC7."""
+    root = tmp_path / "cli-root"
+    root.mkdir()
+    missing = _run_cli(
+        root,
+        "intake",
+        "--items",
+        str(tmp_path / "nope.json"),
+        "--project",
+        "p",
+        "--tag",
+        "t",
+    )
+    assert missing.returncode == 2
+
+    bad_obj = tmp_path / "obj.json"
+    bad_obj.write_text("{}", encoding="utf-8")
+    proc_obj = _run_cli(root, "intake", "--items", str(bad_obj), "--project", "p", "--tag", "t")
+    assert proc_obj.returncode == 2
+
+    mixed = tmp_path / "mixed.json"
+    mixed.write_text(
+        json.dumps(
+            [
+                {"txt": "a"},
+                {"text": "b", "register": "no"},
+                "c",
+                {"text": "d"},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    proc = _run_cli(root, "intake", "--items", str(mixed), "--project", "p", "--tag", "t", "--json")
+    assert proc.returncode == 1
+    payload = json.loads(proc.stdout)
+    assert len(payload["created"]) == 1
+    assert len(payload["failed"]) == 3
+    from tasksmith.local import LocalTaskStore
+
+    store = LocalTaskStore(root)
+    created = store.get_task(payload["created"][0])
+    assert created["name"] == "d"
+
+
+def test_failures_print_no_traceback(tmp_path: Path) -> None:
+    """Refs: #8655 AC8."""
+    root = tmp_path / "cli-root"
+    root.mkdir()
+    cases: list[list[str]] = [
+        ["recover", "99"],
+        ["request-human", "99"],
+        [
+            "record-human-reply",
+            "99",
+            "--message",
+            "ok",
+            "--ref",
+            "C:1",
+            "--route",
+            "skill:demo",
+        ],
+        [
+            "finish-node",
+            "99",
+            "--result",
+            str(tmp_path / "r.txt"),
+            "--meta-digest",
+            "abc",
+        ],
+    ]
+    for argv in cases:
+        proc = _run_cli(root, *argv)
+        assert proc.returncode == 1, proc.stderr
+        assert proc.stdout == ""
+        assert proc.stderr.strip() == "error: task not found: 99"
+        assert "Traceback" not in proc.stderr
+
+    body = build_controlled_notes(
+        objective="x",
+        owner=OwnerType.AI,
+        state=PipelineState.REVIEW,
+        flow="dag",
+    )
+    from tasksmith.local import LocalTaskStore
+
+    store = LocalTaskStore(root)
+    gid = store.create_task("rev", body=body)
+    bad_finish = _run_cli(
+        root,
+        "finish-node",
+        gid,
+        "--result",
+        str(tmp_path / "nope.txt"),
+        "--meta-digest",
+        "abc",
+    )
+    assert bad_finish.returncode == 1
+    assert "Traceback" not in bad_finish.stderr
