@@ -30,7 +30,7 @@ _WRITE_COMMANDS = frozenset(
     }
 )
 _READ_COMMANDS = frozenset({"reconcile", "tags", "metrics", "intake-seen"})
-_DRY_RUN_WRITE_COMMANDS = _WRITE_COMMANDS - {"update"}
+_DRY_RUN_WRITE_COMMANDS = _WRITE_COMMANDS
 
 WORKTREE = Path(__file__).resolve().parents[1]
 
@@ -702,6 +702,7 @@ def test_dry_run_leaves_root_unchanged_for_every_write_command(tmp_path: Path) -
             ],
             0,
         ),
+        (["update", ids["review_gid"], "--due", "2030-01-01", "--dry-run"], 0),
     ]
     (tmp_path / "one.json").write_text(
         json.dumps(
@@ -776,7 +777,9 @@ def test_finish_node_rejects_non_running_task_and_missing_result(tmp_path: Path)
         "abc",
     )
     assert proc2.returncode == 1
-    assert parse_meta_field(parse_sections(before_run) or {}, "state") == PipelineState.RUNNING.value
+    after_run = store.get_task(running_gid)["body"]
+    assert after_run == before_run
+    assert parse_meta_field(parse_sections(after_run) or {}, "state") == PipelineState.RUNNING.value
 
 
 def test_request_human_rejects_task_already_waiting(tmp_path: Path) -> None:

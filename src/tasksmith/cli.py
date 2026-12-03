@@ -320,14 +320,15 @@ def main(argv: list[str] | None = None) -> int:
             except TaskNotFoundError:
                 print(f"error: task not found: {args.task_gid}", file=sys.stderr)
                 return 1
-            task_store().update_task(args.task_gid, due_on=due)
+            if not args.dry_run:
+                task_store().update_task(args.task_gid, due_on=due)
             if args.json:
-                print(
-                    json.dumps(
-                        {"gid": args.task_gid, "due_on": due},
-                        ensure_ascii=False,
-                    )
-                )
+                update_payload: dict[str, object] = {"gid": args.task_gid, "due_on": due}
+                if args.dry_run:
+                    update_payload["dry_run"] = True
+                print(json.dumps(update_payload, ensure_ascii=False))
+            elif args.dry_run:
+                print(f"dry-run: would set due {due} on task {args.task_gid}")
             else:
                 print(f"{args.task_gid} {due}")
             return 0
