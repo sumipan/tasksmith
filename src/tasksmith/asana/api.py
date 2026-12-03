@@ -262,3 +262,24 @@ def writer_display_name(*, client: Any) -> str | None:
     if isinstance(name, str) and name.strip():
         return name.strip()
     return None
+
+
+__all__ = [
+    "add_comment",
+    "add_tag_to_task",
+    "add_task_to_section",
+    "create_project",
+    "create_subtask",
+    "create_tag",
+    "create_task",
+    "get_subtasks",
+    "get_task",
+    "get_task_stories",
+    "list_project_tasks",
+    "list_workspace_tags",
+    "project_workspace_gid",
+    "remove_tag_from_task",
+    "search_tasks",
+    "update_task",
+    "writer_display_name",
+]

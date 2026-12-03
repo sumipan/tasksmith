@@ -360,3 +360,6 @@ def body_to_html(body: str) -> str:
     if len(result) > MAX_HTML_CHARS:
         raise TaskStoreError(f"body HTML exceeds {MAX_HTML_CHARS} characters")
     return result
+
+
+__all__ = ["MAX_HTML_CHARS", "body_to_html", "html_to_body"]

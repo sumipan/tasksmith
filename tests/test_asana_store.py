@@ -156,6 +156,18 @@ def test_store_counts_all_requests() -> None:
     assert store.calls == client.request_json.call_count == 3
 
 
+def test_ai_actor_names_retries_after_failure() -> None:
+    """Issue #8684: a failed name lookup is not cached; the next call succeeds."""
+    writer = MagicMock()
+    writer.request_json.side_effect = [
+        RuntimeError("temporary"),
+        {"data": {"name": "bot"}},
+    ]
+    store = _store_with_clients(MagicMock(), writer)
+    assert store.ai_actor_names() == frozenset()
+    assert store.ai_actor_names() == frozenset({"bot"})
+
+
 def test_post_write_sync_failure_is_best_effort(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

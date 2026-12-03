@@ -120,3 +120,6 @@ class AsanaClient:
                 if _is_timeout(e):
                     raise AsanaAPIError("Asana API write timed out", status_code=None, body=None) from e
                 raise
+
+
+__all__ = ["AsanaClient", "ClientRole"]
