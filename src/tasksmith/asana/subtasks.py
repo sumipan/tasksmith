@@ -145,3 +145,12 @@ def list_subtask_gids(rows: Sequence[dict[str, Any]]) -> tuple[str, ...]:
             raise AsanaAPIError(f"subtask row {i} has empty gid")
         current.append(gid)
     return tuple(current)
+
+
+__all__ = [
+    "SubtaskMove",
+    "apply_order",
+    "list_subtask_gids",
+    "plan_moves",
+    "plan_order",
+]

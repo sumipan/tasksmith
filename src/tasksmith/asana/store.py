@@ -14,6 +14,8 @@ from tasksmith.store import TaskNotFoundError
 
 _log = logging.getLogger(__name__)
 
+__all__ = ["AsanaTaskStore"]
+
 ClientFactory = Callable[[str, ClientRole], AsanaClient]
 
 _TASK_OPT_FIELDS = (
@@ -74,6 +76,17 @@ def _body_fields(body: str | None) -> dict[str, str | None]:
 def _gid_key(row: dict[str, Any]) -> tuple[int, str]:
     g = str(row.get("gid") or "")
     return (0, f"{int(g):020d}") if g.isdigit() else (1, g)
+
+
+def _raise_not_found(task_gid: str, exc: AsanaAPIError) -> None:
+    if exc.status_code == 404:
+        raise TaskNotFoundError(task_gid) from exc
+    raise exc
+
+
+def _row_has_parent(row: dict[str, Any]) -> bool:
+    parent = row.get("parent")
+    return isinstance(parent, dict) and bool(parent.get("gid"))
 
 
 def _to_store_task(
@@ -176,9 +189,7 @@ class AsanaTaskStore:
         try:
             raw = api.get_task(task_gid, opt_fields=_TASK_OPT_FIELDS, client=self._reader())
         except AsanaAPIError as e:
-            if e.status_code == 404:
-                raise TaskNotFoundError(task_gid) from e
-            raise
+            _raise_not_found(task_gid, e)
         return _to_store_task(raw, self._project_gid)
 
     def list_tasks(self, project_gid: str | None = None) -> list[dict]:
@@ -193,10 +204,14 @@ class AsanaTaskStore:
             rows.extend(page)
             if offset is None:
                 break
-        return [_to_store_task(r, pid) for r in rows]
+        parents = [r for r in rows if not _row_has_parent(r)]
+        return [_to_store_task(r, pid) for r in parents]
 
     def get_task_stories(self, task_gid: str) -> list[dict]:
-        raw = api.get_task_stories(task_gid, client=self._reader())
+        try:
+            raw = api.get_task_stories(task_gid, client=self._reader())
+        except AsanaAPIError as e:
+            _raise_not_found(task_gid, e)
         return [_normalize_story(r) for r in raw if isinstance(r, dict)]
 
     def create_task(
@@ -271,15 +286,18 @@ class AsanaTaskStore:
     ) -> None:
         fields = _body_fields(body)
         w = self._writer()
-        api.update_task(
-            task_gid,
-            name=name,
-            due_on=due_on,
-            notes=fields["notes"],
-            html_notes=fields["html_notes"],
-            completed=completed,
-            client=w,
-        )
+        try:
+            api.update_task(
+                task_gid,
+                name=name,
+                due_on=due_on,
+                notes=fields["notes"],
+                html_notes=fields["html_notes"],
+                completed=completed,
+                client=w,
+            )
+        except AsanaAPIError as e:
+            _raise_not_found(task_gid, e)
         if section_gid:
             api.add_task_to_section(section_gid, task_gid, client=w)
         self._sync_tags(task_gid, body, "update_task", w)
@@ -292,7 +310,10 @@ class AsanaTaskStore:
                 )
 
     def add_comment(self, task_gid: str, text: str) -> None:
-        api.add_comment(task_gid, text, client=self._writer())
+        try:
+            api.add_comment(task_gid, text, client=self._writer())
+        except AsanaAPIError as e:
+            _raise_not_found(task_gid, e)
 
     def ai_actor_names(self) -> frozenset[str]:
         if self._ai_names is not None:
@@ -300,8 +321,7 @@ class AsanaTaskStore:
         try:
             name = api.writer_display_name(client=self._writer())
         except Exception:  # noqa: BLE001
-            self._ai_names = frozenset()
-            return self._ai_names
+            return frozenset()
         self._ai_names = frozenset({name}) if name else frozenset()
         return self._ai_names
 

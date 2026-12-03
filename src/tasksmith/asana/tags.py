@@ -192,3 +192,6 @@ def sync_user_tags(
         api.add_tag_to_task(task_gid, tag_gid=tag_gid, client=client)
         actions.append(f"added {name}")
     return actions
+
+
+__all__ = ["sync_index_tags", "sync_user_tags"]
