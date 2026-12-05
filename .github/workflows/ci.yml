@@ -5,6 +5,8 @@ on:
     branches: ["main"]
   pull_request:
     branches: ["main"]
+  schedule:
+    - cron: "0 21 * * 0"
 
 jobs:
   quality:
@@ -31,3 +33,10 @@ jobs:
 
       - name: Test
         run: pytest
+
+  ok:
+    needs: [quality]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}" = "false"
