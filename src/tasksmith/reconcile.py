@@ -6,9 +6,7 @@ import re
 import time
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
-from datetime import datetime
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from tasksmith.body import (
     FORMAT_VERSION,
@@ -21,7 +19,7 @@ from tasksmith.body import (
 from tasksmith.language import language
 from tasksmith.model import OwnerType, PipelineState
 from tasksmith.runtime import task_store
-from tasksmith.settings import settings
+from tasksmith.settings import local_today, settings
 from tasksmith.store import TaskNotFoundError, TaskStoreError
 
 __all__ = [
@@ -306,7 +304,7 @@ def reconcile(
     """Classify incomplete tasks (no writes). State, owner and dependencies are taken from the body."""
     started = time.perf_counter()
     pid = _project_gid(project_gid)
-    today = datetime.now(ZoneInfo(settings().timezone)).date().isoformat()
+    today = local_today().isoformat()
 
     rows = task_store().list_tasks(pid)
     incomplete = _flatten_incomplete_tasks(rows)

@@ -6,8 +6,11 @@ import io
 import json
 from pathlib import Path
 
+from tasksmith.body import build_controlled_notes
 from tasksmith.cli import main
 from tasksmith.fields import FIELDS
+from tasksmith.local import LocalTaskStore
+from tasksmith.model import OwnerType, PipelineState
 
 WORKTREE = Path(__file__).resolve().parents[1]
 
@@ -307,6 +310,52 @@ def test_tool_annotations_mark_read_only_and_destructive(
         "tasksmith_comment",
     ):
         assert tools[name]["destructiveHint"] is False
+
+
+def test_tasksmith_list_overdue_returns_past_due_only(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Refs: #8928 AC7."""
+    from datetime import datetime, timezone
+
+    root = tmp_path / "mcp-root"
+    root.mkdir()
+    store = LocalTaskStore(root)
+    body = build_controlled_notes(
+        objective="x",
+        owner=OwnerType.HUMAN,
+        state=PipelineState.READY,
+        flow="personal",
+    )
+    gids = {}
+    for name, due in [
+        ("dec01", "2026-12-01"),
+        ("dec05", "2026-12-05"),
+        ("dec06", "2026-12-06"),
+        ("nodue", None),
+    ]:
+        gids[name] = store.create_task(name, body=body, due_on=due)
+    done_gid = store.create_task("done-dec01", body=body, due_on="2026-12-01")
+    store.update_task(done_gid, completed=True)
+
+    class _FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            base = datetime(2026, 12, 6, 12, 0, tzinfo=timezone.utc)
+            if tz is None:
+                return base
+            return base.astimezone(tz)
+
+    monkeypatch.setattr("tasksmith.settings.datetime", _FixedDatetime)
+
+    list_resp = _mcp_exchange(
+        root,
+        monkeypatch,
+        [_tool_call(1, "tasksmith_list", {"overdue": True})],
+    )[0]
+    assert list_resp["result"]["isError"] is False
+    rows = json.loads(list_resp["result"]["content"][0]["text"])
+    assert {r["gid"] for r in rows} == {gids["dec01"], gids["dec05"]}
 
 
 def test_invalid_json_line_returns_parse_error_and_server_keeps_serving(

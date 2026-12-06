@@ -655,6 +655,11 @@ def _build_parser() -> _ArgParser:
     list_p.add_argument("--owner", default=None, help="Owner filter.")
     list_p.add_argument("--tag", default=None, help="Tag filter.")
     list_p.add_argument("--due-before", dest="due_before", default=None, help="Due before YYYY-MM-DD.")
+    list_p.add_argument(
+        "--overdue",
+        action="store_true",
+        help="Only open tasks whose due date is before today in the configured timezone.",
+    )
     list_p.add_argument("--sort", default="due", choices=("due", "id"), help="Sort order.")
     list_p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
 
@@ -803,6 +808,7 @@ def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str,
             owner=args.owner,
             tag=args.tag,
             due_before=args.due_before,
+            overdue=args.overdue,
             sort=args.sort,
         )
         if args.json:

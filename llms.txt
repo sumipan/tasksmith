@@ -77,7 +77,7 @@ No `console_scripts` entry; invoke as `python -m tasksmith [--root DIR] [--queue
 - `python -m tasksmith metrics` — Rolling metrics (`--days`, default 7).
 - `python -m tasksmith intake` — Register tasks from a JSON item file (`--items`, `--tag`, optional `--reference`; items accept unified field keys).
 - `python -m tasksmith show <task_gid>` — Show one task (`--history`, `--json`).
-- `python -m tasksmith list` — List tasks (`--status`, `--owner`, `--tag`, `--due-before`, `--sort`, `--json`).
+- `python -m tasksmith list` — List tasks (`--status`, `--owner`, `--tag`, `--due-before`, `--overdue`, `--sort`, `--json`).
 - `python -m tasksmith update <task_gid>` — Patch task fields (`--set field=value`, `--add-tag`, `--remove-tag`, `--due`, `--json`).
 - `python -m tasksmith done <task_gid>` / `cancel <task_gid>` / `reopen <task_gid>` — Lifecycle transitions (`--note` on done/cancel).
 - `python -m tasksmith comment <task_gid> --text TEXT` — Append a comment.

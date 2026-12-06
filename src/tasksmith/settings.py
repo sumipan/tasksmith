@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from zoneinfo import ZoneInfo
 
 if TYPE_CHECKING:
     from tasksmith.execution import ExecutorKind
@@ -53,3 +55,7 @@ def set_settings(value: Settings | None) -> None:
 
 def settings_installed() -> bool:
     return _settings is not None
+
+
+def local_today() -> date:
+    return datetime.now(ZoneInfo(settings().timezone)).date()
