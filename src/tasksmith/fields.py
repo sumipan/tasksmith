@@ -110,24 +110,147 @@ class Field:
     on_create: bool
     on_update: bool
     location: str  # store | meta | section
+    kind: str
+    choices: tuple[str, ...] = ()
+    description: str = ""
 
 
 FIELDS: tuple[Field, ...] = (
-    Field("name", True, True, "store"),
-    Field("due_on", True, True, "store"),
-    Field("section", True, True, "store"),
-    Field("owner", True, True, "meta"),
-    Field("executor", True, True, "meta"),
-    Field("depends_on", True, True, "meta"),
-    Field("start_on", True, True, "meta"),
-    Field("tags", True, True, "meta"),
-    Field("objective", True, True, "section"),
-    Field("deliverables", True, True, "section"),
-    Field("procedure", True, True, "section"),
-    Field("acceptance", True, True, "section"),
-    Field("judgments", True, True, "section"),
-    Field("references", True, True, "section"),
-    Field("parent", True, False, "store"),
+    Field(
+        "name",
+        True,
+        True,
+        "store",
+        "string",
+        (),
+        "Task title.",
+    ),
+    Field(
+        "due_on",
+        True,
+        True,
+        "store",
+        "date",
+        (),
+        "Due date (YYYY-MM-DD).",
+    ),
+    Field(
+        "section",
+        True,
+        True,
+        "store",
+        "string",
+        (),
+        "Section identifier for grouping.",
+    ),
+    Field(
+        "owner",
+        True,
+        True,
+        "meta",
+        "choice",
+        (OwnerType.HUMAN.value, OwnerType.AI.value),
+        "Who owns the task (human or AI).",
+    ),
+    Field(
+        "executor",
+        True,
+        True,
+        "meta",
+        "string",
+        (),
+        "Executor route (e.g. skill:name or engine:model).",
+    ),
+    Field(
+        "depends_on",
+        True,
+        True,
+        "meta",
+        "gid_list",
+        (),
+        "Comma-separated task gids this task depends on.",
+    ),
+    Field(
+        "start_on",
+        True,
+        True,
+        "meta",
+        "date",
+        (),
+        "Earliest start date (YYYY-MM-DD).",
+    ),
+    Field(
+        "tags",
+        True,
+        True,
+        "meta",
+        "tag_list",
+        (),
+        "Labels; on update use --add-tag / --remove-tag instead of --set.",
+    ),
+    Field(
+        "objective",
+        True,
+        True,
+        "section",
+        "text",
+        (),
+        "Objective section text.",
+    ),
+    Field(
+        "deliverables",
+        True,
+        True,
+        "section",
+        "text_list",
+        (),
+        "Deliverables checklist items.",
+    ),
+    Field(
+        "procedure",
+        True,
+        True,
+        "section",
+        "text",
+        (),
+        "Procedure section text.",
+    ),
+    Field(
+        "acceptance",
+        True,
+        True,
+        "section",
+        "text_list",
+        (),
+        "Acceptance criteria checklist items.",
+    ),
+    Field(
+        "judgments",
+        True,
+        True,
+        "section",
+        "text",
+        (),
+        "Judgments section text.",
+    ),
+    Field(
+        "references",
+        True,
+        True,
+        "section",
+        "text",
+        (),
+        "References section text.",
+    ),
+    Field(
+        "parent",
+        True,
+        False,
+        "store",
+        "gid",
+        (),
+        "Parent task gid (create only).",
+    ),
 )
 
 _FIELD_BY_NAME = {f.name: f for f in FIELDS}
@@ -280,8 +403,14 @@ def _read_section(task: dict, sid: str) -> object:
     text = sections.get(sid) or ""
     if sid in ("acceptance", "deliverables"):
         from tasksmith.body import section_items
+        from tasksmith.language import language
 
-        return [_strip_checklist_item(item) for item in section_items(text)]
+        items = [_strip_checklist_item(item) for item in section_items(text)]
+        if sid == "acceptance":
+            placeholder = language().messages["body_format.checklist_empty"]
+            if len(items) == 1 and items[0] == placeholder:
+                return []
+        return items
     return text
 
 

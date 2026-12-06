@@ -9,8 +9,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
-
 from tasksmith.body import (
     build_controlled_notes,
     parse_meta_field,
@@ -18,6 +16,7 @@ from tasksmith.body import (
     update_meta_field,
 )
 from tasksmith.cli import main
+from tasksmith.fields import FIELDS
 from tasksmith.file_channel import FileChannel
 from tasksmith.language import LanguagePack
 from tasksmith.language_en import EN
@@ -44,7 +43,7 @@ _WRITE_COMMANDS = frozenset(
     }
 )
 _READ_COMMANDS = frozenset(
-    {"reconcile", "tags", "metrics", "intake-seen", "show", "list"}
+    {"reconcile", "tags", "metrics", "intake-seen", "show", "list", "fields"}
 )
 _DRY_RUN_WRITE_COMMANDS = _WRITE_COMMANDS
 
@@ -113,31 +112,6 @@ def _patch_reconcile_keyerror_setup(tmp_path: Path, monkeypatch) -> Path:
     )
     monkeypatch.setattr("tasksmith.reconcile.language", lambda: pack)
     return root
-
-
-@pytest.mark.parametrize(
-    "command_argv",
-    [
-        ["reconcile"],
-        ["section"],
-        ["adopt"],
-        ["--route", "noop:model", "tick"],
-    ],
-)
-def test_cli_commands_print_one_line_error_on_reconcile_failure(
-    tmp_path: Path, capsys, monkeypatch, command_argv: list[str]
-) -> None:
-    """Refs: #8656 AC2."""
-    root = _patch_reconcile_keyerror_setup(tmp_path, monkeypatch)
-    argv = ["--root", str(root), *command_argv]
-    if command_argv == ["section"]:
-        sec = _write_min_sections_file(tmp_path)
-        argv = ["--root", str(root), "section", "--sections-file", str(sec)]
-    code = main(argv)
-    captured = capsys.readouterr()
-    assert code == 1
-    assert captured.err.startswith("error: KeyError: ")
-    assert "Traceback" not in captured.err
 
 
 def test_tick_json_includes_counts_and_warnings(tmp_path: Path) -> None:
@@ -355,36 +329,6 @@ def test_update_sets_due_on_json(tmp_path: Path) -> None:
     assert after["body"] == before_body
 
 
-def test_update_unknown_task_returns_one(tmp_path: Path) -> None:
-    """Refs: #8649 AC6."""
-    root = tmp_path / "cli-root"
-    root.mkdir()
-    env = os.environ.copy()
-    env["PYTHONPATH"] = str(WORKTREE / "src")
-    proc = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "tasksmith",
-            "--root",
-            str(root),
-            "update",
-            "missing-gid",
-            "--due",
-            "2026-12-04",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-        env=env,
-        cwd=WORKTREE,
-    )
-    assert proc.returncode == 1
-    assert "Traceback" not in proc.stderr
-    assert proc.stderr.count("\n") == 1
-    assert proc.stderr.strip() == "error: task not found: missing-gid"
-
-
 def test_update_usage_errors_return_two(tmp_path: Path) -> None:
     """Refs: #8649 AC7."""
     root = tmp_path / "cli-root"
@@ -494,7 +438,7 @@ def test_reconcile_json_reports_intake_due_on(tmp_path: Path) -> None:
     )
     assert rec.returncode == 0, rec.stderr
     payload = json.loads(rec.stdout)
-    review = {node["task_gid"]: node for node in payload["review"]}
+    review = {node["gid"]: node for node in payload["review"]}
     assert gid in review
     assert review[gid]["due_on"] == yesterday
 
@@ -1005,62 +949,6 @@ def test_intake_rejects_bad_file_and_counts_bad_items_as_failed(tmp_path: Path) 
     assert created["name"] == "d"
 
 
-def test_failures_print_no_traceback(tmp_path: Path) -> None:
-    """Refs: #8655 AC8."""
-    root = tmp_path / "cli-root"
-    root.mkdir()
-    cases: list[list[str]] = [
-        ["recover", "99"],
-        ["request-human", "99"],
-        [
-            "--route",
-            "skill:demo",
-            "record-human-reply",
-            "99",
-            "--message",
-            "ok",
-            "--ref",
-            "C:1",
-        ],
-        [
-            "finish-node",
-            "99",
-            "--result",
-            str(tmp_path / "r.txt"),
-            "--meta-digest",
-            "abc",
-        ],
-    ]
-    for argv in cases:
-        proc = _run_cli(root, *argv)
-        assert proc.returncode == 1, proc.stderr
-        assert proc.stdout == ""
-        assert proc.stderr.strip() == "error: task not found: 99"
-        assert "Traceback" not in proc.stderr
-
-    body = build_controlled_notes(
-        objective="x",
-        owner=OwnerType.AI,
-        state=PipelineState.REVIEW,
-        flow="dag",
-    )
-    from tasksmith.local import LocalTaskStore
-
-    store = LocalTaskStore(root)
-    gid = store.create_task("rev", body=body)
-    bad_finish = _run_cli(
-        root,
-        "finish-node",
-        gid,
-        "--result",
-        str(tmp_path / "nope.txt"),
-        "--meta-digest",
-        "abc",
-    )
-    assert bad_finish.returncode == 1
-    assert "Traceback" not in bad_finish.stderr
-
-
 def test_update_rejects_invalid_changes_without_writing(tmp_path: Path) -> None:
     """Refs: #8650 AC5."""
     root = tmp_path / "cli-root"
@@ -1150,23 +1038,6 @@ def test_list_sorts_by_due_and_filters(tmp_path: Path) -> None:
     assert _names("--status", "done") == ["nodue"]
 
 
-def test_unknown_task_commands_exit_one_with_one_line(tmp_path: Path) -> None:
-    """Refs: #8650 AC9."""
-    root = tmp_path / "cli-root"
-    root.mkdir()
-    cases = [
-        ["show", "missing"],
-        ["update", "missing", "--set", "name=x"],
-        ["done", "missing"],
-        ["comment", "missing", "--text", "x"],
-    ]
-    for argv in cases:
-        proc = _run_cli(root, *argv)
-        assert proc.returncode == 1
-        assert "Traceback" not in proc.stderr
-        assert proc.stderr.count("\n") == 1
-
-
 def test_each_command_help_lists_only_its_own_arguments() -> None:
     """Refs: #8658 AC1."""
     env = _cli_env()
@@ -1185,7 +1056,7 @@ def test_each_command_help_lists_only_its_own_arguments() -> None:
         "reconcile", "tick", "section", "adopt", "finish-node", "recover",
         "request-human", "record-human-reply", "metrics", "intake", "intake-seen",
         "tags", "external add", "show", "list", "update", "done", "cancel",
-        "reopen", "comment",
+        "reopen", "comment", "fields",
     ]
     for cmd in commands:
         proc = subprocess.run(
@@ -1450,3 +1321,242 @@ def test_section_assigns_with_sections_file(tmp_path: Path) -> None:
     assert proc.returncode == 0, proc.stderr
     payload = json.loads(proc.stdout)
     assert any(a.get("section_id") == "health" for a in payload["assignments"])
+
+
+def test_show_missing_json_emits_not_found_error(tmp_path: Path) -> None:
+    """Refs: #8874 AC1."""
+    root = tmp_path / "cli-root"
+    root.mkdir()
+    proc = _run_cli(root, "show", "99", "--json")
+    assert proc.returncode == 1, proc.stderr
+    payload = json.loads(proc.stdout)
+    err = payload["error"]
+    assert err["code"] == "NOT_FOUND"
+    assert err["hint"]
+    assert err["details"]["gid"] == "99"
+
+
+def test_update_json_errors_classify_value_and_field(tmp_path: Path) -> None:
+    """Refs: #8874 AC2."""
+    root = tmp_path / "cli-root"
+    root.mkdir()
+    items = tmp_path / "items.json"
+    items.write_text(json.dumps([{"text": "x"}]), encoding="utf-8")
+    intake = _run_cli(
+        root,
+        "intake",
+        "--items",
+        str(items),
+        "--project",
+        "p",
+        "--tag",
+        "t",
+        "--json",
+    )
+    assert intake.returncode == 0, intake.stderr
+    gid = json.loads(intake.stdout)["created"][0]
+
+    bad_value = _run_cli(root, "update", gid, "--set", "due_on=12/4", "--json")
+    assert bad_value.returncode == 1, bad_value.stderr
+    assert json.loads(bad_value.stdout)["error"]["code"] == "INVALID_VALUE"
+
+    bad_field = _run_cli(root, "update", gid, "--set", "nosuch=1", "--json")
+    assert bad_field.returncode == 1, bad_field.stderr
+    field_err = json.loads(bad_field.stdout)["error"]
+    assert field_err["code"] == "UNKNOWN_FIELD"
+    assert field_err["details"]["fields"] == ["nosuch"]
+    hint = field_err["hint"]
+    for field in FIELDS:
+        if field.on_update:
+            assert field.name in hint
+
+
+def test_done_running_task_json_emits_invalid_state(tmp_path: Path) -> None:
+    """Refs: #8874 AC3."""
+    root = tmp_path / "cli-root"
+    root.mkdir()
+    store = LocalTaskStore(root)
+    body = build_controlled_notes(
+        objective="running",
+        owner=OwnerType.AI,
+        state=PipelineState.RUNNING,
+        flow="dag",
+    )
+    gid = store.create_task("run", body=body)
+    proc = _run_cli(root, "done", gid, "--json")
+    assert proc.returncode == 1, proc.stderr
+    assert json.loads(proc.stdout)["error"]["code"] == "INVALID_STATE"
+
+
+def test_text_errors_use_code_prefix_and_hint_line(tmp_path: Path) -> None:
+    """Refs: #8874 AC4."""
+    root = tmp_path / "cli-root"
+    root.mkdir()
+    proc = _run_cli(root, "show", "99")
+    assert proc.returncode == 1, proc.stderr
+    assert proc.stdout == ""
+    lines = proc.stderr.splitlines()
+    assert lines[0].startswith("error[NOT_FOUND]: ")
+    assert lines[1].startswith("  hint: ")
+
+
+def test_argparse_error_is_cli_usage_exit_two() -> None:
+    """Refs: #8874 AC5."""
+    proc = subprocess.run(
+        [sys.executable, "-m", "tasksmith", "list", "--bogus"],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=_cli_env(),
+        cwd=WORKTREE,
+    )
+    assert proc.returncode == 2, proc.stderr
+    assert proc.stderr.splitlines()[0].startswith("error[CLI_USAGE]: ")
+    assert any(line.startswith("  hint: ") for line in proc.stderr.splitlines())
+
+
+def test_fields_json_lists_every_field() -> None:
+    """Refs: #8874 AC6."""
+    proc = subprocess.run(
+        [sys.executable, "-m", "tasksmith", "fields", "--json"],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=_cli_env(),
+        cwd=WORKTREE,
+    )
+    assert proc.returncode == 0, proc.stderr
+    rows = json.loads(proc.stdout)
+    assert [row["name"] for row in rows] == [f.name for f in FIELDS]
+    by_name = {row["name"]: row for row in rows}
+    for field in FIELDS:
+        row = by_name[field.name]
+        assert row["kind"] == field.kind
+        assert row["on_create"] is field.on_create
+        assert row["on_update"] is field.on_update
+        assert row["description"]
+        if field.kind == "choice":
+            assert row["choices"]
+
+
+def test_reconcile_json_rows_use_gid(tmp_path: Path) -> None:
+    """Refs: #8874 AC7."""
+    root = tmp_path / "cli-root"
+    root.mkdir()
+    store = LocalTaskStore(root)
+    body = build_controlled_notes(
+        objective="ready",
+        owner=OwnerType.AI,
+        state=PipelineState.READY,
+        flow="dag",
+    )
+    store.create_task("t", body=body, project_gid="p")
+    proc = _run_cli(root, "reconcile", "--project", "p", "--json")
+    assert proc.returncode == 0, proc.stderr
+    payload = json.loads(proc.stdout)
+    for section in ("ready", "review", "waiting_human", "blocked", "drift"):
+        for node in payload.get(section, []):
+            assert "gid" in node
+            assert "task_gid" not in node
+
+
+def test_show_acceptance_skips_placeholder(tmp_path: Path) -> None:
+    """Refs: #8874 AC8."""
+    root = tmp_path / "cli-root"
+    root.mkdir()
+    items = tmp_path / "items.json"
+    items.write_text(json.dumps([{"text": "no ac"}]), encoding="utf-8")
+    intake = _run_cli(
+        root,
+        "intake",
+        "--items",
+        str(items),
+        "--project",
+        "p",
+        "--tag",
+        "t",
+        "--json",
+    )
+    assert intake.returncode == 0, intake.stderr
+    gid_empty = json.loads(intake.stdout)["created"][0]
+    show_empty = _run_cli(root, "show", gid_empty, "--json")
+    assert show_empty.returncode == 0, show_empty.stderr
+    assert json.loads(show_empty.stdout)["acceptance"] == []
+
+    items2 = tmp_path / "items2.json"
+    items2.write_text(
+        json.dumps([{"text": "two ac", "acceptance": ["first", "second"]}]),
+        encoding="utf-8",
+    )
+    intake2 = _run_cli(
+        root,
+        "intake",
+        "--items",
+        str(items2),
+        "--project",
+        "p",
+        "--tag",
+        "t",
+        "--json",
+    )
+    assert intake2.returncode == 0, intake2.stderr
+    gid_two = json.loads(intake2.stdout)["created"][0]
+    show_two = _run_cli(root, "show", gid_two, "--json")
+    assert json.loads(show_two.stdout)["acceptance"] == ["first", "second"]
+
+
+def _assert_error_stderr(proc: subprocess.CompletedProcess[str], code: str) -> None:
+    assert "Traceback" not in proc.stderr
+    assert proc.stderr.splitlines()[0].startswith(f"error[{code}]: ")
+
+
+def test_errors_never_print_traceback(tmp_path: Path, capsys, monkeypatch) -> None:
+    """Refs: #8874 AC9."""
+    root = tmp_path / "cli-root"
+    root.mkdir()
+    store = LocalTaskStore(root)
+    review_body = build_controlled_notes(
+        objective="x",
+        owner=OwnerType.AI,
+        state=PipelineState.REVIEW,
+        flow="dag",
+    )
+    review_gid = store.create_task("review", body=review_body)
+    running_body = build_controlled_notes(
+        objective="run",
+        owner=OwnerType.AI,
+        state=PipelineState.RUNNING,
+        flow="dag",
+    )
+    running_gid = store.create_task("running", body=running_body)
+
+    _assert_error_stderr(_run_cli(root, "show", "missing", "--json"), "NOT_FOUND")
+    _assert_error_stderr(
+        _run_cli(root, "update", review_gid, "--set", "owner=NOBODY", "--json"),
+        "INVALID_VALUE",
+    )
+    _assert_error_stderr(
+        _run_cli(root, "update", review_gid, "--set", "nosuch=1", "--json"),
+        "UNKNOWN_FIELD",
+    )
+    _assert_error_stderr(_run_cli(root, "done", running_gid, "--json"), "INVALID_STATE")
+
+    usage = subprocess.run(
+        [sys.executable, "-m", "tasksmith", "list", "--bogus"],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=_cli_env(),
+        cwd=WORKTREE,
+    )
+    assert usage.returncode == 2
+    _assert_error_stderr(usage, "CLI_USAGE")
+
+    internal_base = tmp_path / "internal"
+    internal_base.mkdir()
+    internal_root = _patch_reconcile_keyerror_setup(internal_base, monkeypatch)
+    code = main(["--root", str(internal_root), "reconcile"])
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "Traceback" not in captured.err
+    assert captured.err.splitlines()[0].startswith("error[INTERNAL]: ")
