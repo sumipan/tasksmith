@@ -45,6 +45,7 @@ _WRITE_COMMANDS = frozenset(
 _READ_COMMANDS = frozenset(
     {"reconcile", "tags", "metrics", "intake-seen", "show", "list", "fields"}
 )
+_SERVER_COMMANDS = frozenset({"mcp"})
 _DRY_RUN_WRITE_COMMANDS = _WRITE_COMMANDS
 
 WORKTREE = Path(__file__).resolve().parents[1]
@@ -733,7 +734,7 @@ def test_dry_run_leaves_root_unchanged_for_every_write_command(tmp_path: Path) -
         assert _snapshot_root(root) == before, argv
 
     all_cmds = _argparse_command_choices()
-    classified = _WRITE_COMMANDS | _READ_COMMANDS
+    classified = _WRITE_COMMANDS | _READ_COMMANDS | _SERVER_COMMANDS
     assert all_cmds == classified
     assert _DRY_RUN_WRITE_COMMANDS <= _WRITE_COMMANDS
 
@@ -1508,6 +1509,54 @@ def test_show_acceptance_skips_placeholder(tmp_path: Path) -> None:
 def _assert_error_stderr(proc: subprocess.CompletedProcess[str], code: str) -> None:
     assert "Traceback" not in proc.stderr
     assert proc.stderr.splitlines()[0].startswith(f"error[{code}]: ")
+
+
+def test_mcp_command_requires_root_and_serves_over_stdio(tmp_path: Path) -> None:
+    """Refs: #8875 AC8."""
+    env = _cli_env()
+    no_root = subprocess.run(
+        [sys.executable, "-m", "tasksmith", "mcp"],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+        cwd=WORKTREE,
+    )
+    assert no_root.returncode == 2
+    assert no_root.stderr.splitlines()[0].startswith("error[CLI_USAGE]:")
+
+    root = tmp_path / "mcp-root"
+    root.mkdir()
+    stdin_payload = (
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {"protocolVersion": "2024-11-05"},
+            },
+            ensure_ascii=False,
+        )
+        + "\n"
+        + json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, ensure_ascii=False)
+        + "\n"
+    )
+    with_root = subprocess.run(
+        [sys.executable, "-m", "tasksmith", "--root", str(root), "mcp"],
+        input=stdin_payload,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+        cwd=WORKTREE,
+    )
+    assert with_root.returncode == 0, with_root.stderr
+    out_lines = [ln for ln in with_root.stdout.splitlines() if ln.strip()]
+    assert len(out_lines) == 2
+    init = json.loads(out_lines[0])
+    assert init["result"]["protocolVersion"] == "2025-06-18"
+    listed = json.loads(out_lines[1])
+    assert "tools" in listed["result"]
 
 
 def test_errors_never_print_traceback(tmp_path: Path, capsys, monkeypatch) -> None:

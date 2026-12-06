@@ -1,0 +1,346 @@
+"""MCP server over stdio. Refs: issue #8875."""
+
+from __future__ import annotations
+
+import io
+import json
+from pathlib import Path
+
+from tasksmith.cli import main
+from tasksmith.fields import FIELDS
+
+WORKTREE = Path(__file__).resolve().parents[1]
+
+_USER_TOOLS = frozenset(
+    {
+        "tasksmith_list",
+        "tasksmith_show",
+        "tasksmith_tags",
+        "tasksmith_fields",
+        "tasksmith_create",
+        "tasksmith_update",
+        "tasksmith_done",
+        "tasksmith_cancel",
+        "tasksmith_reopen",
+        "tasksmith_comment",
+    }
+)
+
+
+def _mcp_exchange(root: Path, monkeypatch, lines: list[dict]) -> list[dict]:
+    stdin = io.StringIO(
+        "".join(json.dumps(req, ensure_ascii=False) + "\n" for req in lines)
+    )
+    stdout = io.StringIO()
+    monkeypatch.setattr("sys.stdin", stdin)
+    monkeypatch.setattr("sys.stdout", stdout)
+    code = main(["--root", str(root), "mcp"])
+    assert code == 0
+    out_lines = [ln for ln in stdout.getvalue().splitlines() if ln.strip()]
+    return [json.loads(ln) for ln in out_lines]
+
+
+def _tool_call(method_id: int, name: str, arguments: dict) -> dict:
+    return {
+        "jsonrpc": "2.0",
+        "id": method_id,
+        "method": "tools/call",
+        "params": {"name": name, "arguments": arguments},
+    }
+
+
+def _snapshot_root(root: Path) -> dict[str, bytes]:
+    if not root.exists():
+        return {}
+    out: dict[str, bytes] = {}
+    for path in root.rglob("*"):
+        if path.is_file():
+            out[str(path.relative_to(root))] = path.read_bytes()
+    return out
+
+
+def test_initialize_and_tools_list_returns_only_user_tools(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Refs: #8875 AC1."""
+    root = tmp_path / "mcp-root"
+    root.mkdir()
+    responses = _mcp_exchange(
+        root,
+        monkeypatch,
+        [
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {"protocolVersion": "2024-11-05"},
+            },
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+        ],
+    )
+    assert len(responses) == 2
+    init = responses[0]["result"]
+    assert init["protocolVersion"] == "2025-06-18"
+    assert init["serverInfo"]["name"] == "tasksmith"
+    names = {tool["name"] for tool in responses[1]["result"]["tools"]}
+    assert names == _USER_TOOLS
+
+
+def test_input_schema_is_built_from_fields_table(tmp_path: Path, monkeypatch) -> None:
+    """Refs: #8875 AC2."""
+    root = tmp_path / "mcp-root"
+    root.mkdir()
+    responses = _mcp_exchange(
+        root,
+        monkeypatch,
+        [{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}],
+    )
+    tools = {t["name"]: t for t in responses[0]["result"]["tools"]}
+    create_props = tools["tasksmith_create"]["inputSchema"]["properties"]["items"][
+        "items"
+    ]["properties"]
+    expected_create = {f.name for f in FIELDS if f.on_create} - {"name"} | {
+        "text",
+        "source_id",
+        "register",
+        "reason",
+    }
+    assert set(create_props) == expected_create
+    update_props = tools["tasksmith_update"]["inputSchema"]["properties"]["changes"][
+        "properties"
+    ]
+    expected_update = {f.name for f in FIELDS if f.on_update}
+    assert set(update_props) == expected_update
+    owner_field = next(f for f in FIELDS if f.name == "owner")
+    assert create_props["owner"]["enum"] == list(owner_field.choices)
+    assert "pattern" in create_props["due_on"]
+
+
+def test_create_list_update_show_done_round_trip(tmp_path: Path, monkeypatch) -> None:
+    """Refs: #8875 AC3."""
+    root = tmp_path / "mcp-root"
+    root.mkdir()
+    tag = "ac3"
+    create_resp = _mcp_exchange(
+        root,
+        monkeypatch,
+        [
+            _tool_call(
+                1,
+                "tasksmith_create",
+                {
+                    "items": [
+                        {"text": "one", "owner": "HUMAN"},
+                        {"text": "two", "owner": "HUMAN"},
+                    ],
+                    "tags": [tag],
+                },
+            )
+        ],
+    )[0]
+    assert create_resp["result"]["isError"] is False
+    created = json.loads(create_resp["result"]["content"][0]["text"])["created"]
+    assert len(created) == 2
+
+    list_resp = _mcp_exchange(
+        root,
+        monkeypatch,
+        [_tool_call(2, "tasksmith_list", {"status": "all"})],
+    )[0]
+    assert list_resp["result"]["isError"] is False
+    rows = json.loads(list_resp["result"]["content"][0]["text"])
+    assert len(rows) == 2
+
+    gid_one = created[0]
+    update_resp = _mcp_exchange(
+        root,
+        monkeypatch,
+        [
+            _tool_call(
+                3,
+                "tasksmith_update",
+                {"gid": gid_one, "changes": {"due_on": "2030-01-02"}},
+            )
+        ],
+    )[0]
+    assert update_resp["result"]["isError"] is False
+
+    show_resp = _mcp_exchange(
+        root,
+        monkeypatch,
+        [_tool_call(4, "tasksmith_show", {"gid": gid_one})],
+    )[0]
+    show_data = json.loads(show_resp["result"]["content"][0]["text"])
+    assert show_data["due_on"] == "2030-01-02"
+
+    done_resp = _mcp_exchange(
+        root,
+        monkeypatch,
+        [_tool_call(5, "tasksmith_done", {"gid": gid_one})],
+    )[0]
+    assert done_resp["result"]["isError"] is False
+
+    show_after = _mcp_exchange(
+        root,
+        monkeypatch,
+        [_tool_call(6, "tasksmith_show", {"gid": gid_one})],
+    )[0]
+    after_data = json.loads(show_after["result"]["content"][0]["text"])
+    assert after_data["state"] == "DONE"
+
+
+def test_missing_gid_returns_not_found_and_server_keeps_serving(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Refs: #8875 AC4."""
+    root = tmp_path / "mcp-root"
+    root.mkdir()
+    missing = "missing-gid"
+    responses = _mcp_exchange(
+        root,
+        monkeypatch,
+        [
+            _tool_call(1, "tasksmith_show", {"gid": missing}),
+            {"jsonrpc": "2.0", "id": 2, "method": "ping"},
+        ],
+    )
+    show = responses[0]
+    assert show["result"]["isError"] is True
+    err = json.loads(show["result"]["content"][0]["text"])["error"]
+    assert err["code"] == "NOT_FOUND"
+    assert err["details"]["gid"] == missing
+    assert responses[1]["result"] == {}
+
+
+def test_dry_run_tools_do_not_write_store(tmp_path: Path, monkeypatch) -> None:
+    """Refs: #8875 AC5."""
+    root = tmp_path / "mcp-root"
+    root.mkdir()
+    tag = "dry"
+    seeded = _mcp_exchange(
+        root,
+        monkeypatch,
+        [
+            _tool_call(
+                0,
+                "tasksmith_create",
+                {
+                    "items": [{"text": "seed", "owner": "HUMAN"}],
+                    "tags": [tag],
+                },
+            )
+        ],
+    )[0]
+    gid = json.loads(seeded["result"]["content"][0]["text"])["created"][0]
+    before = _snapshot_root(root)
+    responses = _mcp_exchange(
+        root,
+        monkeypatch,
+        [
+            _tool_call(
+                1,
+                "tasksmith_create",
+                {
+                    "dry_run": True,
+                    "items": [{"text": "solo", "owner": "HUMAN"}],
+                    "tags": [tag],
+                },
+            ),
+            _tool_call(
+                2,
+                "tasksmith_update",
+                {
+                    "dry_run": True,
+                    "gid": gid,
+                    "changes": {"due_on": "2030-01-01"},
+                },
+            ),
+            _tool_call(3, "tasksmith_done", {"dry_run": True, "gid": gid}),
+            _tool_call(
+                4,
+                "tasksmith_comment",
+                {"dry_run": True, "gid": gid, "text": "hi"},
+            ),
+        ],
+    )
+    assert _snapshot_root(root) == before
+    for resp in responses:
+        assert resp["result"]["isError"] is False
+        body = json.loads(resp["result"]["content"][0]["text"])
+        assert body.get("dry_run") is True
+
+
+def test_tool_annotations_mark_read_only_and_destructive(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Refs: #8875 AC6."""
+    root = tmp_path / "mcp-root"
+    root.mkdir()
+    responses = _mcp_exchange(
+        root,
+        monkeypatch,
+        [{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}],
+    )
+    tools = {t["name"]: t["annotations"] for t in responses[0]["result"]["tools"]}
+    for name in (
+        "tasksmith_list",
+        "tasksmith_show",
+        "tasksmith_tags",
+        "tasksmith_fields",
+    ):
+        assert tools[name]["readOnlyHint"] is True
+    for name in (
+        "tasksmith_create",
+        "tasksmith_update",
+        "tasksmith_done",
+        "tasksmith_cancel",
+        "tasksmith_reopen",
+        "tasksmith_comment",
+    ):
+        assert tools[name]["readOnlyHint"] is False
+    assert tools["tasksmith_done"]["destructiveHint"] is True
+    assert tools["tasksmith_cancel"]["destructiveHint"] is True
+    for name in (
+        "tasksmith_create",
+        "tasksmith_update",
+        "tasksmith_reopen",
+        "tasksmith_comment",
+    ):
+        assert tools[name]["destructiveHint"] is False
+
+
+def test_invalid_json_line_returns_parse_error_and_server_keeps_serving(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Refs: #8875 AC7."""
+    root = tmp_path / "mcp-root"
+    root.mkdir()
+    stdin = io.StringIO(
+        "not-json\n"
+        + json.dumps(
+            {"jsonrpc": "2.0", "id": 1, "method": "nope"},
+            ensure_ascii=False,
+        )
+        + "\n"
+        + json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {"name": "nope", "arguments": {}},
+            },
+            ensure_ascii=False,
+        )
+        + "\n"
+        + json.dumps({"jsonrpc": "2.0", "id": 3, "method": "ping"}, ensure_ascii=False)
+        + "\n"
+    )
+    stdout = io.StringIO()
+    monkeypatch.setattr("sys.stdin", stdin)
+    monkeypatch.setattr("sys.stdout", stdout)
+    assert main(["--root", str(root), "mcp"]) == 0
+    responses = [json.loads(ln) for ln in stdout.getvalue().splitlines() if ln.strip()]
+    assert responses[0]["error"]["code"] == -32700
+    assert responses[1]["error"]["code"] == -32601
+    assert responses[2]["error"]["code"] == -32602
+    assert responses[3]["result"] == {}
