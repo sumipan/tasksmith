@@ -169,8 +169,8 @@ def test_intake_and_tags_cli(tmp_path: Path) -> None:
     from tasksmith.local import LocalTaskStore
 
     store = LocalTaskStore(root)
-    for gid in created:
-        store.update_task(gid, completed=True)
+    for row in created:
+        store.update_task(row["gid"], completed=True)
 
     tags = subprocess.run(
         [
@@ -296,7 +296,7 @@ def test_update_sets_due_on_json(tmp_path: Path) -> None:
         cwd=WORKTREE,
     )
     assert intake.returncode == 0, intake.stderr
-    gid = json.loads(intake.stdout)["created"][0]
+    gid = json.loads(intake.stdout)["created"][0]["gid"]
 
     from tasksmith.local import LocalTaskStore
 
@@ -362,7 +362,7 @@ def test_update_usage_errors_return_two(tmp_path: Path) -> None:
         cwd=WORKTREE,
     )
     assert intake.returncode == 0, intake.stderr
-    gid = json.loads(intake.stdout)["created"][0]
+    gid = json.loads(intake.stdout)["created"][0]["gid"]
 
     cases = [
         ["update", gid],
@@ -418,7 +418,7 @@ def test_reconcile_json_reports_intake_due_on(tmp_path: Path) -> None:
         cwd=WORKTREE,
     )
     assert intake.returncode == 0, intake.stderr
-    gid = json.loads(intake.stdout)["created"][0]
+    gid = json.loads(intake.stdout)["created"][0]["gid"]
 
     rec = subprocess.run(
         [
@@ -947,7 +947,7 @@ def test_intake_rejects_bad_file_and_counts_bad_items_as_failed(tmp_path: Path) 
     from tasksmith.local import LocalTaskStore
 
     store = LocalTaskStore(root)
-    created = store.get_task(payload["created"][0])
+    created = store.get_task(payload["created"][0]["gid"])
     assert created["name"] == "d"
 
 
@@ -969,7 +969,7 @@ def test_update_rejects_invalid_changes_without_writing(tmp_path: Path) -> None:
         "--json",
     )
     assert intake.returncode == 0, intake.stderr
-    gid = json.loads(intake.stdout)["created"][0]
+    gid = json.loads(intake.stdout)["created"][0]["gid"]
     store = LocalTaskStore(root)
     before = store.get_task(gid)
     cases: list[tuple[list[str], int]] = [
@@ -1406,7 +1406,7 @@ def test_update_json_errors_classify_value_and_field(tmp_path: Path) -> None:
         "--json",
     )
     assert intake.returncode == 0, intake.stderr
-    gid = json.loads(intake.stdout)["created"][0]
+    gid = json.loads(intake.stdout)["created"][0]["gid"]
 
     bad_value = _run_cli(root, "update", gid, "--set", "due_on=12/4", "--json")
     assert bad_value.returncode == 1, bad_value.stderr
@@ -1530,7 +1530,7 @@ def test_show_acceptance_skips_placeholder(tmp_path: Path) -> None:
         "--json",
     )
     assert intake.returncode == 0, intake.stderr
-    gid_empty = json.loads(intake.stdout)["created"][0]
+    gid_empty = json.loads(intake.stdout)["created"][0]["gid"]
     show_empty = _run_cli(root, "show", gid_empty, "--json")
     assert show_empty.returncode == 0, show_empty.stderr
     assert json.loads(show_empty.stdout)["acceptance"] == []
@@ -1552,7 +1552,7 @@ def test_show_acceptance_skips_placeholder(tmp_path: Path) -> None:
         "--json",
     )
     assert intake2.returncode == 0, intake2.stderr
-    gid_two = json.loads(intake2.stdout)["created"][0]
+    gid_two = json.loads(intake2.stdout)["created"][0]["gid"]
     show_two = _run_cli(root, "show", gid_two, "--json")
     assert json.loads(show_two.stdout)["acceptance"] == ["first", "second"]
 
@@ -1660,3 +1660,94 @@ def test_errors_never_print_traceback(tmp_path: Path, capsys, monkeypatch) -> No
     assert code == 1
     assert "Traceback" not in captured.err
     assert captured.err.splitlines()[0].startswith("error[INTERNAL]: ")
+
+
+def test_intake_json_created_rows(tmp_path: Path) -> None:
+    """Refs: #8911 AC4."""
+    root = tmp_path / "cli-root"
+    root.mkdir()
+    items = tmp_path / "items.json"
+    items.write_text(json.dumps([{"text": "one item"}]), encoding="utf-8")
+    proc = _run_cli(
+        root,
+        "intake",
+        "--items",
+        str(items),
+        "--project",
+        "p",
+        "--tag",
+        "t",
+        "--json",
+    )
+    assert proc.returncode == 0, proc.stderr
+    payload = json.loads(proc.stdout)
+    row = payload["created"][0]
+    assert row["gid"]
+    assert row["name"] == "one item"
+    assert row["state"] == "REVIEW"
+    assert row["permalink_url"]
+    assert payload["note"] == (
+        "New tasks start in REVIEW; a human must approve them before they proceed."
+    )
+
+    dry_items = tmp_path / "dry.json"
+    dry_items.write_text(json.dumps([{"text": "preview"}]), encoding="utf-8")
+    dry = _run_cli(
+        root,
+        "intake",
+        "--items",
+        str(dry_items),
+        "--project",
+        "p",
+        "--tag",
+        "t",
+        "--dry-run",
+        "--json",
+    )
+    assert dry.returncode == 0, dry.stderr
+    dry_payload = json.loads(dry.stdout)
+    dry_row = dry_payload["created"][0]
+    assert dry_row == {
+        "gid": None,
+        "name": "preview",
+        "state": "REVIEW",
+        "permalink_url": None,
+    }
+    assert dry_payload["dry_run"] is True
+
+
+def test_list_executor_option(tmp_path: Path) -> None:
+    """Refs: #8911 AC8."""
+    from tasksmith.body import build_controlled_notes, update_meta_field
+    from tasksmith.local import LocalTaskStore
+    from tasksmith.model import OwnerType, PipelineState
+
+    root = tmp_path / "cli-root"
+    root.mkdir()
+    store = LocalTaskStore(root)
+    base = build_controlled_notes(
+        objective="x",
+        owner=OwnerType.AI,
+        state=PipelineState.READY,
+        flow="dag",
+    )
+    for name, executor in [
+        ("a", "persona:alice"),
+        ("b", "persona:bob"),
+        ("c", "skill:demo"),
+    ]:
+        body = update_meta_field(base, "executor", executor)
+        store.create_task(name, body=body)
+    proc = _run_cli(
+        root,
+        "list",
+        "--executor",
+        "persona:alice",
+        "--status",
+        "all",
+        "--json",
+    )
+    assert proc.returncode == 0, proc.stderr
+    rows = json.loads(proc.stdout)
+    assert len(rows) == 1
+    assert rows[0]["executor"] == "persona:alice"

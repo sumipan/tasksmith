@@ -159,7 +159,7 @@ FIELDS: tuple[Field, ...] = (
         "meta",
         "string",
         (),
-        "Executor route (e.g. skill:name or engine:model).",
+        "Executor route `<kind>:<name>`; see `executors` on this row for allowed values.",
     ),
     Field(
         "depends_on",

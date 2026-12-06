@@ -68,6 +68,7 @@ class ExecutorKind:
     exists: Callable[[str], bool]
     executor: Executor
     relaxed_design_doc: bool = False
+    names: Callable[[], Sequence[str]] | None = None
 
 
 def parse_executor(raw: str) -> tuple[str, str] | None:
