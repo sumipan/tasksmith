@@ -4,6 +4,17 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 
 ## Unreleased
 
+## 0.12.2 - 2026-12-06
+
+### Added
+
+- cli: structured errors, fields command, and reconcile gid
+- mcp: add stdio MCP server and cli mcp command
+
+### Changed
+
+- readme: document CLI errors, fields, and MCP server
+
 ## 0.12.0 - 2026-12-04
 
 ### Changed
