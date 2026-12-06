@@ -154,7 +154,7 @@ def test_create_list_update_show_done_round_trip(tmp_path: Path, monkeypatch) ->
     rows = json.loads(list_resp["result"]["content"][0]["text"])
     assert len(rows) == 2
 
-    gid_one = created[0]
+    gid_one = created[0]["gid"]
     update_resp = _mcp_exchange(
         root,
         monkeypatch,
@@ -234,7 +234,7 @@ def test_dry_run_tools_do_not_write_store(tmp_path: Path, monkeypatch) -> None:
             )
         ],
     )[0]
-    gid = json.loads(seeded["result"]["content"][0]["text"])["created"][0]
+    gid = json.loads(seeded["result"]["content"][0]["text"])["created"][0]["gid"]
     before = _snapshot_root(root)
     responses = _mcp_exchange(
         root,
@@ -393,3 +393,179 @@ def test_invalid_json_line_returns_parse_error_and_server_keeps_serving(
     assert responses[1]["error"]["code"] == -32601
     assert responses[2]["error"]["code"] == -32602
     assert responses[3]["result"] == {}
+
+
+def test_initialize_returns_instructions(tmp_path: Path, monkeypatch) -> None:
+    """Refs: #8911 AC1."""
+    root = tmp_path / "mcp-root"
+    root.mkdir()
+    responses = _mcp_exchange(
+        root,
+        monkeypatch,
+        [
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {"protocolVersion": "2024-11-05"},
+            },
+        ],
+    )
+    init = responses[0]["result"]
+    assert init["serverInfo"]["name"] == "tasksmith"
+    assert isinstance(init.get("instructions"), str)
+    assert init["instructions"].strip()
+
+
+def test_create_returns_created_rows_and_note(tmp_path: Path, monkeypatch) -> None:
+    """Refs: #8911 AC2."""
+    root = tmp_path / "mcp-root"
+    root.mkdir()
+    tag = "ac2"
+    resp = _mcp_exchange(
+        root,
+        monkeypatch,
+        [
+            _tool_call(
+                1,
+                "tasksmith_create",
+                {
+                    "items": [{"text": "ship it", "owner": "HUMAN"}],
+                    "tags": [tag],
+                },
+            )
+        ],
+    )[0]
+    body = json.loads(resp["result"]["content"][0]["text"])
+    row = body["created"][0]
+    assert row["gid"]
+    assert row["name"] == "ship it"
+    assert row["state"] == "REVIEW"
+    assert row["permalink_url"]
+    assert body["note"] == (
+        "New tasks start in REVIEW; a human must approve them before they proceed."
+    )
+
+
+def test_create_without_created_has_no_note(tmp_path: Path, monkeypatch) -> None:
+    """Refs: #8911 AC3."""
+    root = tmp_path / "mcp-root"
+    root.mkdir()
+    resp = _mcp_exchange(
+        root,
+        monkeypatch,
+        [
+            _tool_call(
+                1,
+                "tasksmith_create",
+                {
+                    "items": [{"text": "bad", "owner": "NOPE"}],
+                    "tags": ["t"],
+                },
+            )
+        ],
+    )[0]
+    body = json.loads(resp["result"]["content"][0]["text"])
+    assert body["created"] == []
+    assert "note" not in body
+
+
+def test_update_dry_run_returns_changed_without_write(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Refs: #8911 AC6."""
+    from tasksmith.body import build_controlled_notes
+
+    root = tmp_path / "mcp-root"
+    root.mkdir()
+    store = LocalTaskStore(root)
+    body = build_controlled_notes(
+        objective="x",
+        owner=OwnerType.HUMAN,
+        state=PipelineState.READY,
+        flow="personal",
+    )
+    gid = store.create_task("due", body=body, due_on="2026-12-04")
+    responses = _mcp_exchange(
+        root,
+        monkeypatch,
+        [
+            _tool_call(
+                1,
+                "tasksmith_update",
+                {
+                    "dry_run": True,
+                    "gid": gid,
+                    "changes": {"due_on": "2026-12-10"},
+                },
+            ),
+            _tool_call(2, "tasksmith_show", {"gid": gid}),
+        ],
+    )
+    update_body = json.loads(responses[0]["result"]["content"][0]["text"])
+    assert update_body["changed"] == {
+        "due_on": {"before": "2026-12-04", "after": "2026-12-10"}
+    }
+    show_body = json.loads(responses[1]["result"]["content"][0]["text"])
+    assert show_body["due_on"] == "2026-12-04"
+
+
+def test_fields_executor_row_lists_executors(tmp_path: Path) -> None:
+    """Refs: #8911 AC9."""
+    import io
+
+    from tasksmith import mcp
+    from tasksmith.execution import ExecutorKind
+    from tasksmith.runtime import set_task_store
+    from tasksmith.settings import Settings, set_settings
+
+    root = tmp_path / "mcp-root"
+    root.mkdir()
+    store = LocalTaskStore(root)
+    set_task_store(store)
+
+    class _Exec:
+        def used(self, _key: str) -> bool:
+            return False
+
+        def submit(self, *_a, **_k) -> None:
+            return None
+
+        def failure(self, _key: str) -> None:
+            return None
+
+    set_settings(
+        Settings(
+            state_dir=root / "state",
+            project_id=None,
+            executor_exists=lambda _n: True,
+            executor_kinds={
+                "persona": ExecutorKind(
+                    exists=lambda _n: True,
+                    executor=_Exec(),
+                    names=lambda: ["alice", "bob"],
+                ),
+            },
+        )
+    )
+    stdin = io.StringIO(
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {"name": "tasksmith_fields", "arguments": {}},
+            },
+            ensure_ascii=False,
+        )
+        + "\n"
+    )
+    stdout = io.StringIO()
+    mcp.serve(stdin, stdout)
+    resp = json.loads(stdout.getvalue().strip())
+    rows = json.loads(resp["result"]["content"][0]["text"])
+    executor_row = next(r for r in rows if r["name"] == "executor")
+    assert executor_row["executors"] == [
+        {"kind": "skill", "names": None},
+        {"kind": "persona", "names": ["alice", "bob"]},
+    ]

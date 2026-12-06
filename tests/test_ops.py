@@ -7,7 +7,7 @@ import pytest
 from tasksmith import LocalTaskStore
 from tasksmith.body import build_controlled_notes, update_meta_field
 from tasksmith.model import OwnerType, PipelineState
-from tasksmith.ops import cancel, done, list_tasks, reopen, show
+from tasksmith.ops import cancel, done, list_tasks, reopen, show, update
 from tasksmith.runtime import set_task_store
 from tasksmith.settings import Settings, set_settings
 from tasksmith.transition import transition_task
@@ -206,3 +206,47 @@ def test_list_tasks_overdue_uses_settings_timezone_today(
     assert len(rows) == 1
     assert rows[0]["gid"] == gid
     assert rows[0]["days_overdue"] == 1
+
+
+def test_update_returns_changed_only(tmp_path) -> None:
+    """Refs: #8911 AC5."""
+    store = LocalTaskStore(tmp_path)
+    set_task_store(store)
+    body = build_controlled_notes(
+        objective="x",
+        owner=OwnerType.HUMAN,
+        state=PipelineState.READY,
+        flow="personal",
+    )
+    gid = store.create_task("due", body=body, due_on="2026-12-04")
+    out = update(gid, {"due_on": "2026-12-10"})
+    assert out["changed"] == {
+        "due_on": {"before": "2026-12-04", "after": "2026-12-10"}
+    }
+
+
+def test_list_tasks_executor_filter(tmp_path) -> None:
+    """Refs: #8911 AC7."""
+    from tasksmith.body import update_meta_field
+
+    store = LocalTaskStore(tmp_path)
+    set_task_store(store)
+    base = build_controlled_notes(
+        objective="x",
+        owner=OwnerType.AI,
+        state=PipelineState.READY,
+        flow="dag",
+    )
+    for name, executor in [
+        ("a", "persona:alice"),
+        ("b", "persona:bob"),
+        ("c", "skill:demo"),
+    ]:
+        body = update_meta_field(base, "executor", executor)
+        store.create_task(name, body=body)
+    rows = list_tasks(executor="persona:alice", status="all")
+    assert len(rows) == 1
+    assert rows[0]["executor"] == "persona:alice"
+    all_rows = list_tasks(status="all")
+    assert len(all_rows) == 3
+    assert all("executor" in r for r in all_rows)

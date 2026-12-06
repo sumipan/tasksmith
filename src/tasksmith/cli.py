@@ -17,12 +17,18 @@ from tasksmith.execution import GhdagExecutor, GhdagThinker, set_executor, set_t
 from tasksmith.external import new_external_body, parse_check_at
 from tasksmith.file_channel import FileChannel
 from tasksmith.human import record_human_reply, request_human
-from tasksmith.intake import parse_due_on, register_items, seen_ids, unseen
+from tasksmith.intake import (
+    parse_due_on,
+    register_items,
+    result_payload,
+    seen_ids,
+    unseen,
+)
 from tasksmith.local import LocalTaskStore
 from tasksmith.reconcile import ReconcileResult, reconcile
 from tasksmith.runtime import set_human_channel, set_task_store, task_store
 from tasksmith.sections import SectionsConfig, sections_config_from_mapping
-from tasksmith.settings import Settings, set_settings, settings
+from tasksmith.settings import Settings, set_settings, settings, settings_installed
 from tasksmith.store import TaskNotFoundError, TaskStoreError
 from tasksmith.tags import summarize
 from tasksmith.tick import (
@@ -142,11 +148,26 @@ def _validate_update_field_keys(keys: list[str]) -> None:
         )
 
 
+def _executor_kind_rows() -> list[dict]:
+    from tasksmith.settings import settings
+
+    rows: list[dict] = [{"kind": "skill", "names": None}]
+    kinds = settings().executor_kinds
+    for kind in sorted(k for k in kinds if k != "skill"):
+        entry = kinds[kind]
+        if entry.names is not None:
+            rows.append({"kind": kind, "names": list(entry.names())})
+        else:
+            rows.append({"kind": kind, "names": None})
+    return rows
+
+
 def _field_rows() -> list[dict]:
     from tasksmith.fields import FIELDS
 
-    return [
-        {
+    rows: list[dict] = []
+    for f in FIELDS:
+        row = {
             "name": f.name,
             "kind": f.kind,
             "choices": list(f.choices) if f.kind == "choice" else [],
@@ -154,8 +175,10 @@ def _field_rows() -> list[dict]:
             "on_update": f.on_update,
             "description": f.description,
         }
-        for f in FIELDS
-    ]
+        if f.name == "executor":
+            row["executors"] = _executor_kind_rows()
+        rows.append(row)
+    return rows
 
 
 def _error_from_exception(
@@ -653,6 +676,11 @@ def _build_parser() -> _ArgParser:
         help="Status filter.",
     )
     list_p.add_argument("--owner", default=None, help="Owner filter.")
+    list_p.add_argument(
+        "--executor",
+        default=None,
+        help="Executor filter (exact match, e.g. persona:alice).",
+    )
     list_p.add_argument("--tag", default=None, help="Tag filter.")
     list_p.add_argument("--due-before", dest="due_before", default=None, help="Due before YYYY-MM-DD.")
     list_p.add_argument(
@@ -701,6 +729,26 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "fields":
+        if not settings_installed():
+            root_opt = args.root
+            tz = args.timezone or "UTC"
+            if root_opt is not None:
+                _install_root(
+                    Path(root_opt),
+                    routes=[],
+                    queue_dir=None,
+                    timezone=tz,
+                    sections=None,
+                )
+            else:
+                set_settings(
+                    Settings(
+                        state_dir=Path.cwd() / ".tasks" / "state",
+                        project_id=None,
+                        executor_exists=lambda _name: True,
+                        timezone=tz,
+                    )
+                )
         return _cmd_fields(args)
 
     json_out = getattr(args, "json", False)
@@ -784,9 +832,9 @@ def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str,
             dry_run=args.dry_run,
         )
         if args.json:
-            payload = asdict(result)
-            if args.dry_run:
-                payload["dry_run"] = True
+            payload = result_payload(
+                result, store=task_store(), dry_run=args.dry_run
+            )
             print(json.dumps(payload, ensure_ascii=False, indent=2))
         else:
             prefix = "dry-run " if args.dry_run else ""
@@ -810,6 +858,7 @@ def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str,
             due_before=args.due_before,
             overdue=args.overdue,
             sort=args.sort,
+            executor=args.executor,
         )
         if args.json:
             print(json.dumps(rows, ensure_ascii=False, indent=2))
@@ -829,10 +878,21 @@ def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str,
         if not changes and not args.add_tag and not args.remove_tag:
             _cli_usage("update requires at least one change", command="update")
         if args.dry_run:
+            preview = ops.preview_update(
+                args.task_gid,
+                changes,
+                add_tags=args.add_tag or (),
+                remove_tags=args.remove_tag or (),
+            )
             if args.json:
                 print(
                     json.dumps(
-                        {"dry_run": True, "gid": args.task_gid, "changes": changes},
+                        {
+                            "dry_run": True,
+                            "gid": args.task_gid,
+                            "changes": changes,
+                            **preview,
+                        },
                         ensure_ascii=False,
                     )
                 )

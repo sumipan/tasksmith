@@ -11,6 +11,7 @@ from tasksmith.fields import apply, read, validate
 from tasksmith.model import PipelineState
 from tasksmith.runtime import task_store
 from tasksmith.settings import local_today
+from tasksmith.store import TaskStore
 from tasksmith.tags import parse_tags, set_tags
 from tasksmith.transition import transition_task
 
@@ -19,6 +20,7 @@ __all__ = [
     "comment",
     "done",
     "list_tasks",
+    "preview_update",
     "reopen",
     "show",
     "update",
@@ -74,6 +76,7 @@ def _list_row(task: dict, *, today: date) -> dict:
     parent = task.get("parent")
     parent_gid = parent.get("gid") if isinstance(parent, dict) else None
     due_on = task.get("due_on")
+    fields = read(task)
     return {
         "gid": task["gid"],
         "name": task.get("name", ""),
@@ -81,10 +84,11 @@ def _list_row(task: dict, *, today: date) -> dict:
         "owner": parse_meta_field(sections, "owner") if sections else None,
         "due_on": due_on,
         "days_overdue": _days_overdue(due_on, today),
-        "start_on": read(task).get("start_on"),
+        "start_on": fields.get("start_on"),
         "tags": parse_tags(body),
         "section": task.get("section_gid"),
         "parent": parent_gid,
+        "executor": fields.get("executor"),
     }
 
 
@@ -131,6 +135,7 @@ def list_tasks(
     due_before: str | None = None,
     overdue: bool = False,
     sort: str = "due",
+    executor: str | None = None,
 ) -> list[dict]:
     if overdue and status != "open":
         raise ValueError("overdue requires status='open'")
@@ -166,7 +171,10 @@ def list_tasks(
             due = row.get("due_on")
             if not due or due >= today_s or completed:
                 continue
-        filtered.append(_list_row(row, today=today))
+        list_row = _list_row(row, today=today)
+        if executor is not None and list_row.get("executor") != executor:
+            continue
+        filtered.append(list_row)
 
     if sort == "id":
         filtered.sort(key=lambda r: _gid_key(str(r["gid"])))
@@ -181,17 +189,24 @@ def list_tasks(
     return filtered
 
 
-def update(
-    task_gid: str,
+def _diff_changed(before: dict, after: dict) -> dict[str, dict[str, object]]:
+    before_fields = read(before)
+    after_fields = read(after)
+    changed: dict[str, dict[str, object]] = {}
+    for key in before_fields:
+        if before_fields[key] != after_fields[key]:
+            changed[key] = {"before": before_fields[key], "after": after_fields[key]}
+    return changed
+
+
+def _plan_update(
+    before: dict,
     changes: Mapping[str, object],
     *,
     add_tags: Sequence[str] = (),
     remove_tags: Sequence[str] = (),
-) -> dict:
-    if not changes and not add_tags and not remove_tags:
-        raise ValueError("no changes specified")
-    store = task_store()
-    before = store.get_task(task_gid)
+    store: TaskStore,
+) -> tuple[dict[str, object], dict]:
     normalized = validate(dict(changes), for_create=False, store=store)
     body = before.get("body") or ""
     if not body:
@@ -213,8 +228,55 @@ def update(
         patch["due_on"] = store_args["due_on"]
     if "section_gid" in store_args:
         patch["section_gid"] = store_args["section_gid"]
+    hypothetical = dict(before)
+    hypothetical.update(patch)
+    return patch, hypothetical
+
+
+def preview_update(
+    task_gid: str,
+    changes: Mapping[str, object],
+    *,
+    add_tags: Sequence[str] = (),
+    remove_tags: Sequence[str] = (),
+) -> dict:
+    if not changes and not add_tags and not remove_tags:
+        raise ValueError("no changes specified")
+    store = task_store()
+    before = store.get_task(task_gid)
+    _, hypothetical = _plan_update(
+        before,
+        changes,
+        add_tags=add_tags,
+        remove_tags=remove_tags,
+        store=store,
+    )
+    return {"changed": _diff_changed(before, hypothetical)}
+
+
+def update(
+    task_gid: str,
+    changes: Mapping[str, object],
+    *,
+    add_tags: Sequence[str] = (),
+    remove_tags: Sequence[str] = (),
+) -> dict:
+    if not changes and not add_tags and not remove_tags:
+        raise ValueError("no changes specified")
+    store = task_store()
+    before = store.get_task(task_gid)
+    patch, hypothetical = _plan_update(
+        before,
+        changes,
+        add_tags=add_tags,
+        remove_tags=remove_tags,
+        store=store,
+    )
+    changed = _diff_changed(before, hypothetical)
     store.update_task(task_gid, **patch)  # type: ignore[arg-type]
-    return show(task_gid)
+    result = show(task_gid)
+    result["changed"] = changed
+    return result
 
 
 def _execution_id() -> str:

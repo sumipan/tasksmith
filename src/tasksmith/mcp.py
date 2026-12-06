@@ -16,9 +16,33 @@ from tasksmith.cli import (
 )
 from tasksmith.fields import FIELDS, Field
 from tasksmith.intake import parse_due_on as parse_due_on_value
-from tasksmith.intake import register_items
+from tasksmith.intake import register_items, result_payload
 from tasksmith.runtime import task_store
 from tasksmith.tags import summarize
+
+_INSTRUCTIONS = """\
+tasksmith tracks work that humans and AI agents finish as nodes of a task DAG.
+
+Before you change anything, read: call tasksmith_list or tasksmith_show and confirm
+the task id. Never guess an id.
+
+Use tasksmith for work that someone must still do: a human step (owner HUMAN) or a
+later check by an agent (owner AI with an executor). Do not use it for code changes
+tracked elsewhere or for notes about decisions.
+
+When you create tasks:
+- one task = one action whose completion is observable; name it with a verb
+- reuse an existing tag (see tasksmith_tags) instead of inventing a new spelling
+- set due_on only when a date was actually given
+- put the source (URL, thread) in references and runnable steps in procedure
+- run with dry_run first when you create or change more than one task
+- check field names and allowed executor values with tasksmith_fields
+
+New tasks start in REVIEW and wait for a human to approve them.
+
+Only mark a human's task done, cancelled or changed when that human asked you to.
+On errors, read error.code and error.hint and fix the call; do not retry blindly.
+"""
 
 __all__: list[str] = []
 
@@ -140,6 +164,10 @@ def _tool_definitions() -> list[dict[str, Any]]:
                 "description": "Status filter.",
             },
             "owner": {"type": "string", "description": "Owner filter."},
+            "executor": {
+                "type": "string",
+                "description": "Executor filter (exact match, e.g. persona:alice).",
+            },
             "tag": {"type": "string", "description": "Tag filter."},
             "due_before": {
                 "type": "string",
@@ -381,6 +409,7 @@ def _invoke_tool(name: str, arguments: dict[str, Any]) -> tuple[Any, bool]:
                     due_before=_optional_str(arguments, "due_before"),
                     overdue=_optional_bool(arguments, "overdue"),
                     sort=arguments.get("sort") or "due",
+                    executor=_optional_str(arguments, "executor"),
                 ),
                 False,
             )
@@ -422,9 +451,9 @@ def _invoke_tool(name: str, arguments: dict[str, Any]) -> tuple[Any, bool]:
                 reference=_optional_str(arguments, "reference"),
                 dry_run=dry_run,
             )
-            payload = asdict(result)
-            if dry_run:
-                payload["dry_run"] = True
+            payload = result_payload(
+                result, store=task_store(), dry_run=dry_run
+            )
             is_error = bool(result.failed)
             return payload, is_error
 
@@ -443,7 +472,21 @@ def _invoke_tool(name: str, arguments: dict[str, Any]) -> tuple[Any, bool]:
             if not changes and not add_tags and not remove_tags:
                 raise _usage_error("update requires at least one change")
             if dry_run:
-                return {"dry_run": True, "gid": gid, "changes": changes}, False
+                preview = ops.preview_update(
+                    gid,
+                    changes,
+                    add_tags=add_tags,
+                    remove_tags=remove_tags,
+                )
+                return (
+                    {
+                        "dry_run": True,
+                        "gid": gid,
+                        "changes": changes,
+                        **preview,
+                    },
+                    False,
+                )
             return (
                 ops.update(
                     gid,
@@ -571,6 +614,7 @@ def _handle_message(message: dict[str, Any]) -> dict[str, Any] | None:
                 "protocolVersion": SUPPORTED_PROTOCOL_VERSION,
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": "tasksmith", "version": __version__},
+                "instructions": _INSTRUCTIONS,
             },
         )
     if method == "ping":

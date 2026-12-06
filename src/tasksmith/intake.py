@@ -21,7 +21,18 @@ from tasksmith.settings import settings
 from tasksmith.store import TaskStore, TaskStoreError
 from tasksmith.tags import parse_tags, set_tags
 
-__all__ = ["IntakeResult", "mark_seen", "register_items", "seen_ids", "unseen"]
+__all__ = [
+    "IntakeResult",
+    "mark_seen",
+    "register_items",
+    "result_payload",
+    "seen_ids",
+    "unseen",
+]
+
+_INTAKE_NOTE_REVIEW = (
+    "New tasks start in REVIEW; a human must approve them before they proceed."
+)
 
 _VALID_OUTCOMES = frozenset({"created", "duplicate", "not_registered"})
 _CREATE_FIELD_NAMES = {f.name for f in FIELDS if f.on_create}
@@ -554,3 +565,40 @@ def register_items(
         )
 
     return IntakeResult(created=created, skipped=skipped, failed=failed)
+
+
+def result_payload(result: IntakeResult, *, store: TaskStore, dry_run: bool) -> dict:
+    """JSON-ready intake outcome with enriched created rows."""
+    from tasksmith.ops import _task_state
+
+    created_rows: list[dict] = []
+    for entry in result.created:
+        if dry_run:
+            created_rows.append(
+                {
+                    "gid": None,
+                    "name": entry,
+                    "state": PipelineState.REVIEW.value,
+                    "permalink_url": None,
+                }
+            )
+            continue
+        task = store.get_task(entry)
+        created_rows.append(
+            {
+                "gid": entry,
+                "name": task.get("name", ""),
+                "state": _task_state(task),
+                "permalink_url": task.get("permalink_url", ""),
+            }
+        )
+    payload: dict = {
+        "created": created_rows,
+        "skipped": result.skipped,
+        "failed": result.failed,
+    }
+    if dry_run:
+        payload["dry_run"] = True
+    if created_rows:
+        payload["note"] = _INTAKE_NOTE_REVIEW
+    return payload
