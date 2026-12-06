@@ -142,32 +142,126 @@ def _validate_update_field_keys(keys: list[str]) -> None:
         )
 
 
-def _cmd_fields(args: argparse.Namespace) -> int:
+def _field_rows() -> list[dict]:
     from tasksmith.fields import FIELDS
 
+    return [
+        {
+            "name": f.name,
+            "kind": f.kind,
+            "choices": list(f.choices) if f.kind == "choice" else [],
+            "on_create": f.on_create,
+            "on_update": f.on_update,
+            "description": f.description,
+        }
+        for f in FIELDS
+    ]
+
+
+def _error_from_exception(
+    exc: Exception, *, command: str, gid: str | None
+) -> _CliError:
+    if isinstance(exc, _CliError):
+        return exc
+    if isinstance(exc, TaskNotFoundError):
+        missing = gid or "?"
+        return _CliError(
+            "NOT_FOUND",
+            f"task not found: {missing}",
+            hint="run 'tasksmith list' to find task ids",
+            details={"gid": str(missing)},
+        )
+    if isinstance(exc, TaskStoreError):
+        return _CliError("STORE_ERROR", str(exc), hint=None, details={})
+    if isinstance(exc, ValueError):
+        g = gid or "?"
+        if command in ("done", "cancel", "reopen"):
+            return _CliError(
+                "INVALID_STATE",
+                str(exc),
+                hint="run 'tasksmith show <gid>' to check the current state",
+                details={"gid": str(g)},
+            )
+        return _CliError(
+            "INVALID_VALUE",
+            str(exc),
+            hint="see 'tasksmith fields' for value formats",
+            details={},
+        )
+    return _CliError(
+        "INTERNAL",
+        f"{type(exc).__name__}: {exc}",
+        hint=None,
+        details={},
+    )
+
+
+def _filter_tag_groups(
+    groups: list,
+    finished_since: str | None,
+    finished_until: str | None,
+) -> list:
+    from datetime import datetime, timezone
+
+    from tasksmith.tags import TagGroup
+
+    if finished_since is None and finished_until is None:
+        return groups
+
+    def _parse_instant(raw: str) -> datetime:
+
+        text = raw.strip()
+        if text.endswith("Z"):
+            text = f"{text[:-1]}+00:00"
+        dt = datetime.fromisoformat(text)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt
+
+    try:
+        since = _parse_instant(finished_since) if finished_since is not None else None
+        until = _parse_instant(finished_until) if finished_until is not None else None
+    except ValueError as exc:
+        raise _CliError(
+            "CLI_USAGE",
+            str(exc),
+            hint=_command_help_hint("tags"),
+            details={},
+        ) from exc
+    filtered: list[TagGroup] = []
+    for group in groups:
+        if not group.finished or group.finished_at is None:
+            continue
+        try:
+            at = _parse_instant(group.finished_at)
+        except ValueError:
+            raise _CliError(
+                "CLI_USAGE",
+                f"invalid finished_at on tag {group.tag!r}",
+                hint=_command_help_hint("tags"),
+                details={},
+            )
+        if since is not None and at < since:
+            continue
+        if until is not None and at >= until:
+            continue
+        filtered.append(group)
+    return filtered
+
+
+def _cmd_fields(args: argparse.Namespace) -> int:
     if args.json:
-        rows = [
-            {
-                "name": f.name,
-                "kind": f.kind,
-                "choices": list(f.choices) if f.kind == "choice" else [],
-                "on_create": f.on_create,
-                "on_update": f.on_update,
-                "description": f.description,
-            }
-            for f in FIELDS
-        ]
-        print(json.dumps(rows, ensure_ascii=False, indent=2))
+        print(json.dumps(_field_rows(), ensure_ascii=False, indent=2))
     else:
-        for f in FIELDS:
+        for row in _field_rows():
             choices_part = ""
-            if f.kind == "choice" and f.choices:
-                choices_part = f" ({', '.join(f.choices)})"
-            create_yes = "yes" if f.on_create else "no"
-            update_yes = "yes" if f.on_update else "no"
+            if row["kind"] == "choice" and row["choices"]:
+                choices_part = f" ({', '.join(row['choices'])})"
+            create_yes = "yes" if row["on_create"] else "no"
+            update_yes = "yes" if row["on_update"] else "no"
             print(
-                f"{f.name}  {f.kind}{choices_part}  "
-                f"create={create_yes} update={update_yes}  {f.description}"
+                f"{row['name']}  {row['kind']}{choices_part}  "
+                f"create={create_yes} update={update_yes}  {row['description']}"
             )
     return 0
 
@@ -592,6 +686,8 @@ def _build_parser() -> _ArgParser:
     com.add_argument("--json", action="store_true", help='Emit {"gid": "..."} on stdout.')
     com.add_argument("--dry-run", action="store_true", help="Do not write changes.")
 
+    subs.add_parser("mcp", allow_abbrev=False, help="MCP server over stdio.")
+
     return parser
 
 
@@ -645,57 +741,16 @@ def main(argv: list[str] | None = None) -> int:
         return _run_command(args, command, routes)
     except _CliError as err:
         return _emit_error(err, json_out=json_out)
-    except TaskNotFoundError:
-        missing = getattr(args, "task_gid", None) or "?"
-        return _emit_error(
-            _CliError(
-                "NOT_FOUND",
-                f"task not found: {missing}",
-                hint="run 'tasksmith list' to find task ids",
-                details={"gid": str(missing)},
-            ),
-            json_out=json_out,
-        )
-    except TaskStoreError as exc:
-        return _emit_error(
-            _CliError("STORE_ERROR", str(exc), hint=None, details={}),
-            json_out=json_out,
-        )
-    except ValueError as exc:
-        gid = getattr(args, "task_gid", None) or "?"
-        if command in ("done", "cancel", "reopen"):
-            return _emit_error(
-                _CliError(
-                    "INVALID_STATE",
-                    str(exc),
-                    hint="run 'tasksmith show <gid>' to check the current state",
-                    details={"gid": str(gid)},
-                ),
-                json_out=json_out,
-            )
-        return _emit_error(
-            _CliError(
-                "INVALID_VALUE",
-                str(exc),
-                hint="see 'tasksmith fields' for value formats",
-                details={},
-            ),
-            json_out=json_out,
-        )
     except Exception as exc:
+        gid = getattr(args, "task_gid", None)
         return _emit_error(
-            _CliError(
-                "INTERNAL",
-                f"{type(exc).__name__}: {exc}",
-                hint=None,
-                details={},
-            ),
+            _error_from_exception(exc, command=command, gid=gid),
             json_out=json_out,
         )
 
 
 def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str, str]]) -> int:
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     if command == "metrics":
         summary = aggregate_metrics(days=args.days)
@@ -843,47 +898,11 @@ def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str,
 
     if command == "tags":
         groups = summarize(task_store().list_tasks(args.project_gid))
-        if args.finished_since is not None or args.finished_until is not None:
-
-            def _parse_instant(raw: str) -> datetime:
-                text = raw.strip()
-                if text.endswith("Z"):
-                    text = f"{text[:-1]}+00:00"
-                dt = datetime.fromisoformat(text)
-                if dt.tzinfo is None:
-                    dt = dt.replace(tzinfo=timezone.utc)
-                return dt
-
-            try:
-                since = (
-                    _parse_instant(args.finished_since)
-                    if args.finished_since is not None
-                    else None
-                )
-                until = (
-                    _parse_instant(args.finished_until)
-                    if args.finished_until is not None
-                    else None
-                )
-            except ValueError as exc:
-                _cli_usage(str(exc), command="tags")
-            filtered: list = []
-            for group in groups:
-                if not group.finished or group.finished_at is None:
-                    continue
-                try:
-                    at = _parse_instant(group.finished_at)
-                except ValueError:
-                    _cli_usage(
-                        f"invalid finished_at on tag {group.tag!r}",
-                        command="tags",
-                    )
-                if since is not None and at < since:
-                    continue
-                if until is not None and at >= until:
-                    continue
-                filtered.append(group)
-            groups = filtered
+        groups = _filter_tag_groups(
+            groups,
+            args.finished_since,
+            args.finished_until,
+        )
 
         if args.json:
             print(json.dumps([asdict(g) for g in groups], ensure_ascii=False, indent=2))
@@ -1120,5 +1139,11 @@ def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str,
         else:
             print(rec.message, file=sys.stderr)
         return 0 if rec.status == "recovered" else 1
+
+    if command == "mcp":
+        from tasksmith.mcp import serve
+
+        serve(sys.stdin, sys.stdout)
+        return 0
 
     raise RuntimeError(f"unhandled command {command!r}")
