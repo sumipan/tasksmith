@@ -4,6 +4,13 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 
 ## Unreleased
 
+## 0.13.0 - 2026-12-06
+
+### Added
+
+- list: add --overdue filter using Settings timezone today
+- mcp: add agent instructions and richer tool responses
+
 ## 0.12.2 - 2026-12-06
 
 ### Added
