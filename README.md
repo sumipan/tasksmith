@@ -340,6 +340,38 @@ Global options (before the command):
 
 `--timezone` and per-command `--sections-file` require `--root`. Most store-mutating commands exit `2` when `--root` / `TASKSMITH_ROOT` is missing.
 
+### Errors
+
+Structured errors use a `code` from `_CliError` in `cli.py`. Exit codes: `CLI_USAGE` → `2`; every other code → `1` (`_emit_error`).
+
+| Code | When | Exit |
+|------|------|------|
+| `CLI_USAGE` | Wrong arguments or usage (including values turned into `_CliError`, such as bad `tags` filters) | `2` |
+| `UNKNOWN_FIELD` | `update --set` names an unknown field or a field that is not allowed on update (`details.fields` lists names) | `1` |
+| `NOT_FOUND` | Task id does not exist (`details.gid`) | `1` |
+| `INVALID_STATE` | `done` / `cancel` / `reopen` is not valid for the current task state (`details.gid`) | `1` |
+| `INVALID_VALUE` | A field value has the wrong shape | `1` |
+| `STORE_ERROR` | `TaskStoreError` from the store | `1` |
+| `INTERNAL` | Any exception not mapped to the codes above | `1` |
+
+Without `--json`, stderr gets `error[<CODE>]: <message>` and, when present, a second line `  hint: <hint>`.
+
+With `--json`, the same stderr lines are printed and stdout gets `{"error": {"code", "message", "hint", "details"}}`. Argparse failures (missing required arguments, unknown flags) happen before `_emit_error`: stderr still shows the two `CLI_USAGE` lines, but no JSON is written (`_ArgParser.error` exits with code `2`).
+
+### fields
+
+List task field definitions (`tasksmith.fields.FIELDS`). One text line per field, or with `--json` an array of objects with keys `name`, `kind`, `choices` (only when `kind` is `choice`), `on_create`, `on_update`, and `description` (`_field_rows`).
+
+Writes: no. `--root` is not required (`main` handles `fields` before store setup).
+
+Exit: `0`.
+
+### JSON task ids
+
+`reconcile --json` lists nodes with `gid` (reconcile dataclass `task_gid` is renamed in `result_to_dict`). `show` and `list --json` also use `gid` (`ops.py`).
+
+`tick --json` and `recover --json` still emit `task_gid` on the top-level object (`cli.py`).
+
 ### reconcile
 
 Classify incomplete tasks.
@@ -455,6 +487,38 @@ Patch task fields. Positional: `task_gid`. `--set field=value` (repeatable), `--
 
 Lifecycle and comments. `done` / `cancel` accept optional `--note`. `comment` requires `--text`. All support `--json` and `--dry-run` where applicable. Exit: `0` (or `1` on store errors).
 
+## MCP server
+
+Start with `python -m tasksmith [--root DIR] [--queue-dir DIR] [--route ENGINE[:MODEL]]... [--timezone TZ] mcp`. Global options match other commands (`--root`, `TASKSMITH_ROOT`, and so on). The process speaks newline-delimited JSON-RPC 2.0 on stdio. Supported `protocolVersion` is `2025-06-18`. Methods: `initialize`, `ping`, `tools/list`, `tools/call`. Notifications get no response.
+
+The only supported entry point is the CLI `mcp` subcommand. `tasksmith.mcp` has an empty `__all__`; do not treat `tasksmith.mcp.serve` as public API.
+
+| Tool | Role | Writes store | `annotations` |
+|------|------|--------------|-----------------|
+| `tasksmith_list` | List tasks with filters | no | `readOnlyHint: true` |
+| `tasksmith_show` | Show one task | no | `readOnlyHint: true` |
+| `tasksmith_tags` | Summarize by tag | no | `readOnlyHint: true` |
+| `tasksmith_fields` | Field definitions | no | `readOnlyHint: true` |
+| `tasksmith_create` | Register intake items | yes | `readOnlyHint: false`, `destructiveHint: false` |
+| `tasksmith_update` | Patch fields / tags | yes | `readOnlyHint: false`, `destructiveHint: false` |
+| `tasksmith_comment` | Append a comment | yes | `readOnlyHint: false`, `destructiveHint: false` |
+| `tasksmith_reopen` | Reopen a task | yes | `readOnlyHint: false`, `destructiveHint: false` |
+| `tasksmith_done` | Mark done | yes | `readOnlyHint: false`, `destructiveHint: true` |
+| `tasksmith_cancel` | Cancel | yes | `readOnlyHint: false`, `destructiveHint: true` |
+
+Every write tool accepts `dry_run`.
+
+`tasksmith_create` `items[]` and `tasksmith_update` `changes` schemas are built from `FIELDS` (`on_create` / `on_update`, `kind` → JSON Schema). Adding a field definition extends those tool arguments automatically.
+
+Tool-level failures return `result.isError: true` and put the same `{"error": {...}}` object as CLI `--json` in `content[0].text`. Unknown tool names or non-object `arguments` yield a JSON-RPC `error` with code `-32602`.
+
+Example client permissions (Claude Code, server name `tasksmith`, tool ids `mcp__tasksmith__<tool>`):
+
+- `allow` (no prompt): `tasksmith_list`, `tasksmith_show`, `tasksmith_tags`, `tasksmith_fields`, `tasksmith_create`, `tasksmith_comment`
+- `ask` (confirm): `tasksmith_update`, `tasksmith_done`, `tasksmith_cancel`, `tasksmith_reopen`
+
+Not exposed as MCP tools (use the CLI or Python API): `tick`, `reconcile`, `section`, `adopt`, `finish-node`, `recover`, `request-human`, `record-human-reply`, `intake-seen`, `external add`, `metrics`, and the rest of the coordinator surface.
+
 ## Control metadata
 
 Keys in the **Control metadata** section that the core reads (from `src/tasksmith/`):
@@ -526,7 +590,7 @@ A pack controls section headings and the strings tasksmith writes in comments an
 
 ## Public API
 
-Only the modules and names below are public. Names not listed here, and any module without a listing, are not part of the stable API. Modules such as `tasksmith.local`, `tasksmith.store`, `tasksmith.pending`, `tasksmith.fields`, `tasksmith.ops`, and submodules under `tasksmith.asana.*` are internal (some define `__all__` for in-package use only).
+Only the modules and names below are public. Names not listed here, and any module without a listing, are not part of the stable API. Modules such as `tasksmith.local`, `tasksmith.store`, `tasksmith.pending`, `tasksmith.fields`, `tasksmith.ops`, `tasksmith.mcp`, and submodules under `tasksmith.asana.*` are internal (some define `__all__` for in-package use only). MCP is started only via `python -m tasksmith mcp`; `tasksmith.mcp` is not a public import surface.
 
 | Module | Names |
 |--------|-------|
