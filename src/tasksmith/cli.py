@@ -23,7 +23,7 @@ from tasksmith.reconcile import ReconcileResult, reconcile
 from tasksmith.runtime import set_human_channel, set_task_store, task_store
 from tasksmith.sections import SectionsConfig, sections_config_from_mapping
 from tasksmith.settings import Settings, set_settings, settings
-from tasksmith.store import TaskNotFoundError
+from tasksmith.store import TaskNotFoundError, TaskStoreError
 from tasksmith.tags import summarize
 from tasksmith.tick import (
     adopt_completions,
@@ -39,6 +39,137 @@ from tasksmith.tick import (
 __all__ = ["main"]
 
 _AT_HAS_SECONDS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:")
+
+
+class _CliError(Exception):
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        *,
+        hint: str | None = None,
+        details: dict | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.hint = hint
+        self.details = details if details is not None else {}
+
+
+def _command_help_hint(command: str | None = None) -> str:
+    if command:
+        return f"run 'tasksmith {command} --help'"
+    argv = sys.argv[1:]
+    idx = 0
+    while idx < len(argv) and argv[idx].startswith("-"):
+        idx += 1
+    if idx < len(argv):
+        return f"run 'tasksmith {argv[idx]} --help'"
+    return "run 'tasksmith --help'"
+
+
+def _emit_error(err: _CliError, *, json_out: bool) -> int:
+    exit_code = 2 if err.code == "CLI_USAGE" else 1
+    print(f"error[{err.code}]: {err.message}", file=sys.stderr)
+    if err.hint:
+        print(f"  hint: {err.hint}", file=sys.stderr)
+    if json_out:
+        print(
+            json.dumps(
+                {
+                    "error": {
+                        "code": err.code,
+                        "message": err.message,
+                        "hint": err.hint,
+                        "details": err.details,
+                    }
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+    return exit_code
+
+
+def _cli_usage(message: str, *, hint: str | None = None, command: str | None = None) -> None:
+    raise _CliError(
+        "CLI_USAGE",
+        message,
+        hint=hint or _command_help_hint(command),
+        details={},
+    )
+
+
+class _ArgParser(argparse.ArgumentParser):
+    def error(self, message: str) -> None:
+        hint = _command_help_hint()
+        print(f"error[CLI_USAGE]: {message}", file=sys.stderr)
+        print(f"  hint: {hint}", file=sys.stderr)
+        sys.exit(2)
+
+
+def _updatable_field_names() -> list[str]:
+    from tasksmith.fields import FIELDS
+
+    return [f.name for f in FIELDS if f.on_update]
+
+
+def _update_fields_hint() -> str:
+    names = ", ".join(_updatable_field_names())
+    return f"updatable fields: {names}; see 'tasksmith fields'"
+
+
+def _validate_update_field_keys(keys: list[str]) -> None:
+    from tasksmith.fields import FIELDS
+
+    by_name = {f.name: f for f in FIELDS}
+    unknown = sorted(k for k in keys if k not in by_name)
+    if unknown:
+        raise _CliError(
+            "UNKNOWN_FIELD",
+            f"unknown fields: {', '.join(unknown)}",
+            hint=_update_fields_hint(),
+            details={"fields": unknown},
+        )
+    disallowed = sorted(k for k in keys if not by_name[k].on_update)
+    if disallowed:
+        raise _CliError(
+            "UNKNOWN_FIELD",
+            f"fields not allowed on update: {', '.join(disallowed)}",
+            hint=_update_fields_hint(),
+            details={"fields": disallowed},
+        )
+
+
+def _cmd_fields(args: argparse.Namespace) -> int:
+    from tasksmith.fields import FIELDS
+
+    if args.json:
+        rows = [
+            {
+                "name": f.name,
+                "kind": f.kind,
+                "choices": list(f.choices) if f.kind == "choice" else [],
+                "on_create": f.on_create,
+                "on_update": f.on_update,
+                "description": f.description,
+            }
+            for f in FIELDS
+        ]
+        print(json.dumps(rows, ensure_ascii=False, indent=2))
+    else:
+        for f in FIELDS:
+            choices_part = ""
+            if f.kind == "choice" and f.choices:
+                choices_part = f" ({', '.join(f.choices)})"
+            create_yes = "yes" if f.on_create else "no"
+            update_yes = "yes" if f.on_update else "no"
+            print(
+                f"{f.name}  {f.kind}{choices_part}  "
+                f"create={create_yes} update={update_yes}  {f.description}"
+            )
+    return 0
 
 
 def _parse_timezone(name: str) -> str:
@@ -167,9 +298,9 @@ def _maybe_install_from_args(
 
 def _require_route(
     command: str, routes: list[tuple[str, str]], *, dry_run: bool = False
-) -> int | None:
+) -> None:
     if command not in ("tick", "record-human-reply") or routes:
-        return None
+        return
     from tasksmith.execution import executor as executor_fn
     from tasksmith.execution import thinker as thinker_fn
 
@@ -184,23 +315,24 @@ def _require_route(
     except RuntimeError:
         missing_thinker = True
     if command == "record-human-reply" and missing_thinker and not dry_run:
-        print(f"error: --route is required for {command}", file=sys.stderr)
-        return 2
+        _cli_usage(f"--route is required for {command}", command=command)
     if command == "tick" and missing_executor and missing_thinker:
-        print(f"error: --route is required for {command}", file=sys.stderr)
-        return 2
-    return None
+        _cli_usage(f"--route is required for {command}", command=command)
 
 
 def _parse_set_changes(set_specs: list[str] | None) -> dict[str, object]:
     changes: dict[str, object] = {}
     for spec in set_specs or []:
         if "=" not in spec:
-            raise ValueError("--set requires field=value")
+            _cli_usage("--set requires field=value", command="update")
         key, raw = spec.split("=", 1)
         key = key.strip()
         if key == "tags":
-            raise ValueError("tags cannot be set directly; use --add-tag / --remove-tag")
+            _cli_usage(
+                "tags cannot be set directly; use --add-tag / --remove-tag",
+                hint="use --add-tag / --remove-tag",
+                command="update",
+            )
         if key == "depends_on":
             changes[key] = [p.strip() for p in raw.split(",") if p.strip()]
         else:
@@ -223,6 +355,8 @@ def result_to_dict(result: ReconcileResult) -> dict:
             for item in value:
                 if isinstance(item, dict):
                     item.pop("body", None)
+                    if "task_gid" in item:
+                        item["gid"] = item.pop("task_gid")
     return d
 
 
@@ -238,8 +372,8 @@ def _format_reconcile_text(result: ReconcileResult) -> str:
 
 
 
-def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="tasksmith", allow_abbrev=False)
+def _build_parser() -> _ArgParser:
+    parser = _ArgParser(prog="tasksmith", allow_abbrev=False)
     parser.add_argument(
         "--root",
         default=None,
@@ -264,6 +398,9 @@ def _build_parser() -> argparse.ArgumentParser:
     )
 
     subs = parser.add_subparsers(dest="command", required=True)
+
+    fld = subs.add_parser("fields", allow_abbrev=False, help="List task field definitions.")
+    fld.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
 
     rec = subs.add_parser("reconcile", allow_abbrev=False, help="Classify incomplete tasks.")
     rec.add_argument("--project", dest="project_gid", default=None, help="Project GID filter.")
@@ -429,7 +566,12 @@ def _build_parser() -> argparse.ArgumentParser:
 
     upd = subs.add_parser("update", allow_abbrev=False, help="Patch task fields.")
     upd.add_argument("task_gid", help="Task GID.")
-    upd.add_argument("--set", action="append", default=None, help="field=value (repeatable).")
+    upd.add_argument(
+        "--set",
+        action="append",
+        default=None,
+        help="field=value (repeatable). List fields with 'tasksmith fields'.",
+    )
     upd.add_argument("--add-tag", action="append", default=None, dest="add_tag", help="Add tag.")
     upd.add_argument("--remove-tag", action="append", default=None, dest="remove_tag", help="Remove tag.")
     upd.add_argument("--due", dest="due_on", default=None, help="Due date YYYY-MM-DD.")
@@ -457,66 +599,99 @@ def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
 
-    root = _resolve_root(args)
-    sections_path = getattr(args, "sections_file", None)
-    if root is None and (args.timezone is not None or sections_path is not None):
-        print(
-            "error: --timezone and --sections-file require --root",
-            file=sys.stderr,
-        )
-        return 2
+    if args.command == "fields":
+        return _cmd_fields(args)
 
-    sections: SectionsConfig | None = None
-    if sections_path is not None:
-        try:
-            sections = _load_sections_file(sections_path)
-        except ValueError as exc:
-            print(f"error: {exc}", file=sys.stderr)
-            return 2
-
-    if root is not None and not root.is_dir():
-        print(f"error: root does not exist: {root}", file=sys.stderr)
-        return 2
-
-    routes = _maybe_install_from_args(args, sections=sections)
-    if root is None:
-        try:
-            task_store()
-        except RuntimeError:
-            print("error: --root or TASKSMITH_ROOT is required", file=sys.stderr)
-            return 2
-
+    json_out = getattr(args, "json", False)
     command = args.command
     if command == "external":
         command = "external-add"
 
-    route_err = _require_route(
-        args.command,
-        routes,
-        dry_run=getattr(args, "dry_run", False),
-    )
-    if route_err is not None:
-        return route_err
-
-    if command == "section" and root is not None and settings().sections is None:
-        print(
-            "error: section requires --sections-file when using --root",
-            file=sys.stderr,
-        )
-        return 2
-
     try:
+        root = _resolve_root(args)
+        sections_path = getattr(args, "sections_file", None)
+        if root is None and (args.timezone is not None or sections_path is not None):
+            _cli_usage("--timezone and --sections-file require --root")
+
+        sections: SectionsConfig | None = None
+        if sections_path is not None:
+            try:
+                sections = _load_sections_file(sections_path)
+            except ValueError as exc:
+                _cli_usage(str(exc), command=command)
+
+        if root is not None and not root.is_dir():
+            _cli_usage(f"root does not exist: {root}")
+
+        routes = _maybe_install_from_args(args, sections=sections)
+        if root is None:
+            try:
+                task_store()
+            except RuntimeError:
+                _cli_usage("--root or TASKSMITH_ROOT is required")
+
+        _require_route(
+            args.command,
+            routes,
+            dry_run=getattr(args, "dry_run", False),
+        )
+
+        if command == "section" and root is not None and settings().sections is None:
+            _cli_usage(
+                "section requires --sections-file when using --root",
+                command="section",
+            )
+
         return _run_command(args, command, routes)
+    except _CliError as err:
+        return _emit_error(err, json_out=json_out)
     except TaskNotFoundError:
         missing = getattr(args, "task_gid", None) or "?"
-        print(f"error: task not found: {missing}", file=sys.stderr)
-        return 1
+        return _emit_error(
+            _CliError(
+                "NOT_FOUND",
+                f"task not found: {missing}",
+                hint="run 'tasksmith list' to find task ids",
+                details={"gid": str(missing)},
+            ),
+            json_out=json_out,
+        )
+    except TaskStoreError as exc:
+        return _emit_error(
+            _CliError("STORE_ERROR", str(exc), hint=None, details={}),
+            json_out=json_out,
+        )
     except ValueError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 1
+        gid = getattr(args, "task_gid", None) or "?"
+        if command in ("done", "cancel", "reopen"):
+            return _emit_error(
+                _CliError(
+                    "INVALID_STATE",
+                    str(exc),
+                    hint="run 'tasksmith show <gid>' to check the current state",
+                    details={"gid": str(gid)},
+                ),
+                json_out=json_out,
+            )
+        return _emit_error(
+            _CliError(
+                "INVALID_VALUE",
+                str(exc),
+                hint="see 'tasksmith fields' for value formats",
+                details={},
+            ),
+            json_out=json_out,
+        )
     except Exception as exc:
-        print(f"error: {type(exc).__name__}: {exc}", file=sys.stderr)
-        return 1
+        return _emit_error(
+            _CliError(
+                "INTERNAL",
+                f"{type(exc).__name__}: {exc}",
+                hint=None,
+                details={},
+            ),
+            json_out=json_out,
+        )
 
 
 def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str, str]]) -> int:
@@ -533,16 +708,13 @@ def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str,
     if command == "intake":
         items_path = Path(args.items)
         if not items_path.is_file():
-            print(f"error: items file not found: {items_path}", file=sys.stderr)
-            return 2
+            _cli_usage(f"items file not found: {items_path}", command="intake")
         try:
             raw_items = json.loads(items_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
-            print(f"error: {exc}", file=sys.stderr)
-            return 2
+            _cli_usage(str(exc), command="intake")
         if not isinstance(raw_items, list):
-            print("error: items file must contain a JSON array", file=sys.stderr)
-            return 2
+            _cli_usage("items file must contain a JSON array", command="intake")
         result = register_items(
             raw_items,
             project_id=args.project_gid,
@@ -586,20 +758,15 @@ def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str,
         return 0
 
     if command == "update":
-        try:
-            changes = _parse_set_changes(args.set)
-        except ValueError as exc:
-            print(f"error: {exc}", file=sys.stderr)
-            return 2
+        changes = _parse_set_changes(args.set)
+        _validate_update_field_keys(list(changes.keys()))
         if args.due_on:
             try:
                 changes["due_on"] = parse_due_on(args.due_on)
             except ValueError as exc:
-                print(f"error: {exc}", file=sys.stderr)
-                return 2
+                _cli_usage(str(exc), command="update")
         if not changes and not args.add_tag and not args.remove_tag:
-            print("error: update requires at least one change", file=sys.stderr)
-            return 2
+            _cli_usage("update requires at least one change", command="update")
         if args.dry_run:
             if args.json:
                 print(
@@ -699,8 +866,7 @@ def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str,
                     else None
                 )
             except ValueError as exc:
-                print(f"error: {exc}", file=sys.stderr)
-                return 2
+                _cli_usage(str(exc), command="tags")
             filtered: list = []
             for group in groups:
                 if not group.finished or group.finished_at is None:
@@ -708,11 +874,10 @@ def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str,
                 try:
                     at = _parse_instant(group.finished_at)
                 except ValueError:
-                    print(
-                        f"error: invalid finished_at on tag {group.tag!r}",
-                        file=sys.stderr,
+                    _cli_usage(
+                        f"invalid finished_at on tag {group.tag!r}",
+                        command="tags",
                     )
-                    return 2
                 if since is not None and at < since:
                     continue
                 if until is not None and at >= until:
@@ -732,28 +897,24 @@ def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str,
 
     if command == "external-add":
         if _AT_HAS_SECONDS_RE.match((args.at_iso or "").strip()):
-            print("error: --at must not include seconds", file=sys.stderr)
-            return 2
+            _cli_usage("--at must not include seconds", command="external add")
         params: dict[str, str] = {}
         for spec in args.param:
             if "=" not in spec:
-                print("error: --param requires key=value", file=sys.stderr)
-                return 2
+                _cli_usage("--param requires key=value", command="external add")
             key, val = spec.split("=", 1)
             params[key] = val
         st = settings()
         tz = ZoneInfo(st.timezone)
         if args.in_minutes is not None:
             if args.in_minutes < 0:
-                print("error: --in must be non-negative", file=sys.stderr)
-                return 2
+                _cli_usage("--in must be non-negative", command="external add")
             check_at = datetime.now(tz) + timedelta(minutes=args.in_minutes)
         else:
             try:
                 check_at = parse_check_at(args.at_iso or "")
             except ValueError as exc:
-                print(f"error: {exc}", file=sys.stderr)
-                return 2
+                _cli_usage(str(exc), command="external add")
         body = new_external_body(
             objective=args.title,
             check=args.external_check,
@@ -770,8 +931,7 @@ def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str,
         ext_secs = parse_sections(body)
         violations = external_violations(ext_secs) if ext_secs else []
         if violations:
-            print(f"error: {violations[0].message}", file=sys.stderr)
-            return 2
+            _cli_usage(violations[0].message, command="external add")
         if args.dry_run:
             if args.json:
                 print(json.dumps({"dry_run": True, "title": args.title}, ensure_ascii=False))
