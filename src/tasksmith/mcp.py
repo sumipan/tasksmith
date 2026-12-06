@@ -145,6 +145,12 @@ def _tool_definitions() -> list[dict[str, Any]]:
                 "type": "string",
                 "description": "Due before YYYY-MM-DD.",
             },
+            "overdue": {
+                "type": "boolean",
+                "description": (
+                    "Only open tasks whose due date is before today in the configured timezone."
+                ),
+            },
             "sort": {
                 "type": "string",
                 "enum": ["due", "id"],
@@ -373,6 +379,7 @@ def _invoke_tool(name: str, arguments: dict[str, Any]) -> tuple[Any, bool]:
                     owner=_optional_str(arguments, "owner"),
                     tag=_optional_str(arguments, "tag"),
                     due_before=_optional_str(arguments, "due_before"),
+                    overdue=_optional_bool(arguments, "overdue"),
                     sort=arguments.get("sort") or "due",
                 ),
                 False,

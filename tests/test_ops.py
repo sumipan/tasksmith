@@ -7,9 +7,21 @@ import pytest
 from tasksmith import LocalTaskStore
 from tasksmith.body import build_controlled_notes, update_meta_field
 from tasksmith.model import OwnerType, PipelineState
-from tasksmith.ops import cancel, done, reopen, show
+from tasksmith.ops import cancel, done, list_tasks, reopen, show
 from tasksmith.runtime import set_task_store
+from tasksmith.settings import Settings, set_settings
 from tasksmith.transition import transition_task
+
+
+def _install_settings(tmp_path, *, timezone: str = "UTC") -> None:
+    set_settings(
+        Settings(
+            state_dir=tmp_path / "state",
+            project_id=None,
+            executor_exists=lambda name: True,
+            timezone=timezone,
+        )
+    )
 
 
 def _human_ready_task(store: LocalTaskStore) -> str:
@@ -71,3 +83,126 @@ def test_cancel_then_reopen_returns_to_ready(tmp_path) -> None:
     reopened = reopen(done_gid)
     assert reopened["state"] == PipelineState.READY.value
     assert reopened["completed"] is False
+
+
+def test_list_tasks_overdue_returns_only_open_past_due_with_days(
+    tmp_path, monkeypatch
+) -> None:
+    """Refs: #8928 AC1."""
+    from datetime import datetime, timezone
+
+    store = LocalTaskStore(tmp_path)
+    set_task_store(store)
+    _install_settings(tmp_path, timezone="Asia/Tokyo")
+
+    class _FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            base = datetime(2026, 12, 6, 12, 0, tzinfo=timezone.utc)
+            if tz is None:
+                return base
+            return base.astimezone(tz)
+
+    monkeypatch.setattr("tasksmith.settings.datetime", _FixedDatetime)
+
+    body = build_controlled_notes(
+        objective="x",
+        owner=OwnerType.HUMAN,
+        state=PipelineState.READY,
+        flow="personal",
+    )
+    gids = {}
+    for name, due in [
+        ("dec01", "2026-12-01"),
+        ("dec05", "2026-12-05"),
+        ("dec06", "2026-12-06"),
+        ("nodue", None),
+    ]:
+        gids[name] = store.create_task(name, body=body, due_on=due)
+    done_gid = store.create_task("done-dec01", body=body, due_on="2026-12-01")
+    store.update_task(done_gid, completed=True)
+
+    rows = list_tasks(overdue=True)
+    assert [r["gid"] for r in rows] == [gids["dec01"], gids["dec05"]]
+    by_gid = {r["gid"]: r for r in rows}
+    assert by_gid[gids["dec01"]]["days_overdue"] == 5
+    assert by_gid[gids["dec05"]]["days_overdue"] == 1
+
+
+def test_list_tasks_days_overdue_is_none_for_today_and_no_due(
+    tmp_path, monkeypatch
+) -> None:
+    """Refs: #8928 AC2."""
+    from datetime import datetime, timezone
+
+    store = LocalTaskStore(tmp_path)
+    set_task_store(store)
+    _install_settings(tmp_path, timezone="Asia/Tokyo")
+
+    class _FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            base = datetime(2026, 12, 6, 12, 0, tzinfo=timezone.utc)
+            if tz is None:
+                return base
+            return base.astimezone(tz)
+
+    monkeypatch.setattr("tasksmith.settings.datetime", _FixedDatetime)
+
+    body = build_controlled_notes(
+        objective="x",
+        owner=OwnerType.HUMAN,
+        state=PipelineState.READY,
+        flow="personal",
+    )
+    today_gid = store.create_task("today", body=body, due_on="2026-12-06")
+    nodue_gid = store.create_task("nodue", body=body, due_on=None)
+
+    rows = list_tasks()
+    by_gid = {r["gid"]: r for r in rows}
+    assert by_gid[today_gid]["days_overdue"] is None
+    assert by_gid[nodue_gid]["days_overdue"] is None
+
+
+def test_list_tasks_overdue_rejects_non_open_status(tmp_path) -> None:
+    """Refs: #8928 AC3."""
+    store = LocalTaskStore(tmp_path)
+    set_task_store(store)
+    _install_settings(tmp_path)
+    with pytest.raises(ValueError, match="overdue requires status='open'"):
+        list_tasks(overdue=True, status="done")
+    with pytest.raises(ValueError, match="overdue requires status='open'"):
+        list_tasks(overdue=True, status="all")
+
+
+def test_list_tasks_overdue_uses_settings_timezone_today(
+    tmp_path, monkeypatch
+) -> None:
+    """Refs: #8928 AC4."""
+    from datetime import datetime, timezone
+
+    store = LocalTaskStore(tmp_path)
+    set_task_store(store)
+    _install_settings(tmp_path, timezone="Asia/Tokyo")
+
+    class _FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            base = datetime(2026, 12, 5, 15, 30, tzinfo=timezone.utc)
+            if tz is None:
+                return base
+            return base.astimezone(tz)
+
+    monkeypatch.setattr("tasksmith.settings.datetime", _FixedDatetime)
+
+    body = build_controlled_notes(
+        objective="x",
+        owner=OwnerType.HUMAN,
+        state=PipelineState.READY,
+        flow="personal",
+    )
+    gid = store.create_task("due", body=body, due_on="2026-12-05")
+    rows = list_tasks(overdue=True)
+    assert len(rows) == 1
+    assert rows[0]["gid"] == gid
+    assert rows[0]["days_overdue"] == 1

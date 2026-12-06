@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import sys
+from datetime import date, timedelta
 from pathlib import Path
 
 from tasksmith.body import (
@@ -1037,6 +1038,56 @@ def test_list_sorts_by_due_and_filters(tmp_path: Path) -> None:
     assert _names("--owner", "AI") == ["late"]
     assert _names("--tag", "t") == ["late"]
     assert _names("--status", "done") == ["nodue"]
+
+
+def test_list_overdue_json_returns_past_due_only(tmp_path: Path) -> None:
+    """Refs: #8928 AC5."""
+    root = tmp_path / "cli-root"
+    root.mkdir()
+    store = LocalTaskStore(root)
+    body = build_controlled_notes(
+        objective="x",
+        owner=OwnerType.HUMAN,
+        state=PipelineState.READY,
+        flow="personal",
+    )
+    today = date.today()
+    past = (today - timedelta(days=10)).isoformat()
+    future = (today + timedelta(days=10)).isoformat()
+    past_gid = store.create_task("past", body=body, due_on=past)
+    store.create_task("future", body=body, due_on=future)
+
+    proc = _run_cli(
+        root,
+        "--timezone",
+        "UTC",
+        "list",
+        "--overdue",
+        "--json",
+    )
+    assert proc.returncode == 0, proc.stderr
+    rows = json.loads(proc.stdout)
+    assert len(rows) == 1
+    assert rows[0]["gid"] == past_gid
+    assert 9 <= rows[0]["days_overdue"] <= 11
+
+
+def test_list_overdue_with_status_done_is_invalid_value(tmp_path: Path) -> None:
+    """Refs: #8928 AC6."""
+    root = tmp_path / "cli-root"
+    root.mkdir()
+    proc = _run_cli(
+        root,
+        "--timezone",
+        "UTC",
+        "list",
+        "--overdue",
+        "--status",
+        "done",
+        "--json",
+    )
+    assert proc.returncode == 1, proc.stderr
+    _assert_error_stderr(proc, "INVALID_VALUE")
 
 
 def test_each_command_help_lists_only_its_own_arguments() -> None:

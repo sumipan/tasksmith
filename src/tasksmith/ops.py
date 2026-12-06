@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping, Sequence
+from datetime import date
 
 from tasksmith.body import parse_meta_field, parse_sections
 from tasksmith.fields import apply, read, validate
 from tasksmith.model import PipelineState
 from tasksmith.runtime import task_store
+from tasksmith.settings import local_today
 from tasksmith.tags import parse_tags, set_tags
 from tasksmith.transition import transition_task
 
@@ -54,17 +56,31 @@ def _task_state(task: dict) -> str | None:
     return parse_meta_field(sections, "state")
 
 
-def _list_row(task: dict) -> dict:
+def _days_overdue(due_on: str | None, today: date) -> int | None:
+    if not due_on:
+        return None
+    try:
+        due_date = date.fromisoformat(due_on)
+    except ValueError:
+        return None
+    if due_date >= today:
+        return None
+    return (today - due_date).days
+
+
+def _list_row(task: dict, *, today: date) -> dict:
     body = task.get("body") or ""
     sections = parse_sections(body) if body else None
     parent = task.get("parent")
     parent_gid = parent.get("gid") if isinstance(parent, dict) else None
+    due_on = task.get("due_on")
     return {
         "gid": task["gid"],
         "name": task.get("name", ""),
         "state": _task_state(task),
         "owner": parse_meta_field(sections, "owner") if sections else None,
-        "due_on": task.get("due_on"),
+        "due_on": due_on,
+        "days_overdue": _days_overdue(due_on, today),
         "start_on": read(task).get("start_on"),
         "tags": parse_tags(body),
         "section": task.get("section_gid"),
@@ -113,13 +129,18 @@ def list_tasks(
     owner: str | None = None,
     tag: str | None = None,
     due_before: str | None = None,
+    overdue: bool = False,
     sort: str = "due",
 ) -> list[dict]:
+    if overdue and status != "open":
+        raise ValueError("overdue requires status='open'")
     if status not in ("open", "done", "all"):
         raise ValueError(f"invalid status: {status!r}")
     if sort not in ("due", "id"):
         raise ValueError(f"invalid sort: {sort!r}")
     store = task_store()
+    today = local_today()
+    today_s = today.isoformat()
     rows = _flatten_tasks(store.list_tasks(project_id))
     filtered: list[dict] = []
     for row in rows:
@@ -141,7 +162,11 @@ def list_tasks(
             due = row.get("due_on")
             if not due or due >= due_before:
                 continue
-        filtered.append(_list_row(row))
+        if overdue:
+            due = row.get("due_on")
+            if not due or due >= today_s or completed:
+                continue
+        filtered.append(_list_row(row, today=today))
 
     if sort == "id":
         filtered.sort(key=lambda r: _gid_key(str(r["gid"])))

@@ -192,7 +192,7 @@ def test_overdue_uses_settings_timezone_today(
                 return base
             return base.astimezone(tz)
 
-    monkeypatch.setattr("tasksmith.reconcile.datetime", _FixedDatetime)
+    monkeypatch.setattr("tasksmith.settings.datetime", _FixedDatetime)
     set_settings(
         Settings(
             state_dir=store._root.parent / "state",
