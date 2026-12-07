@@ -4,6 +4,12 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 
 ## Unreleased
 
+## 0.13.1 - 2026-12-08
+
+### Changed
+
+- testing: add English TESTING.md policy (#8991)
+
 ## 0.13.0 - 2026-12-06
 
 ### Added
