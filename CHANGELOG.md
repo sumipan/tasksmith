@@ -4,6 +4,12 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 
 ## Unreleased
 
+## 0.13.3 - 2026-12-10
+
+### Fixed
+
+- issuesmith: add junit_family=xunit1 to checks test command
+
 ## 0.13.1 - 2026-12-08
 
 ### Changed
