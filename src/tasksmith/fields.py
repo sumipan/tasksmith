@@ -58,6 +58,19 @@ def _norm_owner(value: object) -> str:
     return text
 
 
+def _norm_location(value: object) -> str | None:
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str):
+        raise ValueError(f"invalid location: {value!r}")
+    text = value.strip()
+    if not text:
+        return None
+    if "\n" in text or "\r" in text:
+        raise ValueError(f"invalid location: {value!r}")
+    return text
+
+
 def _norm_executor(value: object) -> str | None:
     if value is None or value == "":
         return None
@@ -178,6 +191,15 @@ FIELDS: tuple[Field, ...] = (
         "date",
         (),
         "Earliest start date (YYYY-MM-DD).",
+    ),
+    Field(
+        "location",
+        True,
+        True,
+        "meta",
+        "string",
+        (),
+        "Place id (e.g. office, home). Empty string removes it.",
     ),
     Field(
         "tags",
@@ -304,6 +326,8 @@ def validate(
                 from tasksmith.intake import parse_due_on
 
                 out["start_on"] = parse_due_on(raw)
+        elif key == "location":
+            out["location"] = _norm_location(raw)
         elif key == "tags":
             out["tags"] = _norm_tags(raw)
         elif key == "parent":
@@ -346,6 +370,11 @@ def _apply_meta(body: str, key: str, value: object) -> str:
         return update_meta_field(body, "depends_on", joined, create=True)
     if key == "start_on":
         return set_start_on(body, value if value else None)  # type: ignore[arg-type]
+    if key == "location":
+        if value is None:
+            return remove_meta_field(body, "location")
+        assert isinstance(value, str)
+        return update_meta_field(body, "location", value, create=True)
     if key == "tags":
         assert isinstance(value, list)
         return set_tags(body, value)
@@ -434,10 +463,12 @@ def read(task: dict) -> dict[str, object]:
         from tasksmith.body import parse_start_on
 
         out["start_on"] = parse_start_on(body)
+        out["location"] = parse_meta_field(sections, "location")
     else:
         out["owner"] = None
         out["executor"] = None
         out["start_on"] = None
+        out["location"] = None
     for sid in _SECTION_FIELDS:
         out[sid] = _read_section(task, sid)
     return out

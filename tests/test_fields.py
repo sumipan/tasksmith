@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import pytest
+
 from tasksmith import LocalTaskStore
 from tasksmith.body import build_controlled_notes
-from tasksmith.fields import FIELDS
+from tasksmith.fields import FIELDS, apply, read, validate
 from tasksmith.intake import register_items
 from tasksmith.model import OwnerType, PipelineState
 from tasksmith.ops import show, update
@@ -23,6 +25,7 @@ SAMPLE_CREATE = {
     "executor": "skill:demo",
     "depends_on": [],
     "start_on": "2026-12-01",
+    "location": "office",
     "tags": ["field-tag"],
     "objective": "obj",
     "deliverables": ["d1"],
@@ -40,6 +43,7 @@ SAMPLE_UPDATE = {
     "executor": "skill:other",
     "depends_on": [],
     "start_on": "2026-12-05",
+    "location": "home",
     "objective": "obj2",
     "deliverables": ["d2"],
     "procedure": "proc2",
@@ -102,3 +106,21 @@ def test_every_field_roundtrips_through_update_and_intake(tmp_path) -> None:
             assert "field-tag" in updated[key]
         else:
             assert updated[key] == SAMPLE_UPDATE[key]
+
+
+def test_location_empty_string_removes_meta_line(tmp_path) -> None:
+    """Refs: #9636 AC2."""
+    store = LocalTaskStore(tmp_path)
+    body = build_controlled_notes(objective="o", location="office")
+    assert "- location: office" in body
+    normalized = validate({"location": ""}, for_create=False, store=store)
+    updated_body, _ = apply(body, normalized)
+    assert "- location:" not in updated_body
+    assert read({"body": updated_body})["location"] is None
+
+
+def test_location_rejects_newline(tmp_path) -> None:
+    """Refs: #9636 AC3."""
+    store = LocalTaskStore(tmp_path)
+    with pytest.raises(ValueError, match="invalid location"):
+        validate({"location": "office\nhome"}, for_create=False, store=store)
