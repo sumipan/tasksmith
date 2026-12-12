@@ -16,6 +16,7 @@ from tasksmith.body import (
     update_meta_field,
 )
 from tasksmith.execution import parse_executor
+from tasksmith.external import parse_check_at
 from tasksmith.model import FLOW_DAG, FLOW_PERSONAL, OwnerType
 from tasksmith.reconcile import _body_depends_on
 from tasksmith.store import TaskNotFoundError, TaskStore
@@ -56,6 +57,17 @@ def _norm_owner(value: object) -> str:
     if text not in (OwnerType.HUMAN.value, OwnerType.AI.value):
         raise ValueError(f"invalid owner: {value!r}")
     return text
+
+
+def _norm_not_before(value: object) -> str | None:
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str):
+        raise ValueError(f"invalid not_before: {value!r}")
+    try:
+        return parse_check_at(value).isoformat()
+    except ValueError:
+        raise ValueError(f"invalid not_before: {value!r}") from None
 
 
 def _norm_location(value: object) -> str | None:
@@ -193,6 +205,18 @@ FIELDS: tuple[Field, ...] = (
         "Earliest start date (YYYY-MM-DD).",
     ),
     Field(
+        "not_before",
+        True,
+        True,
+        "meta",
+        "string",
+        (),
+        (
+            "Earliest start datetime (YYYY-MM-DDTHH:MM; timezone optional). "
+            "Tick will not start the node before this time. Empty string removes it."
+        ),
+    ),
+    Field(
         "location",
         True,
         True,
@@ -326,6 +350,8 @@ def validate(
                 from tasksmith.intake import parse_due_on
 
                 out["start_on"] = parse_due_on(raw)
+        elif key == "not_before":
+            out["not_before"] = _norm_not_before(raw)
         elif key == "location":
             out["location"] = _norm_location(raw)
         elif key == "tags":
@@ -370,11 +396,11 @@ def _apply_meta(body: str, key: str, value: object) -> str:
         return update_meta_field(body, "depends_on", joined, create=True)
     if key == "start_on":
         return set_start_on(body, value if value else None)  # type: ignore[arg-type]
-    if key == "location":
+    if key in ("location", "not_before"):
         if value is None:
-            return remove_meta_field(body, "location")
+            return remove_meta_field(body, key)
         assert isinstance(value, str)
-        return update_meta_field(body, "location", value, create=True)
+        return update_meta_field(body, key, value, create=True)
     if key == "tags":
         assert isinstance(value, list)
         return set_tags(body, value)
@@ -463,11 +489,13 @@ def read(task: dict) -> dict[str, object]:
         from tasksmith.body import parse_start_on
 
         out["start_on"] = parse_start_on(body)
+        out["not_before"] = parse_meta_field(sections, "not_before")
         out["location"] = parse_meta_field(sections, "location")
     else:
         out["owner"] = None
         out["executor"] = None
         out["start_on"] = None
+        out["not_before"] = None
         out["location"] = None
     for sid in _SECTION_FIELDS:
         out[sid] = _read_section(task, sid)

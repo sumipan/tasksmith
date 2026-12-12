@@ -4,16 +4,17 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import pytest
 
 from tasksmith import LocalTaskStore
-from tasksmith.body import build_controlled_notes, parse_sections
+from tasksmith.body import build_controlled_notes, parse_sections, update_meta_field
 from tasksmith.execution import ExecutorKind, set_executor
 from tasksmith.model import OwnerType, PipelineState
-from tasksmith.runtime import set_task_store
-from tasksmith.settings import Settings, set_settings
+from tasksmith.runtime import set_human_channel, set_task_store
+from tasksmith.settings import Settings, set_settings, settings
 from tasksmith.tick import aggregate_metrics, finish_node, recover, tick
 
 
@@ -478,6 +479,143 @@ def test_tick_blocks_ai_node_when_submit_raises(orchestration_env) -> None:
     task = store.get_task(gid)
     secs = parse_sections(task["body"])
     assert secs and "state: RUNNING" in secs["control"]
+
+
+def _ai_ready_body() -> str:
+    return build_controlled_notes(
+        objective="Run demo skill",
+        owner=OwnerType.AI,
+        state=PipelineState.READY,
+        flow="dag",
+        executor="skill:demo",
+        acceptance=["Save output to docs/out.md"],
+        deliverables="- docs/out.md",
+    )
+
+
+@dataclass
+class _TickHumanChannel:
+    def ask(self, text: str) -> str:
+        del text
+        return "1"
+
+    def follow_up(self, ref: str, text: str) -> None:
+        del ref, text
+
+    def announce(self, text: str) -> None:
+        del text
+
+    def link(self, ref: str) -> str | None:
+        del ref
+        return None
+
+
+def test_tick_does_not_start_ai_node_while_not_before_is_in_the_future(orchestration_env) -> None:
+    """Refs: #9772 AC1."""
+    store = orchestration_env
+    now = datetime(2026, 12, 13, 10, 0, tzinfo=ZoneInfo("UTC"))
+    nb = (now + timedelta(minutes=1)).isoformat()
+    body = update_meta_field(_ai_ready_body(), "not_before", nb, create=True)
+    gid = store.create_task("held", body=body)
+    recorder = RecordingExecutor()
+    set_executor(recorder)
+    tick(now=now)
+    assert len(recorder.submits) == 0
+    secs = parse_sections(store.get_task(gid)["body"])
+    assert secs and "state: READY" in secs["control"]
+
+
+def test_tick_starts_ai_node_when_not_before_is_in_the_past(orchestration_env) -> None:
+    """Refs: #9772 AC2."""
+    store = orchestration_env
+    now = datetime(2026, 12, 13, 10, 0, tzinfo=ZoneInfo("UTC"))
+    nb = (now - timedelta(minutes=1)).isoformat()
+    body = update_meta_field(_ai_ready_body(), "not_before", nb, create=True)
+    gid = store.create_task("ready", body=body)
+    recorder = RecordingExecutor()
+    set_executor(recorder)
+    result = tick(now=now)
+    assert result.status == "enqueued"
+    assert result.task_gid == gid
+    secs = parse_sections(store.get_task(gid)["body"])
+    assert secs and "state: RUNNING" in secs["control"]
+
+
+def test_tick_starts_later_ready_ai_node_when_earlier_one_is_held_by_not_before(
+    orchestration_env,
+) -> None:
+    """Refs: #9772 AC3."""
+    store = orchestration_env
+    now = datetime(2026, 12, 13, 10, 0, tzinfo=ZoneInfo("UTC"))
+    nb = (now + timedelta(minutes=5)).isoformat()
+    gid_first = store.create_task(
+        "first",
+        body=update_meta_field(_ai_ready_body(), "not_before", nb, create=True),
+    )
+    gid_second = store.create_task("second", body=_ai_ready_body())
+    recorder = RecordingExecutor()
+    set_executor(recorder)
+    result = tick(now=now)
+    assert result.task_gid == gid_second
+    assert recorder.submits[0][0] == gid_second
+    secs_first = parse_sections(store.get_task(gid_first)["body"])
+    assert secs_first and "state: READY" in secs_first["control"]
+
+
+def test_tick_requests_human_for_later_ready_node_when_earlier_is_held_by_not_before(
+    orchestration_env,
+) -> None:
+    """Refs: #9772 AC4."""
+    store = orchestration_env
+    set_human_channel(_TickHumanChannel())
+    st = settings()
+    set_settings(
+        Settings(
+            state_dir=st.state_dir,
+            project_id=st.project_id,
+            executor_exists=st.executor_exists,
+            request_channel_id="local-file",
+        )
+    )
+    now = datetime(2026, 12, 13, 10, 0, tzinfo=ZoneInfo("UTC"))
+    human_body = build_controlled_notes(
+        objective="human gate",
+        owner=OwnerType.HUMAN,
+        state=PipelineState.READY,
+        flow="dag",
+    )
+    nb = (now + timedelta(minutes=5)).isoformat()
+    gid_first = store.create_task(
+        "first",
+        body=update_meta_field(human_body, "not_before", nb, create=True),
+    )
+    gid_second = store.create_task("second", body=human_body)
+    result = tick(now=now)
+    assert result.status == "requested_human"
+    assert result.task_gid == gid_second
+    secs_first = parse_sections(store.get_task(gid_first)["body"])
+    assert secs_first and "state: READY" in secs_first["control"]
+    secs_second = parse_sections(store.get_task(gid_second)["body"])
+    assert secs_second and "state: WAITING_HUMAN" in secs_second["control"]
+    set_human_channel(None)
+
+
+def test_tick_holds_ai_node_with_unreadable_not_before_and_reports_hold(
+    orchestration_env,
+) -> None:
+    """Refs: #9772 AC5."""
+    store = orchestration_env
+    now = datetime(2026, 12, 13, 10, 0, tzinfo=ZoneInfo("UTC"))
+    body = update_meta_field(_ai_ready_body(), "not_before", "tomorrow", create=True)
+    gid = store.create_task("bad-nb", body=body)
+    recorder = RecordingExecutor()
+    set_executor(recorder)
+    result = tick(now=now)
+    assert gid in result.message
+    assert "unreadable not_before" in result.message
+    assert len(recorder.submits) == 0
+    secs = parse_sections(store.get_task(gid)["body"])
+    assert secs and "state: READY" in secs["control"]
 
 
 def test_aggregate_metrics_counts_non_numeric_task_ids(tmp_path) -> None:

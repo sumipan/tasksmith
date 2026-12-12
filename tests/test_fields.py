@@ -25,6 +25,7 @@ SAMPLE_CREATE = {
     "executor": "skill:demo",
     "depends_on": [],
     "start_on": "2026-12-01",
+    "not_before": "2026-12-01T09:00:00+00:00",
     "location": "office",
     "tags": ["field-tag"],
     "objective": "obj",
@@ -43,6 +44,7 @@ SAMPLE_UPDATE = {
     "executor": "skill:other",
     "depends_on": [],
     "start_on": "2026-12-05",
+    "not_before": "2026-12-05T10:00:00+00:00",
     "location": "home",
     "objective": "obj2",
     "deliverables": ["d2"],
@@ -124,3 +126,76 @@ def test_location_rejects_newline(tmp_path) -> None:
     store = LocalTaskStore(tmp_path)
     with pytest.raises(ValueError, match="invalid location"):
         validate({"location": "office\nhome"}, for_create=False, store=store)
+
+
+def test_not_before_update_normalizes_to_timezone_aware_iso(tmp_path) -> None:
+    """Refs: #9772 AC6."""
+    store = LocalTaskStore(tmp_path)
+    set_task_store(store)
+    set_settings(
+        Settings(
+            state_dir=tmp_path / "state",
+            project_id=None,
+            timezone="Asia/Tokyo",
+            executor_exists=lambda _name: True,
+        )
+    )
+    gid = store.create_task(
+        "nb",
+        body=build_controlled_notes(
+            objective="o",
+            owner=OwnerType.AI,
+            state=PipelineState.READY,
+            flow="dag",
+            executor="skill:demo",
+        ),
+    )
+    view = update(gid, {"not_before": "2026-12-13T08:30"})
+    assert view["not_before"] == "2026-12-13T08:30:00+09:00"
+
+
+def test_not_before_update_rejects_unreadable_value(tmp_path) -> None:
+    """Refs: #9772 AC7."""
+    store = LocalTaskStore(tmp_path)
+    set_task_store(store)
+    set_settings(
+        Settings(
+            state_dir=tmp_path / "state",
+            project_id=None,
+            executor_exists=lambda _name: True,
+        )
+    )
+    body = build_controlled_notes(
+        objective="o",
+        owner=OwnerType.AI,
+        state=PipelineState.READY,
+        flow="dag",
+        executor="skill:demo",
+    )
+    gid = store.create_task("nb", body=body)
+    before = store.get_task(gid)["body"]
+    with pytest.raises(ValueError, match="invalid not_before"):
+        update(gid, {"not_before": "tomorrow"})
+    assert store.get_task(gid)["body"] == before
+
+
+def test_not_before_empty_string_removes_meta_line(tmp_path) -> None:
+    """Refs: #9772 AC8."""
+    store = LocalTaskStore(tmp_path)
+    set_task_store(store)
+    set_settings(
+        Settings(
+            state_dir=tmp_path / "state",
+            project_id=None,
+            executor_exists=lambda _name: True,
+        )
+    )
+    body = build_controlled_notes(objective="o")
+    body_from_field = apply(
+        body,
+        validate({"not_before": "2026-12-01T09:00:00+00:00"}, for_create=False, store=store),
+    )[0]
+    gid = store.create_task("nb", body=body_from_field)
+    view = update(gid, {"not_before": ""})
+    assert view["not_before"] is None
+    assert "- not_before:" not in store.get_task(gid)["body"]

@@ -355,6 +355,26 @@ def _is_quiet_hours(now: datetime, quiet_hours: list[str]) -> bool:
 def _objective_text(sections: dict[str, str]) -> str:
     return sections.get("objective") or ""
 
+def _startable(node: ReconcileNode, *, now_dt: datetime, messages: list[str]) -> bool:
+    body = node.body
+    if not isinstance(body, str):
+        return True
+    sections = parse_sections(body)
+    if sections is None:
+        return True
+    raw = parse_meta_field(sections, "not_before")
+    if not raw:
+        return True
+    try:
+        not_before = parse_check_at(raw)
+    except ValueError:
+        messages.append(f"held gid={node.task_gid}: unreadable not_before {raw}")
+        return False
+    if not_before <= now_dt:
+        return True
+    return False
+
+
 def _design_doc_gate(
     task_gid: str,
     *,
@@ -1066,6 +1086,8 @@ def _tick_body(
             messages.append(
                 f"design_doc_gate: {node.task_gid} → REVIEW ({len(violations)} violations)"
             )
+            continue
+        if not _startable(node, now_dt=now_dt, messages=messages):
             continue
         gated_ready.append(node)
 
