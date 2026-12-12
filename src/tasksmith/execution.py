@@ -9,7 +9,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-from ghdag.pipeline import AuditContext, InlineOrderBuilder, TaskQueue, wait_for_result
+from ghdag.pipeline import (
+    AuditContext,
+    InlineOrderBuilder,
+    TaskQueue,
+    read_result,
+    wait_result,
+)
 from ghdag.workflow import StepConfig
 
 _EXECUTOR_REF_RE = re.compile(r"^([a-z][a-z0-9_-]*):(\S+)$")
@@ -37,7 +43,7 @@ class EngineUnavailable(Exception):
 
 
 class EngineFailed(Exception):
-    """LLM job did not succeed or result file is missing."""
+    """LLM job did not succeed or the result body is empty."""
 
 
 class Thinker(Protocol):
@@ -135,8 +141,10 @@ class Executor(Protocol):
 
         Return a job identifier string on success, or ``None`` when the
         ``idempotency_key`` is already used. Custom executors must arrange for
-        ``finish_node`` to run with a result file that includes the standard
-        ``PIPELINE_STATUS:`` / related markers when the job completes.
+        ``finish_node`` to run with a result file that includes a
+        ``PIPELINE_STATUS: DONE`` or ``PIPELINE_STATUS: BLOCKED`` line (a
+        tasksmith convention read by ``finish_node``, not a ghdag requirement)
+        when the job completes.
         """
 
     def failure(self, idempotency_key: str) -> str | None:
@@ -248,13 +256,11 @@ class GhdagExecutor:
             uid = rec.get("uuid")
             if not uid:
                 continue
-            try:
-                status, first_line = wait_for_result(done_dir, str(uid), timeout=0)
-            except TimeoutError:
+            result = read_result(done_dir, self._queue_dir, str(uid))
+            if result is None or result.outcome == "success":
                 continue
-            if status != "success":
-                label = step or "unknown"
-                return f"{label}: {first_line}"
+            label = step or "unknown"
+            return f"{label}: {result.done}"
         return None
 
 
@@ -339,20 +345,21 @@ class GhdagThinker:
         )
         first = json.loads(records_json[0])
         uid = str(first["uuid"])
-        result_path = Path(str(first["result_path"]))
         done_dir = self._queue_dir / "done"
         try:
-            status, first_line = wait_for_result(done_dir, uid, timeout=timeout)
+            result = wait_result(
+                done_dir, self._queue_dir, uid, timeout=timeout
+            )
         except TimeoutError:
             if not _engine_available(engine, self._quota_state_path):
                 raise EngineUnavailable(
                     f"engine {engine} paused while waiting for think job"
                 ) from None
             raise
-        if status != "success":
-            raise EngineFailed(f"{status}: {first_line}")
-        if not result_path.is_file():
-            raise EngineFailed(f"result file missing: {result_path}")
-        return result_path.read_text(encoding="utf-8")
+        if result.outcome != "success":
+            raise EngineFailed(f"{result.outcome}: {result.done}")
+        if not result.body:
+            raise EngineFailed(f"empty result body: {uid}")
+        return result.body
 
 
