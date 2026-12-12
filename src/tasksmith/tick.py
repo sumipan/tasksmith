@@ -355,6 +355,7 @@ def _is_quiet_hours(now: datetime, quiet_hours: list[str]) -> bool:
 def _objective_text(sections: dict[str, str]) -> str:
     return sections.get("objective") or ""
 
+
 def _startable(node: ReconcileNode, *, now_dt: datetime, messages: list[str]) -> bool:
     body = node.body
     if not isinstance(body, str):
