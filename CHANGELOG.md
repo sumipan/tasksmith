@@ -4,6 +4,16 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 
 ## Unreleased
 
+## 0.13.4 - 2026-12-13
+
+### Added
+
+- fields: add location meta field for intake and update
+
+### Fixed
+
+- execution: use ghdag wait_result and read_result APIs
+
 ## 0.13.3 - 2026-12-10
 
 ### Fixed
