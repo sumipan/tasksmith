@@ -6,6 +6,7 @@ import pytest
 
 from tasksmith import LocalTaskStore
 from tasksmith.body import build_controlled_notes, update_meta_field
+from tasksmith.fields import apply, validate
 from tasksmith.model import OwnerType, PipelineState
 from tasksmith.ops import cancel, done, list_tasks, reopen, show, update
 from tasksmith.runtime import set_task_store
@@ -250,3 +251,24 @@ def test_list_tasks_executor_filter(tmp_path) -> None:
     all_rows = list_tasks(status="all")
     assert len(all_rows) == 3
     assert all("executor" in r for r in all_rows)
+
+
+def test_list_tasks_includes_not_before_from_meta(tmp_path) -> None:
+    """Refs: #9772 AC9."""
+    store = LocalTaskStore(tmp_path)
+    set_task_store(store)
+    nb = "2026-12-13T08:30:00+09:00"
+    body = apply(
+        build_controlled_notes(
+            objective="x",
+            owner=OwnerType.AI,
+            state=PipelineState.READY,
+            flow="dag",
+            executor="skill:demo",
+        ),
+        validate({"not_before": nb}, for_create=False, store=store),
+    )[0]
+    gid = store.create_task("with-nb", body=body)
+    rows = list_tasks(status="all")
+    row = next(r for r in rows if r["gid"] == gid)
+    assert row["not_before"] == nb

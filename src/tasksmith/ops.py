@@ -85,6 +85,7 @@ def _list_row(task: dict, *, today: date) -> dict:
         "due_on": due_on,
         "days_overdue": _days_overdue(due_on, today),
         "start_on": fields.get("start_on"),
+        "not_before": fields.get("not_before"),
         "tags": parse_tags(body),
         "section": task.get("section_gid"),
         "parent": parent_gid,
