@@ -315,7 +315,6 @@ class FailureTrackingExecutor:
 def test_failed_job_sweep_asks_kind_executor(tmp_path, orchestration_env) -> None:
     """Refs: #8413 AC9."""
     from tasksmith.settings import set_settings
-    from tasksmith.transition import transition_task
 
     store = orchestration_env
     agent_fail = FailureTrackingExecutor()
@@ -341,7 +340,6 @@ def test_failed_job_sweep_asks_kind_executor(tmp_path, orchestration_env) -> Non
     gid = store.create_task("Running agent", body=body)
     key = "tasksmith:run:{0}:0".format(gid)
     agent_fail.used_keys.add(key)
-    transition_task(gid, state=PipelineState.RUNNING, actor="test", execution_id="t")
 
     tick()
     task = store.get_task(gid)
@@ -354,7 +352,6 @@ def test_failed_job_sweep_asks_kind_executor(tmp_path, orchestration_env) -> Non
 def test_tick_failed_job_blocked_even_if_name_no_longer_exists(tmp_path, orchestration_env) -> None:
     """Refs: #8413 — the failure sweep routes by kind and does not require exists(name)."""
     from tasksmith.settings import set_settings
-    from tasksmith.transition import transition_task
 
     store = orchestration_env
     skill_track = FailureTrackingExecutor()
@@ -378,7 +375,6 @@ def test_tick_failed_job_blocked_even_if_name_no_longer_exists(tmp_path, orchest
     gid = store.create_task("Running skill", body=body)
     key = "tasksmith:run:{0}:0".format(gid)
     skill_track.used_keys.add(key)
-    transition_task(gid, state=PipelineState.RUNNING, actor="test", execution_id="t")
 
     tick()
     secs = parse_sections(store.get_task(gid)["body"])
