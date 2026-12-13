@@ -139,10 +139,10 @@ def resolve_probe(name: str) -> Probe | None:
     key = (name or "").strip()
     if not key:
         return None
-    custom = settings().probes.get(key)
-    if custom is not None:
-        return custom
-    return BUILTIN_PROBES.get(key)
+    builtin = BUILTIN_PROBES.get(key)
+    if builtin is not None:
+        return builtin
+    return settings().probes.get(key)
 
 
 def _parse_check_params(raw: str | None) -> dict[str, str] | None:

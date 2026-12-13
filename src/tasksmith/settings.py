@@ -45,6 +45,14 @@ class Settings:
                 "executor_kinds must not contain 'skill': it is built in and cannot be "
                 "replaced; use executor_exists and tasksmith.execution.set_executor()"
             )
+        from tasksmith.external import BUILTIN_PROBES
+
+        for name in BUILTIN_PROBES:
+            if name in self.probes:
+                raise ValueError(
+                    f"probes must not contain {name!r}: built-in probes cannot be "
+                    "replaced; register the probe under another name"
+                )
 
 
 def settings() -> Settings:
