@@ -48,7 +48,7 @@ from tasksmith.tick import (
     _tz,
     _utc_now_iso,
 )
-from tasksmith.transition import pipeline_status_comment, transition_task
+from tasksmith.transition import parse_pipeline_status, pipeline_status_comment, transition_task
 
 _log = logging.getLogger(__name__)
 
@@ -171,7 +171,6 @@ def _recommend_re() -> re.Pattern[str]:
 
 
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-_REMINDED_MARKER = "PIPELINE_STATUS: REMINDED"
 _DIGEST_STATE_NAME = "digest.json"
 
 
@@ -418,16 +417,14 @@ def _meta_timestamp_on_jst_date(raw: str | None, *, day: date) -> bool:
 
 
 def _review_detail_from_stories(stories: list[dict[str, Any]]) -> str:
-    """Return the detail line of the latest PIPELINE_STATUS: REVIEW comment."""
+    """Return the detail of the latest comment whose marker line is REVIEW."""
     latest = ""
     for story in stories:
         text = story.get("text") or ""
-        if "PIPELINE_STATUS: REVIEW" not in text:
+        mark = parse_pipeline_status(text)
+        if mark is None or mark.state != PipelineState.REVIEW or not mark.detail:
             continue
-        before, _, _ = text.partition("PIPELINE_STATUS: REVIEW")
-        detail = before.strip()
-        if detail:
-            latest = detail
+        latest = mark.detail
     return latest
 
 
@@ -1695,7 +1692,7 @@ def remind_waiting_humans(
             task_store().update_task(node.task_gid, body=updated)
             task_store().add_comment(
                 node.task_gid,
-                f"{text}\n\n{_REMINDED_MARKER}\n_reminded_count: {new_count}\n"
+                f"{text}\n\n_reminded_count: {new_count}\n"
                 f"ACTOR: tasksmith-tick\n"
                 f"EXECUTION_ID: {_execution_id('remind', node.task_gid)}",
             )

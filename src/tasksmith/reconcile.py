@@ -21,6 +21,7 @@ from tasksmith.model import OwnerType, PipelineState
 from tasksmith.runtime import task_store
 from tasksmith.settings import local_today, settings
 from tasksmith.store import TaskNotFoundError, TaskStoreError
+from tasksmith.transition import parse_pipeline_status
 
 __all__ = [
     "ReconcileNode",
@@ -40,7 +41,6 @@ _ADOPTABLE_COMPLETION_STATES = frozenset(
 
 _SECTION_UNRESOLVED_KEY = "_section_unresolved"
 
-_ACTOR_RE = re.compile(r"^ACTOR:\s*(.+)$", re.M)
 _NOTES_CHANGE_RE = re.compile(r"changed the description|changed the name of this task", re.I)
 
 
@@ -201,21 +201,11 @@ def _find_cycles(deps_map: dict[str, list[str]]) -> set[str]:
     return {n for n, d in in_degree.items() if d > 0}
 
 
-def _latest_actor(stories: list[dict[str, Any]]) -> str | None:
-    for story in reversed(stories):
-        text = story.get("text") or ""
-        if "PIPELINE_STATUS:" not in text:
-            continue
-        m = _ACTOR_RE.search(text)
-        if m:
-            return m.group(1).strip()
-    return None
-
-
 def _waiting_since(stories: list[dict[str, Any]]) -> str | None:
     for story in reversed(stories):
         text = story.get("text") or ""
-        if "PIPELINE_STATUS: WAITING_HUMAN" in text:
+        mark = parse_pipeline_status(text)
+        if mark is not None and mark.state == PipelineState.WAITING_HUMAN:
             return story.get("created_at")
     return None
 

@@ -205,6 +205,16 @@ def _error_from_exception(
                 hint="run 'tasksmith show <gid>' to check the current state",
                 details={"gid": str(g)},
             )
+        if command == "comment":
+            return _CliError(
+                "INVALID_VALUE",
+                str(exc),
+                hint=(
+                    "pass non-empty text without lines starting with 'PIPELINE_STATUS:'; "
+                    "change the state with done, cancel or reopen"
+                ),
+                details={},
+            )
         return _CliError(
             "INVALID_VALUE",
             str(exc),

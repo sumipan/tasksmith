@@ -13,7 +13,7 @@ from tasksmith.model import OwnerType, PipelineState
 from tasksmith.reconcile import reconcile
 from tasksmith.runtime import set_task_store
 from tasksmith.settings import Settings, set_settings
-from tasksmith.transition import transition_task
+from tasksmith.transition import pipeline_status_comment, transition_task
 
 
 def _ready_human_body(objective: str = "Work", *, depends: str | None = None) -> str:
@@ -216,3 +216,51 @@ def test_overdue_uses_settings_timezone_today(
     overdue_utc = {n.task_gid for n in utc.overdue}
     assert overdue_tokyo
     assert not overdue_utc
+
+
+def test_reconcile_ignores_marker_text_inside_a_sentence(orchestration_env) -> None:
+    """Refs: #9810 AC1."""
+    store = orchestration_env
+    body = build_controlled_notes(
+        objective="wait",
+        owner=OwnerType.HUMAN,
+        state=PipelineState.WAITING_HUMAN,
+        flow="dag",
+        acceptance=["Deliver docs/report.md"],
+    )
+    gid = store.create_task("wait", body=body)
+    store.add_comment(gid, "write PIPELINE_STATUS: WAITING_HUMAN here")
+    wh = [n for n in reconcile().waiting_human if n.task_gid == gid]
+    assert len(wh) == 1
+    assert "waiting since=" not in wh[0].reason
+
+
+def test_reconcile_reads_waiting_since_past_reminder_comment(orchestration_env) -> None:
+    """Refs: #9810 AC4."""
+    store = orchestration_env
+    body = build_controlled_notes(
+        objective="wait",
+        owner=OwnerType.HUMAN,
+        state=PipelineState.WAITING_HUMAN,
+        flow="dag",
+        acceptance=["Deliver docs/report.md"],
+    )
+    gid = store.create_task("wait", body=body)
+    store.add_comment(
+        gid,
+        pipeline_status_comment(
+            state=PipelineState.WAITING_HUMAN,
+            actor="tasksmith-request-human",
+            execution_id="e-wait",
+            detail="waiting on human",
+        ),
+    )
+    waiting_story = store.get_task_stories(gid)[-1]
+    store.add_comment(
+        gid,
+        "reminder\n\nPIPELINE_STATUS: REMINDED\n_reminded_count: 1\n"
+        "ACTOR: tasksmith-tick\nEXECUTION_ID: e-remind",
+    )
+    wh = [n for n in reconcile().waiting_human if n.task_gid == gid]
+    assert len(wh) == 1
+    assert f"waiting since={waiting_story['created_at']}" in wh[0].reason
