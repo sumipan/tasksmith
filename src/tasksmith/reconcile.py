@@ -338,6 +338,14 @@ def reconcile(
             flow_by_gid[gid] = None
             location_by_gid[gid] = None
 
+    parent_of: dict[str, str] = {}
+    for row in rows:
+        if not isinstance(row, dict) or not row.get("gid"):
+            continue
+        for sub in row.get("subtasks") or []:
+            if isinstance(sub, dict) and sub.get("gid"):
+                parent_of[str(sub["gid"])] = str(row["gid"])
+
     categorized: dict[str, list[ReconcileNode]] = {
         "ready": [],
         "review": [],
@@ -376,6 +384,7 @@ def reconcile(
                 pipeline_state=state,
                 permalink_url=permalink_s,
                 flow_type=flow,
+                parent_gid=parent_of.get(gid),
                 body=notes_s,
                 location=location_by_gid.get(gid),
             )
@@ -555,20 +564,14 @@ def reconcile(
         default_gid = default_def.gid if default_def else None
         pid = _project_gid(project_gid)
         lane_id_by_gid = {s.gid: s.id for s in sections_cfg.sections if not s.default}
-        parent_of: dict[str, str] = {}
-        for row in rows:
-            if not isinstance(row, dict) or not row.get("gid"):
-                continue
-            for sub in row.get("subtasks") or []:
-                if isinstance(sub, dict) and sub.get("gid"):
-                    parent_of[str(sub["gid"])] = str(row["gid"])
-
         def _lane_id(task: dict[str, Any]) -> str | None:
             sec_gid = task.get("section_gid") or None
             return lane_id_by_gid.get(sec_gid) if sec_gid else None
 
         for gid, task in by_gid.items():
             if not controlled_by_gid.get(gid, False):
+                continue
+            if owner_by_gid.get(gid) != OwnerType.HUMAN.value:
                 continue
             notes_s = task.get("body") if isinstance(task.get("body"), str) else None
             secs = parse_sections(notes_s) if notes_s else None
@@ -590,7 +593,18 @@ def reconcile(
                 p_notes = parent.get("body") if isinstance(parent.get("body"), str) else None
                 p_secs = parse_sections(p_notes) if p_notes else None
                 p_section = parse_meta_field(p_secs, "section") if p_secs else None
-                hint = (sections_cfg.normalize_id(p_section) if p_section else None) or _lane_id(parent)
+                if p_section:
+                    p_norm = sections_cfg.normalize_id(p_section)
+                    if p_norm:
+                        p_def = sections_cfg.by_id(p_norm)
+                        if p_def is not None and not p_def.default:
+                            hint = p_norm
+                        else:
+                            hint = _lane_id(parent)
+                    else:
+                        hint = _lane_id(parent)
+                else:
+                    hint = _lane_id(parent)
 
             unresolved = bool(secs and parse_meta_field(secs, _SECTION_UNRESOLVED_KEY))
             due_on_v = task.get("due_on")

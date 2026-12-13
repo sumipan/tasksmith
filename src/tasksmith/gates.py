@@ -16,6 +16,7 @@ from tasksmith.execution import executor_kind, parse_executor
 from tasksmith.external import external_violations
 from tasksmith.language import SECTION_IDS, language
 from tasksmith.model import FLOW_DAG, OwnerType, Violation
+from tasksmith.settings import settings
 
 __all__ = [
     "AC_MAX_COUNT",
@@ -207,6 +208,12 @@ def check_design_doc(
     return violations
 
 
+def _resolved_sections_config(sections_config: Any) -> Any:
+    if sections_config is not None:
+        return sections_config
+    return settings().sections
+
+
 def _check_section_meta(
     sections: dict[str, str],
     *,
@@ -214,13 +221,16 @@ def _check_section_meta(
     is_subtask: bool,
     violations: list[Violation],
 ) -> None:
-    """Deterministic check of the section: metadata (no-op when sections_config is None)."""
-    if sections_config is None:
+    """Deterministic check of the section: metadata."""
+    cfg = _resolved_sections_config(sections_config)
+    if cfg is None:
         return
+    owner = parse_meta_field(sections, "owner")
+    human = owner == OwnerType.HUMAN.value
     texts = language().violations
     section_val = parse_meta_field(sections, "section")
     if section_val is None:
-        if not is_subtask:
+        if human and not is_subtask:
             violations.append(
                 Violation(
                     rule_id="design_doc.section_missing",
@@ -228,7 +238,7 @@ def _check_section_meta(
                 )
             )
         return
-    normalized = sections_config.normalize_id(section_val)
+    normalized = cfg.normalize_id(section_val)
     if normalized is None:
         violations.append(
             Violation(
@@ -237,8 +247,8 @@ def _check_section_meta(
             )
         )
         return
-    sec_def = sections_config.by_id(normalized)
-    if sec_def is not None and sec_def.default:
+    sec_def = cfg.by_id(normalized)
+    if human and sec_def is not None and sec_def.default:
         violations.append(
             Violation(
                 rule_id="design_doc.section_default",

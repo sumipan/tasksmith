@@ -15,7 +15,7 @@ from tasksmith.execution import EngineUnavailable, set_thinker
 from tasksmith.human import record_human_reply
 from tasksmith.model import OwnerType, PipelineState
 from tasksmith.runtime import set_human_channel, set_task_store
-from tasksmith.settings import Settings, set_settings
+from tasksmith.settings import Settings, set_settings, settings
 
 
 @dataclass
@@ -325,23 +325,89 @@ def test_record_human_reply_engine_failed_keeps_state_and_raises(human_env) -> N
     assert len(channel.follow_ups) == 1
 
 
-def test_review_reasons_take_detail_only_from_marker_lines() -> None:
+def test_review_reasons_take_detail_only_from_marker_lines(tmp_path) -> None:
     """Refs: #9810 AC5."""
     from tasksmith.human import build_review_request_reasons
+    from tasksmith.sections import sections_config_from_mapping
 
+    cfg, _ = sections_config_from_mapping(
+        {
+            "version": 1,
+            "sections": [
+                {"id": "inbox", "name": "Inbox", "default": True},
+                {"id": "docs", "name": "Docs", "keywords": ["manual"]},
+            ],
+        }
+    )
+    try:
+        set_settings(
+            Settings(
+                state_dir=tmp_path,
+                project_id=None,
+                executor_exists=lambda _n: False,
+                sections=cfg,
+            )
+        )
+        body = build_controlled_notes(
+            objective="review me",
+            owner=OwnerType.HUMAN,
+            state=PipelineState.REVIEW,
+            flow="dag",
+            acceptance=["Deliver docs/report.md"],
+        )
+        body = update_meta_field(body, "section", "docs", create=True)
+        sections = parse_sections(body)
+        assert sections is not None
+        stories = [{"text": "see PIPELINE_STATUS: REVIEW later"}]
+        reasons = build_review_request_reasons(sections, body=body, stories=stories)
+        assert "see" not in " ".join(reasons)
+        assert not any("PIPELINE_STATUS" in reason for reason in reasons)
+    finally:
+        set_settings(None)
+
+
+def test_fill_keeps_review_when_section_is_unknown(human_env, tmp_path) -> None:
+    """Refs: #9832 AC5."""
+    from tasksmith import pending
+    from tasksmith.human import record_human_reply
+    from tasksmith.sections import sections_config_from_mapping
+
+    store, _ch = human_env
+    cfg, _ = sections_config_from_mapping(
+        {
+            "version": 1,
+            "sections": [
+                {"id": "inbox", "name": "Inbox", "default": True},
+                {"id": "docs", "name": "Docs", "keywords": ["manual"]},
+            ],
+        }
+    )
+    st = settings()
+    set_settings(
+        Settings(
+            state_dir=st.state_dir,
+            project_id=st.project_id,
+            executor_exists=st.executor_exists,
+            request_channel_id=st.request_channel_id,
+            sections=cfg,
+        )
+    )
     body = build_controlled_notes(
-        objective="review me",
+        objective="fill gaps",
         owner=OwnerType.HUMAN,
         state=PipelineState.REVIEW,
         flow="dag",
         acceptance=["Deliver docs/report.md"],
     )
-    sections = parse_sections(body)
-    assert sections is not None
-    stories = [{"text": "see PIPELINE_STATUS: REVIEW later"}]
-    reasons = build_review_request_reasons(sections, body=body, stories=stories)
-    assert "see" not in " ".join(reasons)
-    assert not any("PIPELINE_STATUS" in reason for reason in reasons)
+    body = update_meta_field(body, "section", "nowhere", create=True)
+    gid = store.create_task("review", body=body)
+    pending.register("9", f"tasksmith:{gid}")
+    payload = json.dumps({"decision": "fill", "sections": {"objective": "filled objective text here"}})
+    set_thinker(ScriptedThinker(f"```json\n{payload}\n```"))
+
+    result = record_human_reply(gid, "here", ref="9")
+    assert result.transitioned_to == PipelineState.REVIEW.value
+    assert any("design_doc.section_unknown" in v for v in result.violations)
 
 
 def test_remind_comment_is_not_a_status_marker(human_env) -> None:
