@@ -12,7 +12,13 @@ from pathlib import Path
 import pytest
 
 from tasksmith.body import parse_meta_field, parse_sections, update_meta_field
-from tasksmith.external import ProbeResult, format_check_at, new_external_body
+from tasksmith.external import (
+    BUILTIN_PROBES,
+    ProbeResult,
+    format_check_at,
+    new_external_body,
+    resolve_probe,
+)
 from tasksmith.language import language
 from tasksmith.model import OwnerType, PipelineState
 from tasksmith.reconcile import reconcile
@@ -155,6 +161,31 @@ def test_outside_window_defers_to_next_window_start(external_env) -> None:
     assert sections is not None
     assert parse_meta_field(sections, "check_at") == "2026-11-22T09:00"
     assert parse_meta_field(sections, "_checks") == "0"
+
+
+def test_builtin_probe_wins_over_name_added_after_settings(tmp_path: Path) -> None:
+    """Refs: #9951 AC3."""
+    probes: dict[str, object] = {}
+
+    def host_file_exists(_task: dict, _params: dict[str, str]) -> ProbeResult:
+        return ProbeResult(status="speak", report="host override")
+
+    set_settings(
+        Settings(
+            state_dir=tmp_path,
+            project_id=None,
+            executor_exists=lambda _name: True,
+            probes=probes,
+        )
+    )
+    probes["file_exists"] = host_file_exists
+    try:
+        resolved = resolve_probe("file_exists")
+        assert resolved is not None
+        assert resolved is BUILTIN_PROBES["file_exists"]
+        assert resolved is not host_file_exists
+    finally:
+        set_settings(None)
 
 
 def test_settings_probe_speak_keeps_ready(external_env) -> None:

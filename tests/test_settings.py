@@ -34,3 +34,31 @@ def test_settings_rejects_positional_arguments() -> None:
     """Refs: #8675 AC3."""
     with pytest.raises(TypeError):
         Settings(Path("x"), None, lambda _: True)
+
+
+def _minimal_settings_kwargs(tmp_path: Path) -> dict:
+    return {
+        "state_dir": tmp_path,
+        "project_id": None,
+        "executor_exists": lambda _: True,
+    }
+
+
+@pytest.mark.parametrize("builtin_name", ["time", "file_exists"])
+def test_settings_rejects_builtin_probe_names(
+    tmp_path: Path, builtin_name: str
+) -> None:
+    """Refs: #9951 AC1."""
+
+    def dummy_probe(_task: dict, _params: dict[str, str]) -> object:
+        return None
+
+    with pytest.raises(ValueError) as exc_info:
+        Settings(
+            **_minimal_settings_kwargs(tmp_path),
+            probes={builtin_name: dummy_probe},
+        )
+    message = str(exc_info.value)
+    assert builtin_name in message
+    assert "cannot be replaced" in message
+    assert "another name" in message.lower() or "other name" in message.lower()
