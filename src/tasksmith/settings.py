@@ -39,6 +39,13 @@ class Settings:
     digest_at: str | None = None
     probes: Mapping[str, Any] = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        if "skill" in self.executor_kinds:
+            raise ValueError(
+                "executor_kinds must not contain 'skill': it is built in and cannot be "
+                "replaced; use executor_exists and tasksmith.execution.set_executor()"
+            )
+
 
 def settings() -> Settings:
     if _settings is None:
