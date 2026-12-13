@@ -139,8 +139,12 @@ class Executor(Protocol):
     ) -> str | None:
         """Start work or report the key as already used.
 
-        Return a job identifier string on success, or ``None`` when the
-        ``idempotency_key`` is already used. Executors on ghdag should pass the
+        Return a job identifier string on success, or ``None`` only when a
+        submission for ``idempotency_key`` is already in flight and ``used``
+        would return ``True`` for that key. When there is another reason not
+        to submit, raise an exception instead of returning ``None`` while the
+        key is unused; tick will move the node to BLOCKED if ``None`` is
+        returned but ``used`` is ``False``. Executors on ghdag should pass the
         LLM job result path into ``finish_node``; tasksmith reads job outcome
         and body via ``read_result``. Executors not on ghdag pass a file they
         wrote and include ``PIPELINE_STATUS: DONE`` or ``PIPELINE_STATUS:

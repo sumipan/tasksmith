@@ -447,6 +447,154 @@ class BoomExecutor:
         return None
 
 
+@dataclass
+class _NoneSubmitUnusedExecutor:
+    """submit always returns None; idempotency key never marked used."""
+
+    def used(self, idempotency_key: str) -> bool:
+        del idempotency_key
+        return False
+
+    def submit(
+        self,
+        task_id: str,
+        prompt: str,
+        *,
+        idempotency_key: str,
+        meta_digest: str,
+    ) -> str | None:
+        del task_id, prompt, idempotency_key, meta_digest
+        return None
+
+    def failure(self, idempotency_key: str) -> str | None:
+        del idempotency_key
+        return None
+
+
+@dataclass
+class _NoneSubmitUsedAfterExecutor:
+    """submit returns None; used is False until submit, then True for that key."""
+
+    _submitted_keys: set[str] = field(default_factory=set)
+
+    def used(self, idempotency_key: str) -> bool:
+        return idempotency_key in self._submitted_keys
+
+    def submit(
+        self,
+        task_id: str,
+        prompt: str,
+        *,
+        idempotency_key: str,
+        meta_digest: str,
+    ) -> str | None:
+        del task_id, prompt, meta_digest
+        self._submitted_keys.add(idempotency_key)
+        return None
+
+    def failure(self, idempotency_key: str) -> str | None:
+        del idempotency_key
+        return None
+
+
+@dataclass
+class _NoneSubmitRecheckBoomExecutor:
+    _submitted: bool = False
+
+    def used(self, idempotency_key: str) -> bool:
+        del idempotency_key
+        if self._submitted:
+            raise RuntimeError("recheck boom")
+        return False
+
+    def submit(
+        self,
+        task_id: str,
+        prompt: str,
+        *,
+        idempotency_key: str,
+        meta_digest: str,
+    ) -> str | None:
+        del task_id, prompt, idempotency_key, meta_digest
+        self._submitted = True
+        return None
+
+    def failure(self, idempotency_key: str) -> str | None:
+        del idempotency_key
+        return None
+
+
+def test_tick_blocks_ai_node_when_submit_returns_none_and_key_is_unused(
+    orchestration_env,
+) -> None:
+    """Refs: #9837 AC1."""
+    store = orchestration_env
+    body = build_controlled_notes(
+        objective="Run demo skill",
+        owner=OwnerType.AI,
+        state=PipelineState.READY,
+        flow="dag",
+        executor="skill:demo",
+        acceptance=["Save output to docs/out.md"],
+        deliverables="- docs/out.md",
+    )
+    gid = store.create_task("AI node", body=body)
+    set_executor(_NoneSubmitUnusedExecutor())
+    result = tick()
+    assert result.status == "noop"
+    task = store.get_task(gid)
+    secs = parse_sections(task["body"])
+    assert secs and "state: BLOCKED" in secs["control"]
+    idem = f"tasksmith:run:{gid}:0"
+    stories = store.get_task_stories(gid)
+    assert any(idem in (s.get("text") or "") for s in stories)
+    assert idem in result.message
+
+
+def test_tick_keeps_ai_node_running_when_submit_returns_none_and_key_is_used(
+    orchestration_env,
+) -> None:
+    """Refs: #9837 AC2."""
+    store = orchestration_env
+    body = build_controlled_notes(
+        objective="Run demo skill",
+        owner=OwnerType.AI,
+        state=PipelineState.READY,
+        flow="dag",
+        executor="skill:demo",
+        acceptance=["Save output to docs/out.md"],
+        deliverables="- docs/out.md",
+    )
+    gid = store.create_task("AI node", body=body)
+    set_executor(_NoneSubmitUsedAfterExecutor())
+    result = tick()
+    assert result.status == "noop"
+    task = store.get_task(gid)
+    secs = parse_sections(task["body"])
+    assert secs and "state: RUNNING" in secs["control"]
+
+
+def test_tick_blocks_ai_node_when_key_recheck_raises(orchestration_env) -> None:
+    """Refs: #9837 AC3."""
+    store = orchestration_env
+    body = build_controlled_notes(
+        objective="Run demo skill",
+        owner=OwnerType.AI,
+        state=PipelineState.READY,
+        flow="dag",
+        executor="skill:demo",
+        acceptance=["Save output to docs/out.md"],
+        deliverables="- docs/out.md",
+    )
+    gid = store.create_task("AI node", body=body)
+    set_executor(_NoneSubmitRecheckBoomExecutor())
+    with pytest.raises(RuntimeError, match="recheck boom"):
+        tick()
+    task = store.get_task(gid)
+    secs = parse_sections(task["body"])
+    assert secs and "state: BLOCKED" in secs["control"]
+
+
 def test_tick_blocks_ai_node_when_submit_raises(orchestration_env) -> None:
     """Refs: #8656 AC4."""
     store = orchestration_env

@@ -1320,6 +1320,7 @@ def _tick_body(
             execution_id=_execution_id("tick", node.task_gid),
             detail=language().messages["tick.running_detail"].format(generation=generation),
         )
+        blocked_unused_key_detail: str | None = None
         try:
             llm_uuid = run_ex.submit(
                 node.task_gid,
@@ -1327,6 +1328,18 @@ def _tick_body(
                 idempotency_key=idem_key,
                 meta_digest=meta_digest,
             )
+            if llm_uuid is None:
+                if run_ex.used(idem_key):
+                    messages.append(
+                        language().messages["tick.skip_enqueue_key_in_use"].format(
+                            task_gid=node.task_gid
+                        )
+                    )
+                else:
+                    blocked_unused_key_detail = (
+                        "submit returned None but the idempotency key is not in use: "
+                        f"{idem_key}"
+                    )
         except Exception as exc:
             detail = (
                 f"submit failed: {type(exc).__name__}: {(str(exc).splitlines() or [''])[0]}"
@@ -1346,10 +1359,43 @@ def _tick_body(
                 )
                 raise exc from None
             raise
+        if blocked_unused_key_detail is not None:
+            transition_task(
+                node.task_gid,
+                state=PipelineState.BLOCKED,
+                actor="tasksmith-tick",
+                execution_id=_execution_id("tick", node.task_gid),
+                detail=blocked_unused_key_detail,
+            )
+            messages.append(f"blocked gid={node.task_gid}: {blocked_unused_key_detail}")
+            return TickResult(
+                status="noop",
+                task_gid=node.task_gid,
+                name=node.name,
+                order_path=None,
+                idempotency_key=idem_key,
+                order_preview=order_preview,
+                request_text=human_result.request_text if human_result else None,
+                reminded_gids=tuple(reminded),
+                counts=counts,
+                warnings=warnings_t,
+                message="\n".join(messages),
+            )
         if llm_uuid is None:
-            messages.append(language().messages["tick.skip_enqueue_key_in_use"].format(task_gid=node.task_gid))
-        else:
-            messages.append(f"enqueued gid={node.task_gid} llm_uuid={llm_uuid} key={idem_key}")
+            return TickResult(
+                status="noop",
+                task_gid=node.task_gid,
+                name=node.name,
+                order_path=None,
+                idempotency_key=idem_key,
+                order_preview=order_preview,
+                request_text=human_result.request_text if human_result else None,
+                reminded_gids=tuple(reminded),
+                counts=counts,
+                warnings=warnings_t,
+                message="\n".join(messages),
+            )
+        messages.append(f"enqueued gid={node.task_gid} llm_uuid={llm_uuid} key={idem_key}")
         return TickResult(
             status="enqueued",
             task_gid=node.task_gid,
