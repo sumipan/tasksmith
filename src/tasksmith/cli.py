@@ -1156,7 +1156,7 @@ def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str,
             print(json.dumps(payload, ensure_ascii=False, indent=2))
         else:
             print(f"{rr.status}: {rr.reason} (gid={rr.task_gid})")
-        return 0
+        return 1 if rr.failed else 0
 
     if command == "request-human":
         hr = request_human(
