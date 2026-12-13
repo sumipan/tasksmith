@@ -13,6 +13,8 @@ _PYTHON_M_RE = re.compile(r"python3?\s+-m\s+tasksmith\s+")
 _QUOTED_TASKSMITH_RE = re.compile(r"(['`])tasksmith\s+")
 _WORD_RE = re.compile(r"^[a-z][a-z0-9-]*$")
 _STOP_RE = re.compile(r"^<|^[{]|^[A-Z][A-Z0-9_]*$|^\d")
+_QUOTE_CHARS = "'`\""
+_SLASH_ALT_RE = re.compile(r"\s*/\s*`([^`]*)`")
 
 
 def _parse_command_tokens(fragment: str) -> tuple[str, ...]:
@@ -21,7 +23,7 @@ def _parse_command_tokens(fragment: str) -> tuple[str, ...]:
     i = 0
     while i < len(tokens):
         tok = tokens[i]
-        if tok.startswith("--"):
+        if tok.startswith(("--", "[--")):
             i += 2
             continue
         if _STOP_RE.match(tok):
@@ -38,10 +40,15 @@ def _fragments_from_line(line: str) -> list[str]:
     fragments: list[str] = []
     for match in _PYTHON_M_RE.finditer(line):
         tail = line[match.end() :]
-        for part in tail.split(" / "):
+        end = next((i for i, ch in enumerate(tail) if ch in _QUOTE_CHARS), len(tail))
+        for part in tail[:end].split(" / "):
             part = part.strip()
             if part:
                 fragments.append(part)
+        rest = tail[end + 1 :]
+        while alt := _SLASH_ALT_RE.match(rest):
+            fragments.append(alt.group(1).strip())
+            rest = rest[alt.end() :]
     for match in _QUOTED_TASKSMITH_RE.finditer(line):
         quote = match.group(1)
         rest = line[match.end() :]
@@ -122,6 +129,10 @@ def test_unregistered_mentions_are_reported() -> None:
         ),
         (
             "- `python -m tasksmith done <task_gid> / cancel <task_gid> / frobnicate <task_gid>`."
+        ),
+        (
+            "- `python -m tasksmith done <task_gid>` / `cancel <task_gid>` / `frobnicate <task_gid>`"
+            " — Lifecycle transitions (`--note` on done/cancel)."
         ),
         (
             "  hint: run 'tasksmith external frobnicate' to try."
