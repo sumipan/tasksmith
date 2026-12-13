@@ -49,6 +49,23 @@ def test_validate_pack_reports_missing_key_and_unknown_placeholder() -> None:
     assert validate_pack(EN) == []
 
 
+def test_set_language_accepts_pack_with_key_absent_from_en() -> None:
+    """Refs: #9833 AC2 — host packs may carry keys not present in the built-in EN pack."""
+    set_language(None)
+    extra_key = "host.retired_message"
+    assert extra_key not in EN.messages
+
+    extended_messages = dict(EN.messages)
+    extended_messages[extra_key] = "retired host-only string"
+    extended = replace(EN, messages=extended_messages)
+
+    set_language(extended)
+    assert language() is extended
+
+    set_language(None)
+    assert language() is EN
+
+
 def test_set_language_rejects_invalid_pack_and_keeps_previous() -> None:
     """Refs: #8675 AC2."""
     set_language(None)

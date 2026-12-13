@@ -50,21 +50,6 @@ _MESSAGES = {
     "digest.title": '[tasksmith daily digest] {date}',
     "drift.notes_changed_by_non_ai": 'Body updated by non-AI: {name}',
     "elaborate.audit_detail": 'elaborate: filled executor / deliverables / procedure / acceptance',
-    "elaborate.comment_ready": (
-        'elaborate: LLM fill-in → READY\n'
-        '\n'
-        'PIPELINE_STATUS: READY\n'
-        'ACTOR: tasksmith-elaborate\n'
-        'EXECUTION_ID: {exec_id}'
-    ),
-    "elaborate.comment_review": (
-        'elaborate: verify failed; staying REVIEW\n'
-        '{listing}\n'
-        '\n'
-        'PIPELINE_STATUS: REVIEW\n'
-        'ACTOR: tasksmith-elaborate\n'
-        'EXECUTION_ID: {exec_id}'
-    ),
     "events.elaborate.summary": 'Filled in design and set READY (executor: {executor})',
     "events.finish_node.done_summary": (
         'Executed with {executor_name} and completed. Outcome: {outcome} / AC done: {acs}'
