@@ -10,7 +10,7 @@ import re
 import time
 from collections import defaultdict
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -20,6 +20,7 @@ from ghdag.core.vocabulary import QUEUE_FILE_RE
 from ghdag.pipeline import read_result
 
 from tasksmith.body import (
+    FORMAT_VERSION,
     is_controlled_notes,
     parse_meta_field,
     parse_sections,
@@ -379,44 +380,45 @@ def _startable(node: ReconcileNode, *, now_dt: datetime, messages: list[str]) ->
     return False
 
 
+def _held_format_invalid_message(task_gid: str) -> str:
+    detail = language().violations["design_doc.format_invalid.detail"].format(current=FORMAT_VERSION)
+    return f"held gid={task_gid}: [design_doc.format_invalid] {detail}"
+
+
 def _design_doc_gate(
-    task_gid: str,
+    node: ReconcileNode,
     *,
-    body: str | None = None,
-    actor: str,
-    dry_run: bool = False,
-) -> list[Any]:
-    """Deterministic gate when selecting READY. With violations, move to REVIEW and return the violations.
-
-    A body of an old version is aligned to ``tasksmith/v1`` by the store when it
-    reads it, so it is not upgraded here; with violations it falls to REVIEW.
-
-    If ``body`` is a str it is evaluated as the body already fetched by reconcile and
-    ``get_task`` is not called. If None, it is fetched with ``get_task`` as before.
-    """
-    if body is None:
-        task = task_store().get_task(task_gid)
-        body = task.get("body")
+    dry_run: bool,
+    messages: list[str],
+    actor: str = "tasksmith-tick",
+) -> bool:
+    """Return whether a READY node may proceed. On violations, move to REVIEW when not dry-run."""
+    body = node.body
     if not isinstance(body, str):
-        return []
+        messages.append(_held_format_invalid_message(node.task_gid))
+        return False
     sections = parse_sections(body)
     if sections is None:
-        return []
-    violations = check_design_doc(sections, body=body)
+        messages.append(_held_format_invalid_message(node.task_gid))
+        return False
+    is_subtask = node.parent_gid is not None
+    violations = check_design_doc(sections, body=body, is_subtask=is_subtask)
     if not violations:
-        return []
-
+        return True
     listing = format_violations_comment(violations)
     detail = language().messages["control_plane.gate_violation"].format(listing=listing)
     if not dry_run:
         transition_task(
-            task_gid,
+            node.task_gid,
             state=PipelineState.REVIEW,
             actor=actor,
-            execution_id=_execution_id("design-gate", task_gid),
+            execution_id=_execution_id("design-gate", node.task_gid),
             detail=detail,
         )
-    return list(violations)
+    messages.append(
+        f"design_doc_gate: {node.task_gid} → REVIEW ({len(violations)} violations)"
+    )
+    return False
 
 
 def _meta_int(sections: dict[str, str], key: str, *, default: int = 0) -> int:
@@ -465,16 +467,7 @@ def _run_external_probes(
     waiting = [n for n in result.waiting_external if n.flow_type == "dag"]
     gated: list[ReconcileNode] = []
     for node in waiting:
-        violations = _design_doc_gate(
-            node.task_gid,
-            body=node.body,
-            actor="tasksmith-tick",
-            dry_run=dry_run,
-        )
-        if violations:
-            messages.append(
-                f"design_doc_gate: {node.task_gid} → REVIEW ({len(violations)} violations)"
-            )
+        if not _design_doc_gate(node, dry_run=dry_run, messages=messages):
             continue
         gated.append(node)
 
@@ -854,6 +847,12 @@ def section_counts(assignments: Sequence[SectionAssignment]) -> dict[str, int]:
     return counts
 
 
+def _notes_for_assign(result: ReconcileResult, node: ReconcileNode) -> str:
+    if node.task_gid in result.section_notes:
+        return result.section_notes[node.task_gid]
+    return node.body if isinstance(node.body, str) else ""
+
+
 def _assign_sections_step(
     result: ReconcileResult,
     *,
@@ -861,12 +860,13 @@ def _assign_sections_step(
     dry_run: bool,
     now: datetime | None,
     counts: dict[str, int],
-) -> list[str]:
-    """For tick: call assign_sections and return the counts and the messages lines."""
+) -> tuple[ReconcileResult, list[str]]:
+    """Assign lanes before the READY gate; refresh bodies on ``ready`` / ``adoptable_reopens``."""
     config = _load_sections_config()
     if config is None:
-        return ["assign_sections skipped: sections config missing"]
+        return result, ["assign_sections skipped: sections config missing"]
     messages: list[str] = []
+    now_iso = (now or datetime.now(_tz())).astimezone(_tz()).isoformat(timespec="seconds")
     assignments = assign_sections(
         result,
         config=config,
@@ -888,7 +888,64 @@ def _assign_sections_step(
         f"{'dry-run ' if dry_run else ''}assign_sections: sectioned={sectioned}"
         f" unresolved={by_outcome['unresolved']} skipped={by_outcome['skipped']}"
     )
-    return messages
+
+    body_by_gid: dict[str, str] = {}
+    for a in assignments:
+        node = next(
+            (n for n in result.unsectioned if n.task_gid == a.task_gid),
+            None,
+        )
+        if node is None:
+            continue
+        notes = _notes_for_assign(result, node)
+        if not notes and not dry_run:
+            task = task_store().get_task(a.task_gid)
+            notes = task.get("body") if isinstance(task.get("body"), str) else ""
+        if a.section_id and notes:
+            body_by_gid[a.task_gid] = update_meta_field(notes, "section", a.section_id, create=True)
+        elif a.outcome == "unresolved" and notes:
+            body_by_gid[a.task_gid] = update_meta_field(
+                notes, _SECTION_UNRESOLVED_KEY, now_iso, create=True
+            )
+        elif not dry_run:
+            task = task_store().get_task(a.task_gid)
+            notes = task.get("body") if isinstance(task.get("body"), str) else ""
+            if isinstance(notes, str) and notes:
+                body_by_gid[a.task_gid] = notes
+
+    def _refresh(nodes: list[ReconcileNode]) -> list[ReconcileNode]:
+        out: list[ReconcileNode] = []
+        for n in nodes:
+            if n.task_gid in body_by_gid:
+                out.append(replace(n, body=body_by_gid[n.task_gid]))
+            else:
+                out.append(n)
+        return out
+
+    held_gids: set[str] = set()
+    if max_section > 0:
+        defer_gids = {n.task_gid for n in result.ready} | {
+            n.task_gid for n in result.adoptable_reopens
+        }
+        unsectioned_parents = {n.task_gid for n in result.unsectioned if n.parent_gid is None}
+        assign_by_gid = {a.task_gid: a for a in assignments}
+        for gid in unsectioned_parents:
+            if gid not in defer_gids:
+                continue
+            rec = assign_by_gid.get(gid)
+            if rec is not None and rec.section_id:
+                continue
+            if rec is not None and rec.outcome == "unresolved":
+                continue
+            held_gids.add(gid)
+            messages.append(f"held gid={gid}: section not decided in this tick")
+
+    ready = [n for n in _refresh(result.ready) if n.task_gid not in held_gids]
+    adoptable_reopens = [
+        n for n in _refresh(result.adoptable_reopens) if n.task_gid not in held_gids
+    ]
+    new_result = replace(result, ready=ready, adoptable_reopens=adoptable_reopens)
+    return new_result, messages
 
 def tick(
     project_gid: str | None = None,
@@ -1029,6 +1086,16 @@ def _tick_body(
         counts["unsectioned"] = len(result.unsectioned)
         messages.append(language().messages["tick.unsectioned_count"].format(count=len(result.unsectioned)))
 
+    if max_section > 0 and result.unsectioned:
+        result, assign_msgs = _assign_sections_step(
+            result,
+            max_section=max_section,
+            dry_run=dry_run,
+            now=now_dt,
+            counts=counts,
+        )
+        messages.extend(assign_msgs)
+
     # adopt nodes a human set back to completed / not completed in the store into state (parent completion is picked up on the next tick)
     adopt = adopt_completions(
         result, max_adopt=max_adopt, dry_run=dry_run
@@ -1080,16 +1147,7 @@ def _tick_body(
     # use the body already fetched by reconcile.
     gated_ready: list[ReconcileNode] = []
     for node in result.ready:
-        violations = _design_doc_gate(
-            node.task_gid,
-            body=node.body,
-            actor="tasksmith-tick",
-            dry_run=dry_run,
-        )
-        if violations:
-            messages.append(
-                f"design_doc_gate: {node.task_gid} → REVIEW ({len(violations)} violations)"
-            )
+        if not _design_doc_gate(node, dry_run=dry_run, messages=messages):
             continue
         if not _startable(node, now_dt=now_dt, messages=messages):
             continue
@@ -1105,18 +1163,6 @@ def _tick_body(
         messages=messages,
         counts=counts,
     )
-
-    # right after design_doc_gate, before request_review: fill in the body section: and move lanes
-    if max_section > 0 and result.unsectioned:
-        messages.extend(
-            _assign_sections_step(
-                result,
-                max_section=max_section,
-                dry_run=dry_run,
-                now=now_dt,
-                counts=counts,
-            )
-        )
 
     review_after_elaborate = list(result.review)
     if in_quiet:
@@ -1251,7 +1297,16 @@ def _tick_body(
             )
 
         if sections is None or resolved is None:
-            raise ValueError("Cannot interpret the AI node body")
+            messages.append(_held_format_invalid_message(node.task_gid))
+            return TickResult(
+                status="noop",
+                task_gid=node.task_gid,
+                name=node.name,
+                reminded_gids=tuple(reminded),
+                counts=counts,
+                warnings=warnings_t,
+                message="\n".join(messages),
+            )
         run_kind, run_name, binding = resolved
         run_ex = binding.executor
         generation = _next_generation(node.task_gid, run_ex)

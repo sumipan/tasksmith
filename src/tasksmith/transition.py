@@ -170,7 +170,9 @@ def _apply_task_transition(
 
     gate_detail = detail
     if target_state == PipelineState.READY:
-        violations = check_design_doc(sections, body=body)
+        parent = current.get("parent")
+        is_subtask = isinstance(parent, dict) and bool(parent.get("gid"))
+        violations = check_design_doc(sections, body=body, is_subtask=is_subtask)
         if violations:
             target_state = PipelineState.REVIEW
             listing = format_violations_comment(violations)

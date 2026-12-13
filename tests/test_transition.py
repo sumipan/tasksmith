@@ -5,10 +5,17 @@ from __future__ import annotations
 import pytest
 
 from tasksmith import LocalTaskStore
-from tasksmith.body import build_controlled_notes, parse_sections, serialize_sections
+from tasksmith.body import (
+    build_controlled_notes,
+    parse_meta_field,
+    parse_sections,
+    serialize_sections,
+    update_meta_field,
+)
 from tasksmith.execution import set_executor
 from tasksmith.model import OwnerType, PipelineState
 from tasksmith.runtime import set_task_store
+from tasksmith.sections import sections_config_from_mapping
 from tasksmith.settings import Settings, set_settings
 from tasksmith.transition import (
     finish_running_task,
@@ -182,3 +189,69 @@ def test_transition_task_keeps_current_transitions(
     assert got == to_state
     secs = parse_sections(store.get_task(gid)["body"])
     assert secs and f"state: {to_state.value}" in secs["control"]
+
+
+def _section_settings(tmp_path) -> tuple:
+    cfg, violations = sections_config_from_mapping(
+        {
+            "version": 1,
+            "sections": [
+                {"id": "inbox", "name": "Inbox", "default": True},
+                {"id": "docs", "name": "Docs", "keywords": ["manual"]},
+            ],
+        }
+    )
+    assert cfg is not None and not violations
+    return Settings(
+        state_dir=tmp_path / "state",
+        project_id=None,
+        executor_exists=lambda name: name == "demo",
+        sections=cfg,
+    )
+
+
+def test_transition_ready_stays_review_for_unknown_section(orchestration_env, tmp_path) -> None:
+    """Refs: #9832 AC3."""
+    store = orchestration_env
+    set_settings(_section_settings(tmp_path))
+    body = build_controlled_notes(
+        objective="Ship it",
+        owner=OwnerType.HUMAN,
+        state=PipelineState.REVIEW,
+        flow="dag",
+        acceptance=["The report is saved at docs/report.md"],
+    )
+    body = update_meta_field(body, "section", "nowhere", create=True)
+    gid = store.create_task("Gate", body=body)
+    assert transition_task(gid, state=PipelineState.READY, actor="test", execution_id="e1") == (
+        PipelineState.REVIEW
+    )
+
+
+def test_transition_ready_allows_human_subtask_without_section(orchestration_env, tmp_path) -> None:
+    """Refs: #9832 AC4."""
+    store = orchestration_env
+    set_settings(_section_settings(tmp_path))
+    parent_body = build_controlled_notes(
+        objective="Parent",
+        owner=OwnerType.HUMAN,
+        state=PipelineState.READY,
+        flow="dag",
+        acceptance=["Save output to docs/parent.md"],
+    )
+    parent_body = update_meta_field(parent_body, "section", "docs", create=True)
+    parent_gid = store.create_task("Parent", body=parent_body)
+    sub_body = build_controlled_notes(
+        objective="Sub work",
+        owner=OwnerType.HUMAN,
+        state=PipelineState.REVIEW,
+        flow="dag",
+        acceptance=["Save output to docs/sub.md"],
+    )
+    sub_gid = store.create_subtask(parent_gid, "Sub", body=sub_body)
+    assert transition_task(sub_gid, state=PipelineState.READY, actor="test", execution_id="e1") == (
+        PipelineState.READY
+    )
+    secs = parse_sections(store.get_task(sub_gid)["body"])
+    assert secs is not None
+    assert parse_meta_field(secs, "section") is None

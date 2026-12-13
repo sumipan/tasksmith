@@ -35,7 +35,6 @@ from tasksmith.reconcile import (
     _body_depends_on,
     _body_meta,
     _index_all_tasks,
-    _load_sections_config,
     _project_gid,
 )
 from tasksmith.runtime import human_channel, human_channel_installed, task_store
@@ -433,12 +432,12 @@ def build_review_request_reasons(
     *,
     body: str,
     stories: list[dict[str, Any]] | None = None,
-    sections_config: Any = None,
+    is_subtask: bool = False,
 ) -> list[str]:
     """Bullet list of REVIEW reasons (deterministic): violations -> judgments -> drift detail."""
     violations = check_design_doc(
         sections, body=body,
-        sections_config=sections_config,
+        is_subtask=is_subtask,
     )
     if violations:
         def _violation_label(v: Any) -> str:
@@ -450,6 +449,7 @@ def build_review_request_reasons(
         reasons = [_violation_label(v) for v in violations]
         # for section_missing, add the lane list
         if any(v.rule_id == "design_doc.section_missing" for v in violations):
+            sections_config = settings().sections
             if sections_config is not None:
                 names = sections_config.non_default_section_names()
                 if names:
@@ -538,10 +538,11 @@ def request_review(
         )
 
     stories = task_store().get_task_stories(task_gid)
-    _req_sections_cfg = _load_sections_config()
+    parent = task.get("parent")
+    is_subtask = isinstance(parent, dict) and bool(parent.get("gid"))
     reasons = build_review_request_reasons(
         sections, body=body, stories=stories,
-        sections_config=_req_sections_cfg,
+        is_subtask=is_subtask,
     )
     task_name = str(task.get("name") or task_gid)
     asana_permalink = task.get("permalink_url") if isinstance(task.get("permalink_url"), str) else None
@@ -1223,8 +1224,10 @@ def record_human_reply(
         filled_sections = parse_sections(filled_notes)
         assert filled_sections is not None
 
+        parent = task.get("parent")
+        is_subtask = isinstance(parent, dict) and bool(parent.get("gid"))
         design_violations = check_design_doc(
-            filled_sections, body=filled_notes
+            filled_sections, body=filled_notes, is_subtask=is_subtask
         )
         if dry_run:
             target = (
