@@ -140,11 +140,11 @@ class Executor(Protocol):
         """Start work or report the key as already used.
 
         Return a job identifier string on success, or ``None`` when the
-        ``idempotency_key`` is already used. Custom executors must arrange for
-        ``finish_node`` to run with a result file that includes a
-        ``PIPELINE_STATUS: DONE`` or ``PIPELINE_STATUS: BLOCKED`` line (a
-        tasksmith convention read by ``finish_node``, not a ghdag requirement)
-        when the job completes.
+        ``idempotency_key`` is already used. Executors on ghdag should pass the
+        LLM job result path into ``finish_node``; tasksmith reads job outcome
+        and body via ``read_result``. Executors not on ghdag pass a file they
+        wrote and include ``PIPELINE_STATUS: DONE`` or ``PIPELINE_STATUS:
+        BLOCKED`` lines (a tasksmith convention, not a ghdag requirement).
         """
 
     def failure(self, idempotency_key: str) -> str | None:

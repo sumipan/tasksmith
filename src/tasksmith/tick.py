@@ -16,6 +16,9 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from ghdag.core.vocabulary import QUEUE_FILE_RE
+from ghdag.pipeline import read_result
+
 from tasksmith.body import (
     is_controlled_notes,
     parse_meta_field,
@@ -1365,6 +1368,30 @@ def _tick_body(
         message=language().messages["tick.noop_no_ready"],
     )
 
+
+def _read_run_body(result_path: Path) -> tuple[str, str | None]:
+    match = QUEUE_FILE_RE.match(result_path.name)
+    if match is None or match.group(3) != "result":
+        try:
+            return result_path.read_text(encoding="utf-8"), None
+        except OSError as exc:
+            raise ValueError(
+                language().messages["finish_node.result_unreadable"].format(error=exc)
+            ) from exc
+
+    uuid = match.group(4)
+    jobs_dir = result_path.parent
+    done_dir = jobs_dir / "done"
+    task_result = read_result(done_dir, jobs_dir, uuid)
+    if task_result is None:
+        raise ValueError("LLM job completion marker missing")
+
+    if task_result.outcome != "success":
+        return "", f"LLM job {task_result.outcome}: {task_result.done}"
+
+    return task_result.body, None
+
+
 def _parse_run_markers(text: str) -> tuple[str | None, list[str], list[int]]:
     status: str | None = None
     for m in _PIPELINE_STATUS_RE.finditer(text or ""):
@@ -1440,6 +1467,7 @@ class FinishNodeResult:
     status: str  # DONE | BLOCKED | REVIEW
     reason: str
     task_gid: str
+    failed: bool = False
 
 
 def finish_node(
@@ -1474,19 +1502,21 @@ def finish_node(
         raise ValueError(
             language().messages["finish_node.result_missing"].format(result_path=result_path)
         )
-    try:
-        result_path.read_text(encoding="utf-8")
-    except OSError as exc:
-        raise ValueError(
-            language().messages["finish_node.result_unreadable"].format(error=exc)
-        ) from exc
 
     if dry_run:
+        try:
+            result_path.read_text(encoding="utf-8")
+        except OSError as exc:
+            raise ValueError(
+                language().messages["finish_node.result_unreadable"].format(error=exc)
+            ) from exc
         return FinishNodeResult(
             status="RUNNING",
             reason="dry-run: result not taken in",
             task_gid=task_gid,
         )
+
+    stdout, llm_failure = _read_run_body(result_path)
 
     def _emit_finish(
         state: PipelineState,
@@ -1519,7 +1549,19 @@ def finish_node(
 
     try:
         executor_name = parse_meta_field(sections, "executor")
-        stdout = result_path.read_text(encoding="utf-8")
+        if llm_failure is not None:
+            transition_task(
+                task_gid,
+                state=PipelineState.BLOCKED,
+                actor="tasksmith-finish-node",
+                execution_id=exec_id,
+                detail=llm_failure,
+            )
+            _emit_finish(PipelineState.BLOCKED, llm_failure, executor_name=executor_name)
+            return FinishNodeResult(
+                status="BLOCKED", reason=llm_failure, task_gid=task_gid, failed=True
+            )
+
         status, notes, ac_indices = _parse_run_markers(stdout)
         if status is None:
             reason = language().messages["finish_node.marker_missing"]
@@ -1531,7 +1573,9 @@ def finish_node(
                 detail=reason,
             )
             _emit_finish(PipelineState.BLOCKED, reason, executor_name=executor_name)
-            return FinishNodeResult(status="BLOCKED", reason=reason, task_gid=task_gid)
+            return FinishNodeResult(
+                status="BLOCKED", reason=reason, task_gid=task_gid, failed=True
+            )
 
         current_digest = _control_meta_digest(sections)
         meta_conflict = current_digest != meta_digest
@@ -1604,9 +1648,13 @@ def finish_node(
                 status="BLOCKED",
                 reason=language().messages["finish_node.exception_transition_failed"].format(error=exc, inner=inner),
                 task_gid=task_gid,
+                failed=True,
             )
-        _emit_finish(PipelineState.BLOCKED, language().messages["finish_node.exception"].format(error=exc))
-        return FinishNodeResult(status="BLOCKED", reason=language().messages["finish_node.exception"].format(error=exc), task_gid=task_gid)
+        exc_reason = language().messages["finish_node.exception"].format(error=exc)
+        _emit_finish(PipelineState.BLOCKED, exc_reason)
+        return FinishNodeResult(
+            status="BLOCKED", reason=exc_reason, task_gid=task_gid, failed=True
+        )
 
 
 @dataclass(frozen=True)
