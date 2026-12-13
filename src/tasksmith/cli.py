@@ -153,7 +153,7 @@ def _executor_kind_rows() -> list[dict]:
 
     rows: list[dict] = [{"kind": "skill", "names": None}]
     kinds = settings().executor_kinds
-    for kind in sorted(k for k in kinds if k != "skill"):
+    for kind in sorted(kinds):
         entry = kinds[kind]
         if entry.names is not None:
             rows.append({"kind": kind, "names": list(entry.names())})

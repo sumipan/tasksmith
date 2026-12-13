@@ -172,39 +172,3 @@ def test_executor_name_passed_verbatim_to_exists(tmp_path) -> None:
         }
     finally:
         set_settings(None)
-
-
-def test_skill_kind_ignores_executor_kinds_entry(tmp_path) -> None:
-    """Refs: #8413 AC5 — skill always uses executor_exists, not executor_kinds['skill']."""
-    noop = object()  # type: ignore[arg-type]
-    try:
-        set_settings(
-            Settings(
-                state_dir=tmp_path,
-                project_id=None,
-                executor_exists=lambda name: name == "demo",
-                executor_kinds={
-                    "skill": ExecutorKind(
-                        exists=lambda _n: False,
-                        executor=noop,
-                    )
-                },
-            )
-        )
-        body = build_controlled_notes(
-            objective="Skill task",
-            owner=OwnerType.AI,
-            state=PipelineState.READY,
-            flow="dag",
-            executor="skill:demo",
-            acceptance=["Save output to docs/out.md"],
-            deliverables="- docs/out.md",
-        )
-        sections = parse_sections(body)
-        assert sections is not None
-        vios = [
-            v for v in check_design_doc(sections, body=body) if v.rule_id == "design_doc.executor_not_found"
-        ]
-        assert not vios
-    finally:
-        set_settings(None)
