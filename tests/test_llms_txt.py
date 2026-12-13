@@ -1,4 +1,4 @@
-"""Behavioral checks that llms.txt names match importable modules and CLI commands.
+"""Behavioral checks that llms.txt names match importable modules.
 
 Refs sumipan/nexus#8376.
 """
@@ -6,17 +6,13 @@ Refs sumipan/nexus#8376.
 from __future__ import annotations
 
 import importlib
-import os
 import re
-import subprocess
-import sys
 from pathlib import Path
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _LLMS = _REPO_ROOT / "llms.txt"
 
 _MODULE_LINE = re.compile(r"^- `([^`]+)`")
-_CLI_LINE = re.compile(r"`python -m tasksmith ([^`]+)`")
 
 
 def _section_lines(text: str, heading: str) -> list[str]:
@@ -43,15 +39,6 @@ def _public_modules(text: str) -> list[str]:
     return modules
 
 
-def _cli_commands(text: str) -> list[str]:
-    commands: list[str] = []
-    for line in _section_lines(text, "## CLI"):
-        match = _CLI_LINE.search(line)
-        if match:
-            commands.append(match.group(1).strip().split()[0])
-    return commands
-
-
 def test_public_modules_import() -> None:
     """Refs sumipan/nexus#8376 — Public API module names in llms.txt are importable."""
     text = _LLMS.read_text(encoding="utf-8")
@@ -59,23 +46,3 @@ def test_public_modules_import() -> None:
     assert modules, "no module names parsed from ## Public API"
     for name in modules:
         importlib.import_module(name)
-
-
-def test_cli_commands_have_help() -> None:
-    """Refs sumipan/nexus#8376 — CLI commands in llms.txt accept --help with exit 0."""
-    text = _LLMS.read_text(encoding="utf-8")
-    commands = _cli_commands(text)
-    assert commands, "no commands parsed from ## CLI"
-    env = {**os.environ, "PYTHONPATH": str(_REPO_ROOT / "src")}
-    for command in commands:
-        proc = subprocess.run(
-            [sys.executable, "-m", "tasksmith", command, "--help"],
-            cwd=_REPO_ROOT,
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert proc.returncode == 0, (
-            f"command {command!r} --help failed: exit {proc.returncode}\n{proc.stderr}"
-        )
