@@ -1368,6 +1368,7 @@ def _tick_body(
         message=language().messages["tick.noop_no_ready"],
     )
 
+
 def _read_run_body(result_path: Path) -> tuple[str, str | None]:
     match = QUEUE_FILE_RE.match(result_path.name)
     if match is None or match.group(3) != "result":
