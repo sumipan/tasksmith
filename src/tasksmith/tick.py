@@ -1367,6 +1367,7 @@ def _tick_body(
                 execution_id=_execution_id("tick", node.task_gid),
                 detail=blocked_unused_key_detail,
             )
+            messages.append(f"blocked gid={node.task_gid}: {blocked_unused_key_detail}")
             return TickResult(
                 status="noop",
                 task_gid=node.task_gid,

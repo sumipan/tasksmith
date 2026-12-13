@@ -548,6 +548,7 @@ def test_tick_blocks_ai_node_when_submit_returns_none_and_key_is_unused(
     idem = f"tasksmith:run:{gid}:0"
     stories = store.get_task_stories(gid)
     assert any(idem in (s.get("text") or "") for s in stories)
+    assert idem in result.message
 
 
 def test_tick_keeps_ai_node_running_when_submit_returns_none_and_key_is_used(
