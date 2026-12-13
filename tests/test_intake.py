@@ -473,7 +473,6 @@ def test_intake_creates_subtask_and_dependency_gates_ready(tmp_path) -> None:
     from tasksmith.ops import done as ops_done
 
     ops_done(dep_a)
-    transition_task(task_gid, state=PipelineState.READY, actor="t", execution_id="t2")
     after = reconcile("p")
     assert any(n.task_gid == task_gid for n in after.ready)
     assert any(r["gid"] == child_gid for r in list_tasks(project_id="p"))

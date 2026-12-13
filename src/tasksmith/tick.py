@@ -52,7 +52,7 @@ from tasksmith.reconcile import (
 )
 from tasksmith.runtime import task_store
 from tasksmith.settings import settings
-from tasksmith.transition import transition_task
+from tasksmith.transition import finish_running_task, transition_task
 
 __all__ = [
     "AdoptResult",
@@ -1066,7 +1066,7 @@ def _tick_body(
         if dry_run:
             messages.append(f"dry-run completable_parent: gid={node.task_gid} name={node.name!r}")
             continue
-        transition_task(
+        finish_running_task(
             node.task_gid,
             state=PipelineState.DONE,
             actor="tasksmith-tick",
@@ -1550,7 +1550,7 @@ def finish_node(
     try:
         executor_name = parse_meta_field(sections, "executor")
         if llm_failure is not None:
-            transition_task(
+            finish_running_task(
                 task_gid,
                 state=PipelineState.BLOCKED,
                 actor="tasksmith-finish-node",
@@ -1565,7 +1565,7 @@ def finish_node(
         status, notes, ac_indices = _parse_run_markers(stdout)
         if status is None:
             reason = language().messages["finish_node.marker_missing"]
-            transition_task(
+            finish_running_task(
                 task_gid,
                 state=PipelineState.BLOCKED,
                 actor="tasksmith-finish-node",
@@ -1581,7 +1581,7 @@ def finish_node(
         meta_conflict = current_digest != meta_digest
         if meta_conflict:
             reason = "control metadata changed during run"
-            transition_task(
+            finish_running_task(
                 task_gid,
                 state=PipelineState.REVIEW,
                 actor="tasksmith-finish-node",
@@ -1619,7 +1619,7 @@ def finish_node(
 
         target = PipelineState.DONE if status == "DONE" else PipelineState.BLOCKED
         reason = "LLM marker BLOCKED" if status == "BLOCKED" else f"finish-node → {target.value}"
-        transition_task(
+        finish_running_task(
             task_gid,
             state=target,
             actor="tasksmith-finish-node",
@@ -1636,7 +1636,7 @@ def finish_node(
         return FinishNodeResult(status=target.value, reason=reason, task_gid=task_gid)
     except Exception as exc:  # noqa: BLE001
         try:
-            transition_task(
+            finish_running_task(
                 task_gid,
                 state=PipelineState.BLOCKED,
                 actor="tasksmith-finish-node",

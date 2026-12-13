@@ -10,7 +10,12 @@ from tasksmith.execution import set_executor
 from tasksmith.model import OwnerType, PipelineState
 from tasksmith.runtime import set_task_store
 from tasksmith.settings import Settings, set_settings
-from tasksmith.transition import parse_pipeline_status, pipeline_status_comment, transition_task
+from tasksmith.transition import (
+    finish_running_task,
+    parse_pipeline_status,
+    pipeline_status_comment,
+    transition_task,
+)
 
 
 @pytest.fixture
@@ -55,7 +60,7 @@ def test_transition_running_and_done_round_trip(orchestration_env) -> None:
     stories = store.get_task_stories(gid)
     assert any("PIPELINE_STATUS: RUNNING" in s.get("text", "") for s in stories)
 
-    transition_task(gid, state=PipelineState.DONE, actor="test", execution_id="e2")
+    finish_running_task(gid, state=PipelineState.DONE, actor="test", execution_id="e2")
     assert store.get_task(gid)["completed"] is True
 
 
@@ -93,3 +98,87 @@ def test_pipeline_status_comment_round_trips_when_detail_has_marker_line() -> No
     assert mark is not None
     assert mark.state == PipelineState.REVIEW
     assert mark.detail == "log\nPIPELINE_STATUS: DONE"
+
+
+def test_transition_task_rejects_running_to_done(orchestration_env) -> None:
+    """Refs: #9813 AC1."""
+    store = orchestration_env
+    body = build_controlled_notes(
+        objective="Ship it",
+        owner=OwnerType.HUMAN,
+        state=PipelineState.RUNNING,
+        flow="dag",
+        acceptance=["The report is saved at docs/report.md"],
+    )
+    gid = store.create_task("Running", body=body)
+    stories_before = len(store.get_task_stories(gid))
+
+    with pytest.raises(ValueError, match=r"RUNNING -> DONE"):
+        transition_task(gid, state=PipelineState.DONE, actor="test", execution_id="e1")
+
+    task = store.get_task(gid)
+    secs = parse_sections(task["body"])
+    assert secs and "state: RUNNING" in secs["control"]
+    assert task["completed"] is False
+    assert len(store.get_task_stories(gid)) == stories_before
+
+
+def test_transition_task_rejects_normalized(orchestration_env) -> None:
+    """Refs: #9813 AC4."""
+    store = orchestration_env
+    body = build_controlled_notes(
+        objective="Ship it",
+        owner=OwnerType.HUMAN,
+        state=PipelineState.READY,
+        flow="dag",
+        acceptance=["The report is saved at docs/report.md"],
+    )
+    gid = store.create_task("Ready", body=body)
+
+    with pytest.raises(ValueError, match=r"READY -> NORMALIZED"):
+        transition_task(gid, state=PipelineState.NORMALIZED, actor="test", execution_id="e1")
+
+
+@pytest.mark.parametrize(
+    ("from_state", "to_state"),
+    [
+        (PipelineState.READY, PipelineState.RUNNING),
+        (PipelineState.READY, PipelineState.WAITING_HUMAN),
+        (PipelineState.READY, PipelineState.REVIEW),
+        (PipelineState.READY, PipelineState.DONE),
+        (PipelineState.READY, PipelineState.BLOCKED),
+        (PipelineState.RUNNING, PipelineState.REVIEW),
+        (PipelineState.RUNNING, PipelineState.BLOCKED),
+        (PipelineState.WAITING_HUMAN, PipelineState.READY),
+        (PipelineState.WAITING_HUMAN, PipelineState.REVIEW),
+        (PipelineState.WAITING_HUMAN, PipelineState.DONE),
+        (PipelineState.WAITING_HUMAN, PipelineState.BLOCKED),
+        (PipelineState.REVIEW, PipelineState.READY),
+        (PipelineState.REVIEW, PipelineState.REVIEW),
+        (PipelineState.REVIEW, PipelineState.DONE),
+        (PipelineState.REVIEW, PipelineState.BLOCKED),
+        (PipelineState.BLOCKED, PipelineState.READY),
+        (PipelineState.BLOCKED, PipelineState.DONE),
+        (PipelineState.BLOCKED, PipelineState.BLOCKED),
+        (PipelineState.DONE, PipelineState.READY),
+        (PipelineState.DONE, PipelineState.REVIEW),
+    ],
+)
+def test_transition_task_keeps_current_transitions(
+    orchestration_env, from_state: PipelineState, to_state: PipelineState
+) -> None:
+    """Refs: #9813 AC2."""
+    store = orchestration_env
+    body = build_controlled_notes(
+        objective="Ship it",
+        owner=OwnerType.HUMAN,
+        state=from_state,
+        flow="dag",
+        acceptance=["The report is saved at docs/report.md"],
+        deliverables="- docs/report.md",
+    )
+    gid = store.create_task("Node", body=body)
+    got = transition_task(gid, state=to_state, actor="test", execution_id="e1")
+    assert got == to_state
+    secs = parse_sections(store.get_task(gid)["body"])
+    assert secs and f"state: {to_state.value}" in secs["control"]

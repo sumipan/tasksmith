@@ -33,6 +33,46 @@ _log = logging.getLogger(__name__)
 
 _PIPELINE_STATUS_RE = re.compile(r"^PIPELINE_STATUS:(.*)$", re.M)
 
+_TRANSITIONS: dict[PipelineState, frozenset[PipelineState]] = {
+    PipelineState.READY: frozenset(
+        {
+            PipelineState.RUNNING,
+            PipelineState.WAITING_HUMAN,
+            PipelineState.REVIEW,
+            PipelineState.DONE,
+            PipelineState.BLOCKED,
+        }
+    ),
+    PipelineState.RUNNING: frozenset(
+        {PipelineState.REVIEW, PipelineState.BLOCKED}
+    ),
+    PipelineState.WAITING_HUMAN: frozenset(
+        {
+            PipelineState.READY,
+            PipelineState.REVIEW,
+            PipelineState.DONE,
+            PipelineState.BLOCKED,
+        }
+    ),
+    PipelineState.REVIEW: frozenset(
+        {
+            PipelineState.READY,
+            PipelineState.REVIEW,
+            PipelineState.DONE,
+            PipelineState.BLOCKED,
+        }
+    ),
+    PipelineState.BLOCKED: frozenset(
+        {PipelineState.READY, PipelineState.DONE, PipelineState.BLOCKED}
+    ),
+    PipelineState.DONE: frozenset({PipelineState.READY, PipelineState.REVIEW}),
+}
+
+_RUN_END_TRANSITIONS: dict[PipelineState, frozenset[PipelineState]] = {
+    PipelineState.RUNNING: frozenset({PipelineState.DONE}),
+    PipelineState.DONE: frozenset({PipelineState.BLOCKED}),
+}
+
 
 @dataclass(frozen=True)
 class PipelineStatusMark:
@@ -71,22 +111,48 @@ def pipeline_status_comment(
         body += "\n\n"
     return f"{body}PIPELINE_STATUS: {state.value}\nACTOR: {actor}\nEXECUTION_ID: {execution_id}"
 
-def transition_task(
+def _transition_not_allowed(task_gid: str, from_label: str, to_state: PipelineState) -> ValueError:
+    return ValueError(
+        f"task {task_gid}: transition {from_label} -> {to_state.value} is not allowed"
+    )
+
+
+def _parse_current_pipeline_state(
+    task_gid: str, sections: Mapping[str, str], *, requested: PipelineState
+) -> PipelineState:
+    old_state_raw = parse_meta_field(sections, "state")
+    if not old_state_raw:
+        raise ValueError("Control metadata has no state: line.")
+    try:
+        return PipelineState(old_state_raw)
+    except ValueError as exc:
+        raise _transition_not_allowed(task_gid, old_state_raw, requested) from exc
+
+
+def _assert_transition_allowed(
+    task_gid: str,
+    from_state: PipelineState,
+    to_state: PipelineState,
+    *,
+    allow_run_end: bool,
+) -> None:
+    if to_state in _TRANSITIONS.get(from_state, frozenset()):
+        return
+    if allow_run_end and to_state in _RUN_END_TRANSITIONS.get(from_state, frozenset()):
+        return
+    raise _transition_not_allowed(task_gid, from_state.value, to_state)
+
+
+def _apply_task_transition(
     task_gid: str,
     *,
     state: PipelineState,
     actor: str,
     execution_id: str,
     detail: str = "",
+    allow_run_end: bool,
 ) -> PipelineState:
-    """Update the body state: line and the audit comment, in this order (index tags are synced by the store implementation).
-
-    When ``state=READY`` and ``check_design_doc`` reports violations, the task goes to
-    REVIEW instead of READY. Return the state actually written.
-    With ``state=DONE``, ``completed=True`` is set.
-    On a mid-way failure the rest is skipped and an exception is raised (picked up as
-    drift by reconcile).
-    """
+    """Shared body for ``transition_task`` and ``finish_running_task``."""
     target_state = state
     current = task_store().get_task(
         task_gid,
@@ -97,9 +163,10 @@ def transition_task(
     sections = parse_sections(body)
     if sections is None or not is_controlled_notes(body):
         raise ValueError("Task body is not in the fixed Control Plane format.")
-    old_state = parse_meta_field(sections, "state")
-    if not old_state:
-        raise ValueError("Control metadata has no state: line.")
+    current_state = _parse_current_pipeline_state(task_gid, sections, requested=state)
+    _assert_transition_allowed(
+        task_gid, current_state, state, allow_run_end=allow_run_end
+    )
 
     gate_detail = detail
     if target_state == PipelineState.READY:
@@ -133,6 +200,51 @@ def transition_task(
                 task_gid, exc_info=True,
             )
     return target_state
+
+
+def transition_task(
+    task_gid: str,
+    *,
+    state: PipelineState,
+    actor: str,
+    execution_id: str,
+    detail: str = "",
+) -> PipelineState:
+    """Update the body state: line and the audit comment, in this order (index tags are synced by the store implementation).
+
+    When ``state=READY`` and ``check_design_doc`` reports violations, the task goes to
+    REVIEW instead of READY. Return the state actually written.
+    With ``state=DONE``, ``completed=True`` is set.
+    On a mid-way failure the rest is skipped and an exception is raised (picked up as
+    drift by reconcile).
+    """
+    return _apply_task_transition(
+        task_gid,
+        state=state,
+        actor=actor,
+        execution_id=execution_id,
+        detail=detail,
+        allow_run_end=False,
+    )
+
+
+def finish_running_task(
+    task_gid: str,
+    *,
+    state: PipelineState,
+    actor: str,
+    execution_id: str,
+    detail: str = "",
+) -> PipelineState:
+    """Like ``transition_task`` but also allows run-end transitions (RUNNING→DONE, DONE→BLOCKED)."""
+    return _apply_task_transition(
+        task_gid,
+        state=state,
+        actor=actor,
+        execution_id=execution_id,
+        detail=detail,
+        allow_run_end=True,
+    )
 
 
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
