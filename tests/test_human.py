@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
@@ -322,3 +323,48 @@ def test_record_human_reply_engine_failed_keeps_state_and_raises(human_env) -> N
     assert store.get_task(gid)["body"] == before
     assert pending.lookup("1") is not None
     assert len(channel.follow_ups) == 1
+
+
+def test_review_reasons_take_detail_only_from_marker_lines() -> None:
+    """Refs: #9810 AC5."""
+    from tasksmith.human import build_review_request_reasons
+
+    body = build_controlled_notes(
+        objective="review me",
+        owner=OwnerType.HUMAN,
+        state=PipelineState.REVIEW,
+        flow="dag",
+        acceptance=["Deliver docs/report.md"],
+    )
+    sections = parse_sections(body)
+    assert sections is not None
+    stories = [{"text": "see PIPELINE_STATUS: REVIEW later"}]
+    reasons = build_review_request_reasons(sections, body=body, stories=stories)
+    assert "see" not in " ".join(reasons)
+    assert not any("PIPELINE_STATUS" in reason for reason in reasons)
+
+
+def test_remind_comment_is_not_a_status_marker(human_env) -> None:
+    """Refs: #9810 AC6."""
+    from tasksmith.human import remind_waiting_humans
+    from tasksmith.reconcile import ReconcileNode
+
+    store, _ch = human_env
+    since = (datetime.now(timezone.utc) - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    body = update_meta_field(_waiting_body(), "_waiting_since", since, create=True)
+    gid = store.create_task("wait", body=body)
+    pending.register("r1", f"tasksmith:{gid}")
+    node = ReconcileNode(
+        task_gid=gid,
+        name="wait",
+        category="waiting_human",
+        reason="test",
+        due_on=None,
+        owner_type=OwnerType.HUMAN.value,
+        pipeline_state=PipelineState.WAITING_HUMAN.value,
+        permalink_url=None,
+    )
+    remind_waiting_humans([node], remind_after_hours=1)
+    last_text = store.get_task_stories(gid)[-1]["text"]
+    assert "_reminded_count: 1" in last_text
+    assert not re.search(r"^PIPELINE_STATUS:", last_text, re.M)

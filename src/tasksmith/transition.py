@@ -31,6 +31,37 @@ __all__ = [
 
 _log = logging.getLogger(__name__)
 
+_PIPELINE_STATUS_RE = re.compile(r"^PIPELINE_STATUS:(.*)$", re.M)
+
+
+@dataclass(frozen=True)
+class PipelineStatusMark:
+    state: PipelineState
+    detail: str
+
+
+def parse_pipeline_status(text: str) -> PipelineStatusMark | None:
+    """Read the last line-start PIPELINE_STATUS marker and the body text before it."""
+    if not text:
+        return None
+    matches = list(_PIPELINE_STATUS_RE.finditer(text))
+    if not matches:
+        return None
+    last = matches[-1]
+    raw_state = last.group(1).strip()
+    try:
+        state = PipelineState(raw_state)
+    except ValueError:
+        return None
+    detail = text[: last.start()].strip()
+    return PipelineStatusMark(state=state, detail=detail)
+
+
+def has_pipeline_status_line(text: str) -> bool:
+    """True when the text has a line starting with PIPELINE_STATUS: (value may be unknown)."""
+    return bool(text and _PIPELINE_STATUS_RE.search(text))
+
+
 def pipeline_status_comment(
     *, state: PipelineState, actor: str, execution_id: str, detail: str = ""
 ) -> str:

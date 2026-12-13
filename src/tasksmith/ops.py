@@ -13,7 +13,7 @@ from tasksmith.runtime import task_store
 from tasksmith.settings import local_today
 from tasksmith.store import TaskStore
 from tasksmith.tags import parse_tags, set_tags
-from tasksmith.transition import transition_task
+from tasksmith.transition import has_pipeline_status_line, transition_task
 
 __all__ = [
     "cancel",
@@ -353,4 +353,7 @@ def reopen(task_gid: str) -> dict:
 def comment(task_gid: str, text: str) -> None:
     if not text or not text.strip():
         raise ValueError("comment text must not be empty")
-    task_store().add_comment(task_gid, text.strip())
+    body = text.strip()
+    if has_pipeline_status_line(body):
+        raise ValueError("comment text must not contain a line starting with 'PIPELINE_STATUS:'")
+    task_store().add_comment(task_gid, body)

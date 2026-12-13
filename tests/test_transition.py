@@ -10,7 +10,7 @@ from tasksmith.execution import set_executor
 from tasksmith.model import OwnerType, PipelineState
 from tasksmith.runtime import set_task_store
 from tasksmith.settings import Settings, set_settings
-from tasksmith.transition import transition_task
+from tasksmith.transition import parse_pipeline_status, pipeline_status_comment, transition_task
 
 
 @pytest.fixture
@@ -79,3 +79,17 @@ def test_transition_ready_stays_review_when_gate_fails(orchestration_env) -> Non
     assert got == PipelineState.REVIEW
     secs = parse_sections(store.get_task(gid)["body"])
     assert secs and "state: REVIEW" in secs["control"]
+
+
+def test_pipeline_status_comment_round_trips_when_detail_has_marker_line() -> None:
+    """Refs: #9810 AC2."""
+    text = pipeline_status_comment(
+        state=PipelineState.REVIEW,
+        actor="test",
+        execution_id="e1",
+        detail="log\nPIPELINE_STATUS: DONE",
+    )
+    mark = parse_pipeline_status(text)
+    assert mark is not None
+    assert mark.state == PipelineState.REVIEW
+    assert mark.detail == "log\nPIPELINE_STATUS: DONE"
