@@ -4,6 +4,32 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 
 ## Unreleased
 
+## 0.13.5 - 2026-12-14
+
+### Added
+
+- fields: gate tick start on not_before datetime meta
+- transition: enforce allowed pipeline state transitions
+- tick: enforce section lanes on READY paths for HUMAN nodes
+
+### Changed
+
+- deps: raise ghdag minimum to 0.163.4
+- readme: align ghdag lower bound with pyproject.toml
+
+### Fixed
+
+- address CP2 review findings (#9772)
+- transition: parse PIPELINE_STATUS at line start only (#9810)
+- tick: fail finish-node on LLM job errors via read_result
+- address CP2 review findings (#9809)
+- settings: reject executor_kinds entry for built-in skill (#9811)
+- language: remove unused elaborate comment message keys
+- address CP2 review findings (#9831)
+- tick: block AI nodes when submit returns None without used key
+- address CP2 review findings (#9837)
+- external: protect built-in probes from host override (#9951)
+
 ## 0.13.4 - 2026-12-13
 
 ### Added
