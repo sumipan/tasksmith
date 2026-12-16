@@ -40,6 +40,7 @@ _WRITE_COMMANDS = frozenset(
         "done",
         "cancel",
         "reopen",
+        "approve",
         "comment",
     }
 )
@@ -715,6 +716,7 @@ def test_dry_run_leaves_root_unchanged_for_every_write_command(tmp_path: Path) -
         (["done", ids["human_gid"], "--dry-run"], 0),
         (["cancel", ids["review_gid"], "--dry-run"], 0),
         (["reopen", ids["blocked_gid"], "--dry-run"], 0),
+        (["approve", ids["review_gid"], "--dry-run"], 0),
         (["comment", ids["review_gid"], "--text", "x", "--dry-run"], 0),
     ]
     (tmp_path / "one.json").write_text(
@@ -1108,7 +1110,7 @@ def test_each_command_help_lists_only_its_own_arguments() -> None:
         "reconcile", "tick", "section", "adopt", "finish-node", "recover",
         "request-human", "record-human-reply", "metrics", "intake", "intake-seen",
         "tags", "external add", "show", "list", "update", "done", "cancel",
-        "reopen", "comment", "fields",
+        "reopen", "approve", "comment", "fields",
     ]
     for cmd in commands:
         proc = subprocess.run(
@@ -1436,6 +1438,49 @@ def test_done_running_task_json_emits_invalid_state(tmp_path: Path) -> None:
     )
     gid = store.create_task("run", body=body)
     proc = _run_cli(root, "done", gid, "--json")
+    assert proc.returncode == 1, proc.stderr
+    assert json.loads(proc.stdout)["error"]["code"] == "INVALID_STATE"
+
+
+def test_approve_dry_run_does_not_write(tmp_path: Path) -> None:
+    """Refs: #10143 AC4."""
+    root = tmp_path / "cli-root"
+    root.mkdir()
+    store = LocalTaskStore(root)
+    body = build_controlled_notes(
+        objective="review",
+        owner=OwnerType.AI,
+        state=PipelineState.REVIEW,
+        flow="dag",
+    )
+    gid = store.create_task("review", body=body)
+    stories_before = len(store.get_task_stories(gid))
+    proc = _run_cli(root, "approve", gid, "--dry-run", "--json")
+    assert proc.returncode == 0, proc.stderr
+    assert json.loads(proc.stdout) == {
+        "dry_run": True,
+        "gid": gid,
+        "command": "approve",
+    }
+    secs = parse_sections(store.get_task(gid)["body"])
+    assert secs is not None
+    assert parse_meta_field(secs, "state") == PipelineState.REVIEW.value
+    assert len(store.get_task_stories(gid)) == stories_before
+
+
+def test_approve_done_task_json_emits_invalid_state(tmp_path: Path) -> None:
+    """Refs: #10143 AC5."""
+    root = tmp_path / "cli-root"
+    root.mkdir()
+    store = LocalTaskStore(root)
+    body = build_controlled_notes(
+        objective="done task",
+        owner=OwnerType.HUMAN,
+        state=PipelineState.DONE,
+        flow="personal",
+    )
+    gid = store.create_task("done", body=body)
+    proc = _run_cli(root, "approve", gid, "--json")
     assert proc.returncode == 1, proc.stderr
     assert json.loads(proc.stdout)["error"]["code"] == "INVALID_STATE"
 
