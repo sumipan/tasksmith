@@ -4,6 +4,13 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 
 ## Unreleased
 
+## 0.13.6 - 2026-12-17
+
+### Added
+
+- ops: add approve to move REVIEW tasks to READY
+- tick: allow max_running=0 to suppress AI enqueue
+
 ## 0.13.5 - 2026-12-14
 
 ### Added
