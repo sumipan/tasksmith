@@ -1046,8 +1046,8 @@ def _tick_body(
     )
     from tasksmith.runtime import human_channel_installed
 
-    if max_running < 1:
-        raise ValueError("--max must be 1 or greater")
+    if max_running < 0:
+        raise ValueError("--max must be 0 or greater")
     if max_human < 0:
         raise ValueError("--max-human must be 0 or greater")
     if max_review < 0:
