@@ -6,8 +6,9 @@ import uuid
 from collections.abc import Mapping, Sequence
 from datetime import date
 
-from tasksmith.body import parse_meta_field, parse_sections
+from tasksmith.body import is_controlled_notes, parse_meta_field, parse_sections
 from tasksmith.fields import apply, read, validate
+from tasksmith.gates import check_design_doc, format_violations_comment
 from tasksmith.model import PipelineState
 from tasksmith.runtime import task_store
 from tasksmith.settings import local_today
@@ -16,6 +17,7 @@ from tasksmith.tags import parse_tags, set_tags
 from tasksmith.transition import has_pipeline_status_line, transition_task
 
 __all__ = [
+    "approve",
     "cancel",
     "comment",
     "done",
@@ -347,6 +349,42 @@ def reopen(task_gid: str) -> dict:
         actor="tasksmith-cli",
         execution_id=_execution_id(),
     )
+    return show(task_gid)
+
+
+def approve(task_gid: str, *, note: str = "") -> dict:
+    state = _current_state(task_gid)
+    if state == PipelineState.READY:
+        return show(task_gid)
+    if state != PipelineState.REVIEW:
+        raise ValueError(
+            f"cannot approve {state.value} task; only REVIEW tasks can be approved"
+        )
+    current = task_store().get_task(task_gid)
+    body = current.get("body")
+    if not isinstance(body, str):
+        raise ValueError("Task has no body.")
+    sections = parse_sections(body)
+    if sections is None or not is_controlled_notes(body):
+        raise ValueError("Task body is not in the fixed Control Plane format.")
+    parent = current.get("parent")
+    is_subtask = isinstance(parent, dict) and bool(parent.get("gid"))
+    violations = check_design_doc(sections, body=body, is_subtask=is_subtask)
+    if violations:
+        raise ValueError(
+            "cannot approve: design doc violations\n"
+            + format_violations_comment(violations)
+        )
+    transition_task(
+        task_gid,
+        state=PipelineState.READY,
+        actor="tasksmith-cli",
+        execution_id=_execution_id(),
+        detail=note,
+    )
+    from tasksmith.human import _clear_review_request
+
+    _clear_review_request(task_gid)
     return show(task_gid)
 
 

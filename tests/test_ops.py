@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import pytest
 
-from tasksmith import LocalTaskStore
-from tasksmith.body import build_controlled_notes, update_meta_field
+from tasksmith import LocalTaskStore, pending
+from tasksmith.body import build_controlled_notes, parse_meta_field, parse_sections, update_meta_field
 from tasksmith.fields import apply, validate
 from tasksmith.model import OwnerType, PipelineState
-from tasksmith.ops import cancel, done, list_tasks, reopen, show, update
+from tasksmith.ops import approve, cancel, done, list_tasks, reopen, show, update
 from tasksmith.runtime import set_task_store
+from tasksmith.sections import sections_config_from_mapping
 from tasksmith.settings import Settings, set_settings
 from tasksmith.transition import transition_task
 
@@ -23,6 +24,40 @@ def _install_settings(tmp_path, *, timezone: str = "UTC") -> None:
             timezone=timezone,
         )
     )
+
+
+def _gates_settings(tmp_path) -> Settings:
+    cfg, violations = sections_config_from_mapping(
+        {
+            "version": 1,
+            "sections": [
+                {"id": "inbox", "name": "Inbox", "default": True},
+                {"id": "docs", "name": "Docs", "keywords": ["manual"]},
+            ],
+        }
+    )
+    assert cfg is not None and not violations
+    return Settings(
+        state_dir=tmp_path / "state",
+        project_id=None,
+        executor_exists=lambda _n: True,
+        sections=cfg,
+    )
+
+
+def _review_ai_body(**extra: object) -> str:
+    base = dict(
+        objective="AI work",
+        owner=OwnerType.AI,
+        state=PipelineState.REVIEW,
+        flow="dag",
+        executor="skill:demo",
+        acceptance=["Save output to docs/out.md"],
+        deliverables="- docs/out.md",
+    )
+    base.update(extra)
+    body = build_controlled_notes(**base)
+    return update_meta_field(body, "_review_requested", "2026-12-16T12:00:00+09:00", create=True)
 
 
 def _human_ready_task(store: LocalTaskStore) -> str:
@@ -66,24 +101,28 @@ def test_done_marks_completed_and_rejects_running(tmp_path) -> None:
 
 def test_cancel_then_reopen_returns_to_ready(tmp_path) -> None:
     """Refs: #8650 AC4."""
-    store = LocalTaskStore(tmp_path)
-    set_task_store(store)
-    gid = _human_ready_task(store)
-    blocked = cancel(gid)
-    assert blocked["state"] == PipelineState.BLOCKED.value
-    ready = reopen(gid)
-    assert ready["state"] == PipelineState.READY.value
+    try:
+        _install_settings(tmp_path)
+        store = LocalTaskStore(tmp_path)
+        set_task_store(store)
+        gid = _human_ready_task(store)
+        blocked = cancel(gid)
+        assert blocked["state"] == PipelineState.BLOCKED.value
+        ready = reopen(gid)
+        assert ready["state"] == PipelineState.READY.value
 
-    done_gid = _human_ready_task(store)
-    transition_task(
-        done_gid,
-        state=PipelineState.DONE,
-        actor="test",
-        execution_id="t-1",
-    )
-    reopened = reopen(done_gid)
-    assert reopened["state"] == PipelineState.READY.value
-    assert reopened["completed"] is False
+        done_gid = _human_ready_task(store)
+        transition_task(
+            done_gid,
+            state=PipelineState.DONE,
+            actor="test",
+            execution_id="t-1",
+        )
+        reopened = reopen(done_gid)
+        assert reopened["state"] == PipelineState.READY.value
+        assert reopened["completed"] is False
+    finally:
+        set_settings(None)
 
 
 def test_list_tasks_overdue_returns_only_open_past_due_with_days(
@@ -272,3 +311,88 @@ def test_list_tasks_includes_not_before_from_meta(tmp_path) -> None:
     rows = list_tasks(status="all")
     row = next(r for r in rows if r["gid"] == gid)
     assert row["not_before"] == nb
+
+
+def test_approve_review_task_moves_to_ready_and_clears_review_request(tmp_path) -> None:
+    """Refs: #10143 AC1."""
+    try:
+        set_settings(_gates_settings(tmp_path))
+        store = LocalTaskStore(tmp_path)
+        set_task_store(store)
+        gid = store.create_task("review", body=_review_ai_body())
+        pending.register("ref-1", f"tasksmith:{gid}")
+        out = approve(gid, note="ok")
+        assert out["state"] == PipelineState.READY.value
+        secs = parse_sections(store.get_task(gid)["body"])
+        assert secs is not None
+        assert parse_meta_field(secs, "_review_requested") is None
+        assert pending.find_by_loop_id(f"tasksmith:{gid}") is None
+    finally:
+        set_settings(None)
+
+
+def test_approve_rejects_design_violations_without_writing(tmp_path) -> None:
+    """Refs: #10143 AC2."""
+    try:
+        set_settings(_gates_settings(tmp_path))
+        store = LocalTaskStore(tmp_path)
+        set_task_store(store)
+        body = build_controlled_notes(
+            objective="AI work",
+            owner=OwnerType.AI,
+            state=PipelineState.REVIEW,
+            flow="dag",
+        )
+        gid = store.create_task("bad", body=body)
+        stories_before = len(store.get_task_stories(gid))
+        with pytest.raises(ValueError) as exc_info:
+            approve(gid)
+        msg = str(exc_info.value)
+        assert "design_doc.executor_not_found" in msg
+        assert "design_doc.deliverable_no_location" in msg
+        assert show(gid)["state"] == PipelineState.REVIEW.value
+        assert len(store.get_task_stories(gid)) == stories_before
+    finally:
+        set_settings(None)
+
+
+def test_approve_rejects_non_review_states_and_keeps_ready(tmp_path) -> None:
+    """Refs: #10143 AC3."""
+    try:
+        set_settings(_gates_settings(tmp_path))
+        store = LocalTaskStore(tmp_path)
+        set_task_store(store)
+        for state in (
+            PipelineState.DONE,
+            PipelineState.BLOCKED,
+            PipelineState.RUNNING,
+            PipelineState.WAITING_HUMAN,
+        ):
+            body = build_controlled_notes(
+                objective=f"task-{state.value}",
+                owner=OwnerType.AI if state != PipelineState.WAITING_HUMAN else OwnerType.HUMAN,
+                state=state,
+                flow="dag",
+            )
+            if state == PipelineState.RUNNING:
+                body = update_meta_field(body, "state", PipelineState.RUNNING.value)
+            gid = store.create_task(state.value, body=body)
+            stories_before = len(store.get_task_stories(gid))
+            with pytest.raises(ValueError):
+                approve(gid)
+            assert show(gid)["state"] == state.value
+            assert len(store.get_task_stories(gid)) == stories_before
+
+        ready_gid = store.create_task("ready", body=_review_ai_body())
+        transition_task(
+            ready_gid,
+            state=PipelineState.READY,
+            actor="test",
+            execution_id="t-ready",
+        )
+        stories_before = len(store.get_task_stories(ready_gid))
+        out = approve(ready_gid)
+        assert out["state"] == PipelineState.READY.value
+        assert len(store.get_task_stories(ready_gid)) == stories_before
+    finally:
+        set_settings(None)

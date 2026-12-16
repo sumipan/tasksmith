@@ -198,7 +198,7 @@ def _error_from_exception(
         return _CliError("STORE_ERROR", str(exc), hint=None, details={})
     if isinstance(exc, ValueError):
         g = gid or "?"
-        if command in ("done", "cancel", "reopen"):
+        if command in ("done", "cancel", "reopen", "approve"):
             return _CliError(
                 "INVALID_STATE",
                 str(exc),
@@ -715,8 +715,18 @@ def _build_parser() -> _ArgParser:
     upd.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
     upd.add_argument("--dry-run", action="store_true", help="Do not write changes.")
 
-    for name, has_note in (("done", True), ("cancel", True), ("reopen", False)):
-        p = subs.add_parser(name, allow_abbrev=False, help=f"Mark task {name}.")
+    for name, has_note in (
+        ("done", True),
+        ("cancel", True),
+        ("reopen", False),
+        ("approve", True),
+    ):
+        help_text = (
+            "Approve a REVIEW task (human approval) and move it to READY."
+            if name == "approve"
+            else f"Mark task {name}."
+        )
+        p = subs.add_parser(name, allow_abbrev=False, help=help_text)
         p.add_argument("task_gid", help="Task GID.")
         if has_note:
             p.add_argument("--note", default="", help="Note text.")
@@ -918,7 +928,7 @@ def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str,
         _emit_task_view(data, json_out=args.json)
         return 0
 
-    if command in ("done", "cancel", "reopen"):
+    if command in ("done", "cancel", "reopen", "approve"):
         if args.dry_run:
             task_store().get_task(args.task_gid)
             if args.json:
@@ -935,6 +945,8 @@ def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str,
             data = ops.done(args.task_gid, note=args.note or "")
         elif command == "cancel":
             data = ops.cancel(args.task_gid, note=args.note or "")
+        elif command == "approve":
+            data = ops.approve(args.task_gid, note=args.note or "")
         else:
             data = ops.reopen(args.task_gid)
         if args.json:
