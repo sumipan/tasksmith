@@ -128,6 +128,16 @@ def test_tick_json_includes_counts_and_warnings(tmp_path: Path) -> None:
     assert isinstance(payload.get("warnings"), list)
 
 
+def test_cli_tick_max_accepts_zero_and_rejects_negative(tmp_path: Path) -> None:
+    """Refs: #10149."""
+    root = tmp_path / "cli-root"
+    root.mkdir()
+    ok = _run_cli(root, "--route", "noop:model", "tick", "--max", "0", "--json")
+    assert ok.returncode == 0, ok.stderr
+    bad = _run_cli(root, "tick", "--max", "-1")
+    assert bad.returncode == 2
+
+
 def test_intake_and_tags_cli(tmp_path: Path) -> None:
     """Refs: #7778 AC6."""
     root = tmp_path / "cli-root"

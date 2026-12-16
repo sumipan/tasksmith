@@ -77,7 +77,7 @@ def test_tick_enqueues_ai_node_once(orchestration_env) -> None:
     recorder = RecordingExecutor()
     set_executor(recorder)
 
-    first = tick()
+    first = tick(max_running=1)
     assert first.status == "enqueued"
     task = store.get_task(gid)
     secs = parse_sections(task["body"])
@@ -85,8 +85,108 @@ def test_tick_enqueues_ai_node_once(orchestration_env) -> None:
     assert len(recorder.submits) == 1
     assert recorder.submits[0][0] == gid
 
-    tick()
+    tick(max_running=1)
     assert len(recorder.submits) == 1
+
+
+def test_tick_max_running_zero_keeps_ai_ready(orchestration_env) -> None:
+    """Refs: #10149."""
+    store = orchestration_env
+    gid = store.create_task("AI node", body=_ai_ready_body())
+    recorder = RecordingExecutor()
+    set_executor(recorder)
+    result = tick(max_running=0)
+    assert len(recorder.submits) == 0
+    secs = parse_sections(store.get_task(gid)["body"])
+    assert secs and "state: READY" in secs["control"]
+    assert "skip ai: RUNNING=0 at cap --max=0" in result.message
+
+
+def test_tick_max_running_zero_still_requests_human(orchestration_env) -> None:
+    """Refs: #10149."""
+    store = orchestration_env
+    set_human_channel(_TickHumanChannel())
+    st = settings()
+    set_settings(
+        Settings(
+            state_dir=st.state_dir,
+            project_id=st.project_id,
+            executor_exists=st.executor_exists,
+            request_channel_id="local",
+        )
+    )
+    ai_gid = store.create_task("ai", body=_ai_ready_body())
+    human_body = build_controlled_notes(
+        objective="human gate",
+        owner=OwnerType.HUMAN,
+        state=PipelineState.READY,
+        flow="dag",
+    )
+    human_gid = store.create_task("human", body=human_body)
+    set_executor(RecordingExecutor())
+    result = tick(max_running=0)
+    ai_secs = parse_sections(store.get_task(ai_gid)["body"])
+    assert ai_secs and "state: READY" in ai_secs["control"]
+    human_secs = parse_sections(store.get_task(human_gid)["body"])
+    assert human_secs and "state: WAITING_HUMAN" in human_secs["control"]
+    assert result.status == "requested_human"
+    set_human_channel(None)
+
+
+def test_tick_max_running_zero_still_runs_external_probe(orchestration_env) -> None:
+    """Refs: #10149."""
+    from tasksmith.body import parse_meta_field
+    from tasksmith.external import ProbeResult, new_external_body
+
+    probe_calls: list[int] = []
+
+    def recording_probe(_task: dict, _params: dict[str, str]) -> ProbeResult:
+        probe_calls.append(1)
+        return ProbeResult(status="done")
+
+    store = orchestration_env
+    set_human_channel(_TickHumanChannel())
+    st = settings()
+    set_settings(
+        Settings(
+            state_dir=st.state_dir,
+            project_id=st.project_id,
+            executor_exists=st.executor_exists,
+            request_channel_id="local",
+            timezone="UTC",
+            probes={"rec": recording_probe},
+        )
+    )
+    store.create_task("ai", body=_ai_ready_body())
+    now = datetime(2026, 11, 21, 12, 0, tzinfo=timezone.utc)
+    ext_body = new_external_body(
+        objective="wait",
+        check="rec",
+        check_at=datetime(2026, 11, 21, 10, 0, tzinfo=timezone.utc),
+        check_every=30,
+        check_max=5,
+    )
+    ext_gid = store.create_task("ext", body=ext_body)
+    recorder = RecordingExecutor()
+    set_executor(recorder)
+    tick(max_running=0, now=now)
+    assert len(recorder.submits) == 0
+    assert len(probe_calls) == 1
+    ext_secs = parse_sections(store.get_task(ext_gid)["body"])
+    assert ext_secs is not None
+    assert parse_meta_field(ext_secs, "state") == PipelineState.DONE.value
+    set_human_channel(None)
+
+
+def test_tick_rejects_negative_max_running(orchestration_env) -> None:
+    """Refs: #10149."""
+    store = orchestration_env
+    store.create_task("AI node", body=_ai_ready_body())
+    recorder = RecordingExecutor()
+    set_executor(recorder)
+    with pytest.raises(ValueError, match="--max must be 0 or greater"):
+        tick(max_running=-1)
+    assert len(recorder.submits) == 0
 
 
 def test_finish_node_and_recover(orchestration_env, tmp_path) -> None:

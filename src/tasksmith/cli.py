@@ -537,7 +537,7 @@ def _build_parser() -> _ArgParser:
     tick_p.add_argument("--project", dest="project_gid", default=None, help="Project GID filter.")
     tick_p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
     tick_p.add_argument("--dry-run", action="store_true", help="Do not write changes.")
-    tick_p.add_argument("--max", type=_at_least_one, default=None, help="Max concurrent AI runs (>=1).")
+    tick_p.add_argument("--max", type=_at_least_zero, default=None, help="Max concurrent AI runs (>=0).")
     tick_p.add_argument("--max-human", dest="max_human", type=int, default=3, help="Max human requests.")
     tick_p.add_argument("--max-review", dest="max_review", type=int, default=1, help="Max review transitions.")
     tick_p.add_argument("--max-rollup", dest="max_rollup", type=int, default=5, help="Max rollup actions.")
