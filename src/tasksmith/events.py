@@ -94,7 +94,7 @@ def safe_emit(sink: EventSink | None, event: TasksmithEvent) -> None:
         sink.emit(event)
     except Exception as exc:  # noqa: BLE001 - an emit failure must not stop the main flow
         _log.warning(
-            "[tasksmith] event emit failed kind=%s gid=%s: %s: %s",
+            "[tasksmith] event emit failed kind=%s gid=%s: %s: %s; fix the EventSink implementation",
             event.kind,
             event.task_gid,
             type(exc).__name__,
