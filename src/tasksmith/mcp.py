@@ -41,7 +41,7 @@ When you create tasks:
 New tasks start in REVIEW. An AI task with no design violations and no judgments moves to READY on
 the next tick; anything else waits for a human.
 
-Only mark a human's task done, cancelled or changed when that human asked you to.
+Only approve a task or mark a human's task done, cancelled or changed when that human asked you to.
 On errors, read error.code and error.hint and fix the call; do not retry blindly.
 """
 
@@ -62,6 +62,7 @@ _USER_TOOL_NAMES = frozenset(
         "tasksmith_cancel",
         "tasksmith_reopen",
         "tasksmith_comment",
+        "tasksmith_approve",
     }
 )
 
@@ -152,8 +153,12 @@ def _tool_definitions() -> list[dict[str, Any]]:
         "tasksmith_comment": (
             "Append a comment (writes the store). Set dry_run to preview without writing."
         ),
+        "tasksmith_approve": (
+            "Approve a task in REVIEW and move it to READY (writes the store). "
+            "Set dry_run to confirm the gid exists without writing."
+        ),
     }
-    destructive = frozenset({"tasksmith_done", "tasksmith_cancel"})
+    destructive = frozenset({"tasksmith_done", "tasksmith_cancel", "tasksmith_approve"})
 
     list_schema = {
         "type": "object",
@@ -316,6 +321,7 @@ def _tool_definitions() -> list[dict[str, Any]]:
         "tasksmith_cancel": gid_note_schema,
         "tasksmith_reopen": gid_schema,
         "tasksmith_comment": comment_schema,
+        "tasksmith_approve": gid_note_schema,
     }
 
     tools: list[dict[str, Any]] = []
@@ -523,6 +529,15 @@ def _invoke_tool(name: str, arguments: dict[str, Any]) -> tuple[Any, bool]:
                 task_store().get_task(gid)
                 return {"dry_run": True, "gid": gid, "command": "reopen"}, False
             return ops.reopen(gid), False
+
+        if name == "tasksmith_approve":
+            gid = _require_gid(arguments)
+            dry_run = _optional_bool(arguments, "dry_run")
+            note = _optional_str(arguments, "note") or ""
+            if dry_run:
+                task_store().get_task(gid)
+                return {"dry_run": True, "gid": gid, "command": "approve"}, False
+            return ops.approve(gid, note=note), False
 
         if name == "tasksmith_comment":
             gid = _require_gid(arguments)

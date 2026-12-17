@@ -6,11 +6,12 @@ import io
 import json
 from pathlib import Path
 
-from tasksmith.body import build_controlled_notes
+from tasksmith.body import build_controlled_notes, update_meta_field
 from tasksmith.cli import main
 from tasksmith.fields import FIELDS
 from tasksmith.local import LocalTaskStore
 from tasksmith.model import OwnerType, PipelineState
+from tasksmith.sections import sections_config_from_mapping
 
 WORKTREE = Path(__file__).resolve().parents[1]
 
@@ -26,11 +27,41 @@ _USER_TOOLS = frozenset(
         "tasksmith_cancel",
         "tasksmith_reopen",
         "tasksmith_comment",
+        "tasksmith_approve",
     }
 )
 
+_SECTIONS_CONFIG = {
+    "version": 1,
+    "sections": [
+        {"id": "inbox", "name": "Inbox", "default": True},
+        {"id": "docs", "name": "Docs", "keywords": ["manual"]},
+    ],
+}
 
-def _mcp_exchange(root: Path, monkeypatch, lines: list[dict]) -> list[dict]:
+
+def _patch_sections_config(monkeypatch) -> None:
+    cfg, violations = sections_config_from_mapping(_SECTIONS_CONFIG)
+    assert cfg is not None and not violations
+    import tasksmith.cli as cli_mod
+
+    real = cli_mod._maybe_install_from_args
+
+    def _with_sections(args, *, sections=None):
+        return real(args, sections=sections or cfg)
+
+    monkeypatch.setattr(cli_mod, "_maybe_install_from_args", _with_sections)
+
+
+def _mcp_exchange(
+    root: Path,
+    monkeypatch,
+    lines: list[dict],
+    *,
+    with_sections: bool = False,
+) -> list[dict]:
+    if with_sections:
+        _patch_sections_config(monkeypatch)
     stdin = io.StringIO(
         "".join(json.dumps(req, ensure_ascii=False) + "\n" for req in lines)
     )
@@ -299,10 +330,12 @@ def test_tool_annotations_mark_read_only_and_destructive(
         "tasksmith_cancel",
         "tasksmith_reopen",
         "tasksmith_comment",
+        "tasksmith_approve",
     ):
         assert tools[name]["readOnlyHint"] is False
     assert tools["tasksmith_done"]["destructiveHint"] is True
     assert tools["tasksmith_cancel"]["destructiveHint"] is True
+    assert tools["tasksmith_approve"]["destructiveHint"] is True
     for name in (
         "tasksmith_create",
         "tasksmith_update",
@@ -602,3 +635,147 @@ def test_comment_rejects_status_marker_line(tmp_path: Path, monkeypatch) -> None
     assert err["code"] == "INVALID_VALUE"
     assert "PIPELINE_STATUS:" in (err.get("hint") or "")
     assert len(store.get_task_stories(gid)) == stories_before
+
+
+def _approvable_review_ai_body() -> str:
+    body = build_controlled_notes(
+        objective="AI work",
+        owner=OwnerType.AI,
+        state=PipelineState.REVIEW,
+        flow="dag",
+        executor="skill:demo",
+        acceptance=["Save output to docs/out.md"],
+        deliverables="- docs/out.md",
+    )
+    return update_meta_field(body, "_review_requested", "2026-12-16T12:00:00+09:00", create=True)
+
+
+def test_approve_tool_definition_uses_gid_note_schema_and_destructive_annotation(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Refs: #10283 AC1."""
+    root = tmp_path / "mcp-root"
+    root.mkdir()
+    responses = _mcp_exchange(
+        root,
+        monkeypatch,
+        [{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}],
+    )
+    tools = {t["name"]: t for t in responses[0]["result"]["tools"]}
+    tool = tools["tasksmith_approve"]
+    schema = tool["inputSchema"]
+    assert schema["required"] == ["gid"]
+    assert set(schema["properties"]) == {"gid", "note", "dry_run"}
+    assert schema["additionalProperties"] is False
+    assert tool["annotations"]["readOnlyHint"] is False
+    assert tool["annotations"]["destructiveHint"] is True
+
+
+def test_approve_review_task_returns_ready_state(tmp_path: Path, monkeypatch) -> None:
+    """Refs: #10283 AC2."""
+    root = tmp_path / "mcp-root"
+    root.mkdir()
+    store = LocalTaskStore(root)
+    gid = store.create_task("review-ai", body=_approvable_review_ai_body())
+    resp = _mcp_exchange(
+        root,
+        monkeypatch,
+        [_tool_call(1, "tasksmith_approve", {"gid": gid, "note": "approved by user"})],
+        with_sections=True,
+    )[0]
+    assert resp["result"]["isError"] is False
+    body = json.loads(resp["result"]["content"][0]["text"])
+    assert body["gid"] == gid
+    assert body["state"] == "READY"
+    assert store.get_task(gid)["completed"] is False
+    show_resp = _mcp_exchange(
+        root,
+        monkeypatch,
+        [_tool_call(2, "tasksmith_show", {"gid": gid})],
+        with_sections=True,
+    )[0]
+    show_body = json.loads(show_resp["result"]["content"][0]["text"])
+    assert show_body["state"] == "READY"
+
+
+def test_approve_dry_run_does_not_write_store(tmp_path: Path, monkeypatch) -> None:
+    """Refs: #10283 AC3."""
+    root = tmp_path / "mcp-root"
+    root.mkdir()
+    store = LocalTaskStore(root)
+    gid = store.create_task("review-ai", body=_approvable_review_ai_body())
+    stories_before = len(store.get_task_stories(gid))
+    before = _snapshot_root(root)
+    resp = _mcp_exchange(
+        root,
+        monkeypatch,
+        [_tool_call(1, "tasksmith_approve", {"gid": gid, "dry_run": True})],
+        with_sections=True,
+    )[0]
+    assert resp["result"]["isError"] is False
+    body = json.loads(resp["result"]["content"][0]["text"])
+    assert body == {"dry_run": True, "gid": gid, "command": "approve"}
+    assert _snapshot_root(root) == before
+    assert len(store.get_task_stories(gid)) == stories_before
+    show_body = json.loads(
+        _mcp_exchange(
+            root,
+            monkeypatch,
+            [_tool_call(2, "tasksmith_show", {"gid": gid})],
+            with_sections=True,
+        )[0]["result"]["content"][0]["text"]
+    )
+    assert show_body["state"] == "REVIEW"
+
+
+def test_approve_invalid_state_returns_error_without_writing(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Refs: #10283 AC4."""
+    root = tmp_path / "mcp-root"
+    root.mkdir()
+    store = LocalTaskStore(root)
+    body = build_controlled_notes(
+        objective="finished",
+        owner=OwnerType.HUMAN,
+        state=PipelineState.DONE,
+        flow="personal",
+    )
+    gid = store.create_task("done-task", body=body)
+    stories_before = len(store.get_task_stories(gid))
+    before = _snapshot_root(root)
+    resp = _mcp_exchange(
+        root,
+        monkeypatch,
+        [_tool_call(1, "tasksmith_approve", {"gid": gid})],
+    )[0]
+    assert resp["result"]["isError"] is True
+    err = json.loads(resp["result"]["content"][0]["text"])["error"]
+    assert err["code"] == "INVALID_STATE"
+    assert err["details"]["gid"] == gid
+    assert _snapshot_root(root) == before
+    assert len(store.get_task_stories(gid)) == stories_before
+
+
+def test_initialize_instructions_require_human_request_for_approval(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Refs: #10283 AC5."""
+    root = tmp_path / "mcp-root"
+    root.mkdir()
+    responses = _mcp_exchange(
+        root,
+        monkeypatch,
+        [
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {"protocolVersion": "2024-11-05"},
+            },
+        ],
+    )
+    instructions = responses[0]["result"]["instructions"]
+    lowered = instructions.lower()
+    assert "approve" in lowered
+    assert "asked" in lowered
