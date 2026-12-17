@@ -427,14 +427,14 @@ def _review_detail_from_stories(stories: list[dict[str, Any]]) -> str:
     return latest
 
 
-def build_review_request_reasons(
+def _review_reasons(
     sections: dict[str, str],
     *,
     body: str,
     stories: list[dict[str, Any]] | None = None,
     is_subtask: bool = False,
 ) -> list[str]:
-    """Bullet list of REVIEW reasons (deterministic): violations -> judgments -> drift detail."""
+    """REVIEW reasons a human can answer; empty when there is none."""
     violations = check_design_doc(
         sections, body=body,
         is_subtask=is_subtask,
@@ -461,7 +461,20 @@ def build_review_request_reasons(
     drift = _review_detail_from_stories(stories or [])
     if drift:
         return [drift]
-    return [language().messages["review_request.reason_unknown"]]
+    return []
+
+
+def build_review_request_reasons(
+    sections: dict[str, str],
+    *,
+    body: str,
+    stories: list[dict[str, Any]] | None = None,
+    is_subtask: bool = False,
+) -> list[str]:
+    """Bullet list of REVIEW reasons (deterministic): violations -> judgments -> drift detail."""
+    return _review_reasons(
+        sections, body=body, stories=stories, is_subtask=is_subtask,
+    ) or [language().messages["review_request.reason_unknown"]]
 
 
 def build_review_request_text(

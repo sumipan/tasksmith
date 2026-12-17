@@ -1742,7 +1742,8 @@ def test_intake_json_created_rows(tmp_path: Path) -> None:
     assert row["state"] == "REVIEW"
     assert row["permalink_url"]
     assert payload["note"] == (
-        "New tasks start in REVIEW; a human must approve them before they proceed."
+        "New tasks start in REVIEW; an AI task with no design violations and no judgments "
+        "moves to READY on the next tick, anything else waits for a human."
     )
 
     dry_items = tmp_path / "dry.json"

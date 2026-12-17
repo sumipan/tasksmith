@@ -38,7 +38,8 @@ When you create tasks:
 - run with dry_run first when you create or change more than one task
 - check field names and allowed executor values with tasksmith_fields
 
-New tasks start in REVIEW and wait for a human to approve them.
+New tasks start in REVIEW. An AI task with no design violations and no judgments moves to READY on
+the next tick; anything else waits for a human.
 
 Only mark a human's task done, cancelled or changed when that human asked you to.
 On errors, read error.code and error.hint and fix the call; do not retry blindly.
