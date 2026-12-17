@@ -1039,6 +1039,7 @@ def _tick_body(
     from tasksmith.human import (
         RequestHumanResult,
         _request_review_batch,
+        _review_reasons,
         build_human_request_text,
         post_review_digest,
         remind_waiting_humans,
@@ -1164,17 +1165,63 @@ def _tick_body(
         counts=counts,
     )
 
-    review_after_elaborate = list(result.review)
+    review_remaining = list(result.review)
+    auto_ready_count = 0
+    auto_ready_gids: set[str] = set()
+    for node in review_remaining:
+        if node.flow_type != "dag":
+            continue
+        if node.owner_type != OwnerType.AI.value:
+            continue
+        body = node.body
+        if not isinstance(body, str):
+            continue
+        sections = parse_sections(body)
+        if sections is None:
+            continue
+        if parse_meta_field(sections, "_review_requested"):
+            continue
+        stories = task_store().get_task_stories(node.task_gid)
+        reasons = _review_reasons(
+            sections,
+            body=body,
+            stories=stories,
+            is_subtask=node.parent_gid is not None,
+        )
+        if reasons:
+            continue
+        if dry_run:
+            messages.append(f"dry-run auto_ready gid={node.task_gid}")
+            auto_ready_gids.add(node.task_gid)
+            auto_ready_count += 1
+            continue
+        actual = transition_task(
+            node.task_gid,
+            state=PipelineState.READY,
+            actor="tasksmith-tick",
+            execution_id=_execution_id("auto-ready", node.task_gid),
+            detail="auto_ready: REVIEW -> READY (no violations, no judgments)",
+        )
+        if actual == PipelineState.READY:
+            messages.append(f"auto_ready gid={node.task_gid}")
+            auto_ready_gids.add(node.task_gid)
+            auto_ready_count += 1
+    if auto_ready_count:
+        counts["auto_ready"] = auto_ready_count
+    if auto_ready_gids:
+        review_remaining = [n for n in review_remaining if n.task_gid not in auto_ready_gids]
+
+    review_after_elaborate = list(review_remaining)
     if in_quiet:
-        if result.review or result.overdue:
+        if review_remaining or result.overdue:
             messages.append(language().messages["tick.skip_review_digest_quiet"])
     elif not dry_run and not channel_available:
-        if result.review or result.overdue:
+        if review_remaining or result.overdue:
             messages.append("skip review/digest: human_channel not installed")
     else:
         messages.extend(
             _request_review_batch(
-                result.review,
+                review_remaining,
                 project_gid=project_gid,
                 max_review=max_review,
                 dry_run=dry_run,

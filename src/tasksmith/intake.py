@@ -31,7 +31,8 @@ __all__ = [
 ]
 
 _INTAKE_NOTE_REVIEW = (
-    "New tasks start in REVIEW; a human must approve them before they proceed."
+    "New tasks start in REVIEW; an AI task with no design violations and no judgments "
+    "moves to READY on the next tick, anything else waits for a human."
 )
 
 _VALID_OUTCOMES = frozenset({"created", "duplicate", "not_registered"})

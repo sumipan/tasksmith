@@ -737,6 +737,18 @@ def _ai_ready_body() -> str:
     )
 
 
+def _ai_review_body() -> str:
+    return build_controlled_notes(
+        objective="Run demo skill",
+        owner=OwnerType.AI,
+        state=PipelineState.REVIEW,
+        flow="dag",
+        executor="skill:demo",
+        acceptance=["Save output to docs/out.md"],
+        deliverables="- docs/out.md",
+    )
+
+
 @dataclass
 class _TickHumanChannel:
     def ask(self, text: str) -> str:
@@ -752,6 +764,229 @@ class _TickHumanChannel:
     def link(self, ref: str) -> str | None:
         del ref
         return None
+
+
+@dataclass
+class _RecordingTickHumanChannel:
+    asks: list[str] = field(default_factory=list)
+
+    def ask(self, text: str) -> str:
+        self.asks.append(text)
+        return "1"
+
+    def follow_up(self, ref: str, text: str) -> None:
+        del ref, text
+
+    def announce(self, text: str) -> None:
+        del text
+
+    def link(self, ref: str) -> str | None:
+        del ref
+        return None
+
+
+def _enable_review_channel(channel: _RecordingTickHumanChannel) -> None:
+    set_human_channel(channel)
+    st = settings()
+    set_settings(
+        Settings(
+            state_dir=st.state_dir,
+            project_id=st.project_id,
+            executor_exists=st.executor_exists,
+            request_channel_id="local",
+        )
+    )
+
+
+def test_tick_auto_readies_clean_ai_review_without_human_channel_message(orchestration_env) -> None:
+    """Refs: #10203 AC1."""
+    store = orchestration_env
+    channel = _RecordingTickHumanChannel()
+    _enable_review_channel(channel)
+    gid = store.create_task("review-ai", body=_ai_review_body())
+    set_executor(RecordingExecutor())
+    result = tick(max_review=3)
+    secs = parse_sections(store.get_task(gid)["body"])
+    assert secs and "state: READY" in secs["control"]
+    assert "state: RUNNING" not in secs["control"]
+    assert channel.asks == []
+    assert f"auto_ready gid={gid}" in result.message
+    assert result.counts.get("auto_ready") == 1
+    set_human_channel(None)
+
+
+def test_tick_keeps_ai_review_when_judgments_need_human_input(orchestration_env) -> None:
+    """Refs: #10203 AC2."""
+    store = orchestration_env
+    channel = _RecordingTickHumanChannel()
+    _enable_review_channel(channel)
+    body = build_controlled_notes(
+        objective="Run demo skill",
+        owner=OwnerType.AI,
+        state=PipelineState.REVIEW,
+        flow="dag",
+        executor="skill:demo",
+        acceptance=["Save output to docs/out.md"],
+        deliverables="- docs/out.md",
+        judgments="Pick A or B",
+    )
+    gid = store.create_task("judgment", body=body)
+    tick(max_review=3)
+    secs = parse_sections(store.get_task(gid)["body"])
+    assert secs and "state: REVIEW" in secs["control"]
+    assert len(channel.asks) == 1
+    set_human_channel(None)
+
+
+def test_tick_keeps_ai_review_when_design_doc_violates_and_requests_review(orchestration_env) -> None:
+    """Refs: #10203 AC3."""
+    store = orchestration_env
+    channel = _RecordingTickHumanChannel()
+    _enable_review_channel(channel)
+    body = build_controlled_notes(
+        objective="Run demo skill",
+        owner=OwnerType.AI,
+        state=PipelineState.REVIEW,
+        flow="dag",
+        executor="",
+        acceptance=["Save output to docs/out.md"],
+        deliverables="- docs/out.md",
+    )
+    gid = store.create_task("violating", body=body)
+    tick(max_review=3)
+    secs = parse_sections(store.get_task(gid)["body"])
+    assert secs and "state: REVIEW" in secs["control"]
+    assert len(channel.asks) == 1
+    assert "executor" in channel.asks[0].lower() or "Executor" in channel.asks[0]
+    set_human_channel(None)
+
+
+def test_tick_keeps_ai_review_when_review_comment_has_detail(orchestration_env) -> None:
+    """Refs: #10203 AC4."""
+    from tasksmith.transition import transition_task
+
+    store = orchestration_env
+    channel = _RecordingTickHumanChannel()
+    _enable_review_channel(channel)
+    gid = store.create_task("detail", body=_ai_review_body())
+    transition_task(
+        gid,
+        state=PipelineState.REVIEW,
+        actor="test",
+        execution_id="test-detail",
+        detail="needs clarification from a human",
+    )
+    tick(max_review=3)
+    secs = parse_sections(store.get_task(gid)["body"])
+    assert secs and "state: REVIEW" in secs["control"]
+    set_human_channel(None)
+
+
+def test_tick_skips_new_review_request_when_already_requested(orchestration_env) -> None:
+    """Refs: #10203 AC5."""
+    store = orchestration_env
+    channel = _RecordingTickHumanChannel()
+    _enable_review_channel(channel)
+    body = update_meta_field(
+        _ai_review_body(), "_review_requested", "2026-12-16T12:00:00Z", create=True,
+    )
+    gid = store.create_task("waiting", body=body)
+    tick(max_review=3)
+    secs = parse_sections(store.get_task(gid)["body"])
+    assert secs and "state: REVIEW" in secs["control"]
+    assert channel.asks == []
+    set_human_channel(None)
+
+
+def test_tick_keeps_personal_review_tasks(orchestration_env) -> None:
+    """Refs: #10203 AC6."""
+    store = orchestration_env
+    body = build_controlled_notes(
+        objective="personal item",
+        owner=OwnerType.HUMAN,
+        state=PipelineState.REVIEW,
+        flow="personal",
+    )
+    gid = store.create_task("personal", body=body)
+    tick()
+    secs = parse_sections(store.get_task(gid)["body"])
+    assert secs and "state: REVIEW" in secs["control"]
+
+
+def test_tick_dry_run_reports_auto_ready_without_state_change(orchestration_env) -> None:
+    """Refs: #10203 AC7."""
+    store = orchestration_env
+    channel = _RecordingTickHumanChannel()
+    _enable_review_channel(channel)
+    gid = store.create_task("dry", body=_ai_review_body())
+    result = tick(dry_run=True, max_review=3)
+    secs = parse_sections(store.get_task(gid)["body"])
+    assert secs and "state: REVIEW" in secs["control"]
+    assert f"dry-run auto_ready gid={gid}" in result.message
+    set_human_channel(None)
+
+
+def test_tick_auto_readies_all_clean_ai_reviews_beyond_daily_cap(orchestration_env) -> None:
+    """Refs: #10203 AC8."""
+    store = orchestration_env
+    channel = _RecordingTickHumanChannel()
+    _enable_review_channel(channel)
+    st = settings()
+    set_settings(
+        Settings(
+            state_dir=st.state_dir,
+            project_id=st.project_id,
+            executor_exists=st.executor_exists,
+            request_channel_id="local",
+            review_daily_cap=3,
+        )
+    )
+    gids = [store.create_task(f"r{i}", body=_ai_review_body()) for i in range(5)]
+    result = tick(max_review=1)
+    for gid in gids:
+        secs = parse_sections(store.get_task(gid)["body"])
+        assert secs and "state: READY" in secs["control"]
+    assert result.counts.get("auto_ready") == 5
+    assert channel.asks == []
+    set_human_channel(None)
+
+
+def test_tick_auto_readies_ai_review_during_quiet_hours(orchestration_env) -> None:
+    """Refs: #10203 AC9."""
+    store = orchestration_env
+    st = settings()
+    set_settings(
+        Settings(
+            state_dir=st.state_dir,
+            project_id=st.project_id,
+            executor_exists=st.executor_exists,
+            timezone="UTC",
+            quiet_hours=("22:00", "07:00"),
+        )
+    )
+    gid = store.create_task("quiet", body=_ai_review_body())
+    now = datetime(2026, 12, 17, 23, 0, tzinfo=timezone.utc)
+    result = tick(now=now)
+    secs = parse_sections(store.get_task(gid)["body"])
+    assert secs and "state: READY" in secs["control"]
+    assert f"auto_ready gid={gid}" in result.message
+
+
+def test_tick_does_not_start_auto_readied_ai_until_not_before(orchestration_env) -> None:
+    """Refs: #10203 AC10."""
+    store = orchestration_env
+    now = datetime(2026, 12, 13, 10, 0, tzinfo=ZoneInfo("UTC"))
+    nb = (now + timedelta(minutes=5)).isoformat()
+    body = update_meta_field(_ai_review_body(), "not_before", nb, create=True)
+    gid = store.create_task("held", body=body)
+    recorder = RecordingExecutor()
+    set_executor(recorder)
+    first = tick(now=now)
+    assert f"auto_ready gid={gid}" in first.message
+    secs = parse_sections(store.get_task(gid)["body"])
+    assert secs and "state: READY" in secs["control"]
+    tick(now=now)
+    assert len(recorder.submits) == 0
 
 
 def test_tick_does_not_start_ai_node_while_not_before_is_in_the_future(orchestration_env) -> None:

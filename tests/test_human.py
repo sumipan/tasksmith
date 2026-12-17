@@ -325,6 +325,37 @@ def test_record_human_reply_engine_failed_keeps_state_and_raises(human_env) -> N
     assert len(channel.follow_ups) == 1
 
 
+def test_review_reasons_empty_when_nothing_to_answer_but_build_still_unknown(tmp_path) -> None:
+    """Refs: #10203 AC11."""
+    from tasksmith.human import _review_reasons, build_review_request_reasons
+    from tasksmith.language import language
+
+    set_settings(
+        Settings(
+            state_dir=tmp_path,
+            project_id=None,
+            executor_exists=lambda name: name == "demo",
+        )
+    )
+    try:
+        body = build_controlled_notes(
+            objective="auto ready candidate",
+            owner=OwnerType.AI,
+            state=PipelineState.REVIEW,
+            flow="dag",
+            executor="skill:demo",
+            acceptance=["Save output to docs/out.md"],
+            deliverables="- docs/out.md",
+        )
+        sections = parse_sections(body)
+        assert sections is not None
+        assert _review_reasons(sections, body=body, stories=[]) == []
+        unknown = language().messages["review_request.reason_unknown"]
+        assert build_review_request_reasons(sections, body=body, stories=[]) == [unknown]
+    finally:
+        set_settings(None)
+
+
 def test_review_reasons_take_detail_only_from_marker_lines(tmp_path) -> None:
     """Refs: #9810 AC5."""
     from tasksmith.human import build_review_request_reasons

@@ -443,7 +443,8 @@ def test_create_returns_created_rows_and_note(tmp_path: Path, monkeypatch) -> No
     assert row["state"] == "REVIEW"
     assert row["permalink_url"]
     assert body["note"] == (
-        "New tasks start in REVIEW; a human must approve them before they proceed."
+        "New tasks start in REVIEW; an AI task with no design violations and no judgments "
+        "moves to READY on the next tick, anything else waits for a human."
     )
 
 
