@@ -236,7 +236,7 @@ def _block_failed_running_ai_nodes(
     try:
         rows = task_store().list_tasks(pid)
     except Exception:
-        _log.warning("[tasksmith] failed-job sweep: list_tasks failed", exc_info=True)
+        _log.exception("[tasksmith] failed-job sweep: list_tasks failed")
         return
     for task in _flatten_incomplete_tasks(rows):
         body = task.get("body")
@@ -826,9 +826,7 @@ def assign_sections(
                         node.task_gid, section_gid=config.by_id(section_id).gid
                     )
         except Exception:
-            _log.warning(
-                "[tasksmith] assign_sections failed gid=%s", node.task_gid, exc_info=True
-            )
+            _log.exception("[tasksmith] assign_sections failed gid=%s", node.task_gid)
             if warnings is not None:
                 warnings.append(f"assign_sections warning gid={node.task_gid}")
             continue
@@ -1066,7 +1064,10 @@ def _tick_body(
         try:
             on_reconcile(result)
         except Exception:
-            _log.exception("on_reconcile failed")
+            _log.warning(
+                "on_reconcile failed; fix the on_reconcile callback",
+                exc_info=True,
+            )
 
     counts = _reconcile_counts(result)
     warnings_t = tuple(result.warnings)
@@ -1476,9 +1477,7 @@ def _tick_body(
                         f"{rollup_result.before}->{rollup_result.after}"
                     )
             except Exception:
-                _log.warning(
-                    "[tasksmith] rollup_parent_due failed in tick parent=%s", parent_gid, exc_info=True
-                )
+                _log.exception("[tasksmith] rollup_parent_due failed in tick parent=%s", parent_gid)
                 messages.append(f"rollup_parent_due warning gid={parent_gid}")
     if rolled_up_parents_count:
         counts["rolled_up_parents"] = rolled_up_parents_count

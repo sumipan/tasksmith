@@ -1653,11 +1653,7 @@ def remind_waiting_humans(
                     if human_channel_installed():
                         human_channel().follow_up(ref, escalate_text)
                 except Exception:
-                    _log.warning(
-                        "remind follow_up failed gid=%s",
-                        node.task_gid,
-                        exc_info=True,
-                    )
+                    _log.exception("remind follow_up failed gid=%s", node.task_gid)
                     continue
                 transition_task(
                     node.task_gid,
@@ -1695,11 +1691,7 @@ def remind_waiting_humans(
                 if human_channel_installed():
                     human_channel().follow_up(ref, text)
             except Exception:
-                _log.warning(
-                    "remind follow_up failed gid=%s",
-                    node.task_gid,
-                    exc_info=True,
-                )
+                _log.exception("remind follow_up failed gid=%s", node.task_gid)
                 continue
             assert notes_s is not None
             updated = update_meta_field(

@@ -196,10 +196,9 @@ def _apply_task_transition(
         try:
             rollup_parent_of_task(task_gid)
         except Exception:
-            import logging
-            logging.getLogger(__name__).warning(
+            _log.exception(
                 "[tasksmith] rollup_parent_of_task failed after DONE transition task=%s",
-                task_gid, exc_info=True,
+                task_gid,
             )
     return target_state
 

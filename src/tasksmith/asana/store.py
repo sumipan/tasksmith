@@ -270,7 +270,11 @@ class AsanaTaskStore:
             self._sort_subtasks(parent_gid, client=w)
         except Exception as exc:  # noqa: BLE001
             _log.warning(
-                "subtask sort failed after create_subtask parent=%s: %s", parent_gid, exc
+                "subtask sort failed after create_subtask parent=%s: %s; "
+                "verify writer token permissions and Asana API responses; "
+                "sort will be fixed on the next due date or completion change",
+                parent_gid,
+                exc,
             )
         return gid
 
@@ -306,7 +310,11 @@ class AsanaTaskStore:
                 self._sort_parent_of_task(task_gid, client=w)
             except Exception as exc:  # noqa: BLE001
                 _log.warning(
-                    "subtask sort failed after update_task task=%s: %s", task_gid, exc
+                    "subtask sort failed after update_task task=%s: %s; "
+                    "verify writer token permissions and Asana API responses; "
+                    "sort will be fixed on the next due date or completion change",
+                    task_gid,
+                    exc,
                 )
 
     def add_comment(self, task_gid: str, text: str) -> None:
@@ -338,7 +346,7 @@ class AsanaTaskStore:
                 index_cache=self._index_tag_cache,
             )
         except Exception as exc:  # noqa: BLE001
-            _log.warning("index tag sync failed after %s task=%s: %s", op, gid, exc)
+            _log.exception("index tag sync failed after %s task=%s: %s", op, gid, exc)
         try:
             workspace_gid = self._resolve_workspace_gid(client)
             tags.sync_user_tags(
@@ -349,7 +357,7 @@ class AsanaTaskStore:
                 user_cache=self._user_tag_cache,
             )
         except Exception as exc:  # noqa: BLE001
-            _log.warning("user tag sync failed after %s task=%s: %s", op, gid, exc)
+            _log.exception("user tag sync failed after %s task=%s: %s", op, gid, exc)
 
     def _sort_subtasks(self, parent_gid: str, *, client: Any) -> None:
         rows = api.get_subtasks(
