@@ -346,7 +346,7 @@ class AsanaTaskStore:
                 index_cache=self._index_tag_cache,
             )
         except Exception as exc:  # noqa: BLE001
-            _log.error("index tag sync failed after %s task=%s: %s", op, gid, exc)
+            _log.exception("index tag sync failed after %s task=%s: %s", op, gid, exc)
         try:
             workspace_gid = self._resolve_workspace_gid(client)
             tags.sync_user_tags(
@@ -357,7 +357,7 @@ class AsanaTaskStore:
                 user_cache=self._user_tag_cache,
             )
         except Exception as exc:  # noqa: BLE001
-            _log.error("user tag sync failed after %s task=%s: %s", op, gid, exc)
+            _log.exception("user tag sync failed after %s task=%s: %s", op, gid, exc)
 
     def _sort_subtasks(self, parent_gid: str, *, client: Any) -> None:
         rows = api.get_subtasks(
