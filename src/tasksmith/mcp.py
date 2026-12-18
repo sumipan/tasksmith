@@ -17,6 +17,7 @@ from tasksmith.cli import (
 from tasksmith.fields import FIELDS, Field
 from tasksmith.intake import parse_due_on as parse_due_on_value
 from tasksmith.intake import register_items, result_payload
+from tasksmith.operations import OPERATIONS
 from tasksmith.runtime import task_store
 from tasksmith.tags import summarize
 
@@ -50,21 +51,7 @@ __all__: list[str] = []
 JSONRPC_VERSION = "2.0"
 SUPPORTED_PROTOCOL_VERSION = "2025-06-18"
 
-_USER_TOOL_NAMES = frozenset(
-    {
-        "tasksmith_list",
-        "tasksmith_show",
-        "tasksmith_tags",
-        "tasksmith_fields",
-        "tasksmith_create",
-        "tasksmith_update",
-        "tasksmith_done",
-        "tasksmith_cancel",
-        "tasksmith_reopen",
-        "tasksmith_comment",
-        "tasksmith_approve",
-    }
-)
+_MCP_TOOL_NAMES = frozenset(op.mcp for op in OPERATIONS if op.mcp)
 
 _SCHEMA_HINT = "see the tool's inputSchema in tools/list"
 
@@ -116,50 +103,13 @@ def _update_changes_schema() -> dict[str, Any]:
     }
 
 
-def _tool_definitions() -> list[dict[str, Any]]:
-    read_only = {
-        "tasksmith_list": (
-            "List tasks (read-only). Use returned gids with other tools. "
-            "Optional dry_run is not applicable."
-        ),
-        "tasksmith_show": (
-            "Show one task by gid (read-only). Discover gids with tasksmith_list."
-        ),
-        "tasksmith_tags": (
-            "Summarize tasks grouped by tag (read-only)."
-        ),
-        "tasksmith_fields": (
-            "List task field definitions (read-only)."
-        ),
-    }
-    write_tools = {
-        "tasksmith_create": (
-            "Register tasks from intake items (writes the store). "
-            "Set dry_run to preview without writing."
-        ),
-        "tasksmith_update": (
-            "Patch task fields (writes the store). Discover gids with tasksmith_list. "
-            "Set dry_run to preview without writing."
-        ),
-        "tasksmith_done": (
-            "Mark a task done (writes the store). Set dry_run to preview without writing."
-        ),
-        "tasksmith_cancel": (
-            "Cancel a task (writes the store). Set dry_run to preview without writing."
-        ),
-        "tasksmith_reopen": (
-            "Reopen a task (writes the store). Set dry_run to preview without writing."
-        ),
-        "tasksmith_comment": (
-            "Append a comment (writes the store). Set dry_run to preview without writing."
-        ),
-        "tasksmith_approve": (
-            "Approve a task in REVIEW and move it to READY (writes the store). "
-            "Set dry_run to confirm the gid exists without writing."
-        ),
-    }
-    destructive = frozenset({"tasksmith_done", "tasksmith_cancel", "tasksmith_approve"})
+_DRY_RUN_PROPERTY = {
+    "type": "boolean",
+    "description": "When true, do not write the store.",
+}
 
+
+def _input_schemas() -> dict[str, dict[str, Any]]:
     list_schema = {
         "type": "object",
         "properties": {
@@ -240,10 +190,6 @@ def _tool_definitions() -> list[dict[str, Any]]:
                 "description": "Tags applied to every item.",
             },
             "reference": {"type": "string", "description": "Reference text for intake."},
-            "dry_run": {
-                "type": "boolean",
-                "description": "When true, do not write the store.",
-            },
         },
         "required": ["items"],
         "additionalProperties": False,
@@ -263,10 +209,6 @@ def _tool_definitions() -> list[dict[str, Any]]:
                 "items": {"type": "string"},
                 "description": "Tags to remove.",
             },
-            "dry_run": {
-                "type": "boolean",
-                "description": "When true, do not write the store.",
-            },
         },
         "required": ["gid"],
         "additionalProperties": False,
@@ -276,10 +218,6 @@ def _tool_definitions() -> list[dict[str, Any]]:
         "properties": {
             "gid": {"type": "string", "description": "Task GID."},
             "note": {"type": "string", "description": "Note text."},
-            "dry_run": {
-                "type": "boolean",
-                "description": "When true, do not write the store.",
-            },
         },
         "required": ["gid"],
         "additionalProperties": False,
@@ -288,10 +226,6 @@ def _tool_definitions() -> list[dict[str, Any]]:
         "type": "object",
         "properties": {
             "gid": {"type": "string", "description": "Task GID."},
-            "dry_run": {
-                "type": "boolean",
-                "description": "When true, do not write the store.",
-            },
         },
         "required": ["gid"],
         "additionalProperties": False,
@@ -301,16 +235,65 @@ def _tool_definitions() -> list[dict[str, Any]]:
         "properties": {
             "gid": {"type": "string", "description": "Task GID."},
             "text": {"type": "string", "description": "Comment text."},
-            "dry_run": {
-                "type": "boolean",
-                "description": "When true, do not write the store.",
-            },
         },
         "required": ["gid", "text"],
         "additionalProperties": False,
     }
-
-    schemas = {
+    intake_seen_schema = {
+        "type": "object",
+        "properties": {
+            "unseen": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Source IDs to filter as unseen.",
+            },
+        },
+        "additionalProperties": False,
+    }
+    external_add_schema = {
+        "type": "object",
+        "properties": {
+            "title": {"type": "string", "description": "Task title."},
+            "check": {"type": "string", "description": "Probe name."},
+            "at": {
+                "type": "string",
+                "description": "Check at (YYYY-MM-DDTHH:MM).",
+            },
+            "in_minutes": {"type": "integer", "description": "Minutes from now."},
+            "check_every": {
+                "type": "integer",
+                "description": "Check interval minutes (default 60).",
+            },
+            "check_max": {
+                "type": "integer",
+                "description": "Max check attempts (default 5).",
+            },
+            "check_window": {
+                "type": "string",
+                "description": "Check window HH:MM-HH:MM.",
+            },
+            "params": {
+                "type": "object",
+                "additionalProperties": {"type": "string"},
+                "description": "Probe parameters.",
+            },
+            "report_to": {"type": "string", "description": "Report destination."},
+            "depends_on": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Dependency gids.",
+            },
+            "tags": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Tags.",
+            },
+            "project": {"type": "string", "description": "Project GID."},
+        },
+        "required": ["title", "check"],
+        "additionalProperties": False,
+    }
+    return {
         "tasksmith_list": list_schema,
         "tasksmith_show": show_schema,
         "tasksmith_tags": tags_schema,
@@ -322,21 +305,40 @@ def _tool_definitions() -> list[dict[str, Any]]:
         "tasksmith_reopen": gid_schema,
         "tasksmith_comment": comment_schema,
         "tasksmith_approve": gid_note_schema,
+        "tasksmith_intake_seen": intake_seen_schema,
+        "tasksmith_external_add": external_add_schema,
     }
 
+
+_INPUT_SCHEMAS: dict[str, dict[str, Any]] = _input_schemas()
+
+
+def _tool_definitions() -> list[dict[str, Any]]:
     tools: list[dict[str, Any]] = []
-    for name in sorted(_USER_TOOL_NAMES):
-        read_only_hint = name in read_only
-        entry: dict[str, Any] = {
-            "name": name,
-            "description": read_only.get(name) or write_tools[name],
-            "inputSchema": schemas[name],
-            "annotations": {
-                "readOnlyHint": read_only_hint,
-                "destructiveHint": name in destructive if not read_only_hint else False,
-            },
-        }
-        tools.append(entry)
+    mcp_ops = sorted((op for op in OPERATIONS if op.mcp), key=lambda op: op.mcp or "")
+    for op in mcp_ops:
+        name = op.mcp
+        assert name is not None
+        base = _INPUT_SCHEMAS.get(name)
+        if base is None:
+            raise KeyError(f"missing input schema for MCP tool {name!r}")
+        schema = json.loads(json.dumps(base))
+        if op.kind != "read":
+            props = dict(schema.setdefault("properties", {}))
+            props["dry_run"] = dict(_DRY_RUN_PROPERTY)
+            schema["properties"] = props
+        read_only = op.kind == "read"
+        tools.append(
+            {
+                "name": name,
+                "description": op.summary,
+                "inputSchema": schema,
+                "annotations": {
+                    "readOnlyHint": read_only,
+                    "destructiveHint": (op.kind == "destructive") if not read_only else False,
+                },
+            }
+        )
     return tools
 
 
@@ -381,6 +383,15 @@ def _optional_bool(arguments: dict[str, Any], key: str) -> bool:
     value = arguments[key]
     if not isinstance(value, bool):
         raise _usage_error(f"{key} must be a boolean")
+    return value
+
+
+def _optional_int(arguments: dict[str, Any], key: str) -> int | None:
+    if key not in arguments or arguments[key] is None:
+        return None
+    value = arguments[key]
+    if not isinstance(value, int):
+        raise _usage_error(f"{key} must be an integer")
     return value
 
 
@@ -539,6 +550,53 @@ def _invoke_tool(name: str, arguments: dict[str, Any]) -> tuple[Any, bool]:
                 return {"dry_run": True, "gid": gid, "command": "approve"}, False
             return ops.approve(gid, note=note), False
 
+        if name == "tasksmith_intake_seen":
+            from tasksmith import intake as intake_mod
+
+            unseen_ids = _optional_string_list(arguments, "unseen")
+            if unseen_ids:
+                return intake_mod.unseen(unseen_ids), False
+            return {"count": len(intake_mod.seen_ids())}, False
+
+        if name == "tasksmith_external_add":
+            if "title" not in arguments or not isinstance(arguments["title"], str):
+                raise _usage_error("missing required argument: title")
+            if "check" not in arguments or not isinstance(arguments["check"], str):
+                raise _usage_error("missing required argument: check")
+            params_raw = arguments.get("params")
+            params = None
+            if params_raw is not None:
+                if not isinstance(params_raw, dict) or not all(
+                    isinstance(v, str) for v in params_raw.values()
+                ):
+                    raise _usage_error("params must be an object of strings")
+                params = dict(params_raw)
+            check_every = arguments.get("check_every", 60)
+            check_max = arguments.get("check_max", 5)
+            if not isinstance(check_every, int):
+                raise _usage_error("check_every must be an integer")
+            if not isinstance(check_max, int):
+                raise _usage_error("check_max must be an integer")
+            dry_run = _optional_bool(arguments, "dry_run")
+            return (
+                ops.external_add(
+                    title=arguments["title"],
+                    check=arguments["check"],
+                    at=_optional_str(arguments, "at"),
+                    in_minutes=_optional_int(arguments, "in_minutes"),
+                    check_every=check_every,
+                    check_max=check_max,
+                    check_window=_optional_str(arguments, "check_window"),
+                    params=params,
+                    report_to=_optional_str(arguments, "report_to"),
+                    depends_on=_optional_string_list(arguments, "depends_on") or None,
+                    tags=_optional_string_list(arguments, "tags") or None,
+                    project_id=_optional_str(arguments, "project"),
+                    dry_run=dry_run,
+                ),
+                False,
+            )
+
         if name == "tasksmith_comment":
             gid = _require_gid(arguments)
             dry_run = _optional_bool(arguments, "dry_run")
@@ -570,7 +628,7 @@ def _handle_tools_call(msg_id: Any, params: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(arguments, dict):
         return _jsonrpc_error(msg_id, -32602, "Invalid params: arguments must be an object")
 
-    if name not in _USER_TOOL_NAMES:
+    if name not in _MCP_TOOL_NAMES:
         return _jsonrpc_error(msg_id, -32602, f"Unknown tool: {name}")
 
     try:

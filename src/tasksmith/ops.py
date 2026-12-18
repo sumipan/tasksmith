@@ -2,31 +2,42 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import Mapping, Sequence
-from datetime import date
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from tasksmith.body import is_controlled_notes, parse_meta_field, parse_sections
+from tasksmith.external import external_violations, new_external_body, parse_check_at
 from tasksmith.fields import apply, read, validate
 from tasksmith.gates import check_design_doc, format_violations_comment
 from tasksmith.model import PipelineState
 from tasksmith.runtime import task_store
-from tasksmith.settings import local_today
+from tasksmith.settings import local_today, settings
 from tasksmith.store import TaskStore
 from tasksmith.tags import parse_tags, set_tags
 from tasksmith.transition import has_pipeline_status_line, transition_task
 
 __all__ = [
+    "ExternalInputError",
     "approve",
     "cancel",
     "comment",
     "done",
+    "external_add",
     "list_tasks",
     "preview_update",
     "reopen",
     "show",
     "update",
 ]
+
+_AT_HAS_SECONDS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:")
+
+
+class ExternalInputError(ValueError):
+    """Invalid arguments for external task creation."""
 
 
 def _gid_key(gid: str) -> tuple[int, str]:
@@ -395,3 +406,70 @@ def comment(task_gid: str, text: str) -> None:
     if has_pipeline_status_line(body):
         raise ValueError("comment text must not contain a line starting with 'PIPELINE_STATUS:'")
     task_store().add_comment(task_gid, body)
+
+
+def external_add(
+    *,
+    title: str,
+    check: str,
+    at: str | None = None,
+    in_minutes: int | None = None,
+    check_every: int = 60,
+    check_max: int = 5,
+    check_window: str | None = None,
+    params: Mapping[str, str] | None = None,
+    report_to: str | None = None,
+    depends_on: Sequence[str] | None = None,
+    tags: Sequence[str] | None = None,
+    project_id: str | None = None,
+    dry_run: bool = False,
+) -> dict:
+    if at is not None and in_minutes is not None:
+        raise ExternalInputError("at and in_minutes are mutually exclusive")
+    if at is None and in_minutes is None:
+        raise ExternalInputError("at or in_minutes is required")
+    if at is not None and _AT_HAS_SECONDS_RE.match(at.strip()):
+        raise ExternalInputError("--at must not include seconds")
+    if in_minutes is not None and in_minutes < 0:
+        raise ExternalInputError("--in must be non-negative")
+    if check_max < 1:
+        raise ExternalInputError("check_max must be at least 1")
+    st = settings()
+    tz = ZoneInfo(st.timezone)
+    if in_minutes is not None:
+        check_at = datetime.now(tz) + timedelta(minutes=in_minutes)
+    else:
+        try:
+            check_at = parse_check_at(at or "")
+        except ValueError as exc:
+            raise ExternalInputError(str(exc)) from exc
+    body = new_external_body(
+        objective=title,
+        check=check,
+        check_at=check_at,
+        check_every=check_every,
+        check_max=check_max,
+        check_window=check_window,
+        params=dict(params) if params else None,
+        report_to=report_to,
+    )
+    ext_secs = parse_sections(body)
+    violations = external_violations(ext_secs) if ext_secs else []
+    if violations:
+        raise ExternalInputError(violations[0].message)
+    if dry_run:
+        return {"dry_run": True, "title": title}
+    field_values: dict[str, object] = {}
+    if depends_on:
+        field_values["depends_on"] = list(depends_on)
+    if tags:
+        field_values["tags"] = list(tags)
+    if field_values:
+        validated = validate(field_values, for_create=True, store=task_store())
+        body, _store_args = apply(body, validated)
+    gid = task_store().create_task(
+        title,
+        body=body,
+        project_gid=project_id,
+    )
+    return {"gid": gid}

@@ -5,16 +5,15 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import shlex
 import sys
+from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from tasksmith import ops
 from tasksmith.execution import GhdagExecutor, GhdagThinker, set_executor, set_thinker
-from tasksmith.external import new_external_body, parse_check_at
 from tasksmith.file_channel import FileChannel
 from tasksmith.human import record_human_reply, request_human
 from tasksmith.intake import (
@@ -25,6 +24,7 @@ from tasksmith.intake import (
     unseen,
 )
 from tasksmith.local import LocalTaskStore
+from tasksmith.operations import OPERATIONS
 from tasksmith.reconcile import ReconcileResult, reconcile
 from tasksmith.runtime import set_human_channel, set_task_store, task_store
 from tasksmith.sections import SectionsConfig, sections_config_from_mapping
@@ -43,9 +43,6 @@ from tasksmith.tick import (
 )
 
 __all__ = ["main"]
-
-_AT_HAS_SECONDS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:")
-
 
 class _CliError(Exception):
     def __init__(
@@ -205,6 +202,13 @@ def _error_from_exception(
 ) -> _CliError:
     if isinstance(exc, _CliError):
         return exc
+    if isinstance(exc, ops.ExternalInputError):
+        return _CliError(
+            "CLI_USAGE",
+            str(exc),
+            hint=_command_help_hint(command),
+            details={},
+        )
     if isinstance(exc, TaskNotFoundError):
         missing = gid or "?"
         return _CliError(
@@ -543,6 +547,276 @@ def _format_reconcile_text(result: ReconcileResult) -> str:
 
 
 
+def _cli_args_fields(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+
+
+def _cli_args_reconcile(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--project", dest="project_gid", default=None, help="Project GID filter.")
+    p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+
+
+def _cli_args_tick(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--project", dest="project_gid", default=None, help="Project GID filter.")
+    p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+    p.add_argument("--max", type=_at_least_zero, default=None, help="Max concurrent AI runs (>=0).")
+    p.add_argument("--max-human", dest="max_human", type=int, default=3, help="Max human requests.")
+    p.add_argument("--max-review", dest="max_review", type=int, default=1, help="Max review transitions.")
+    p.add_argument("--max-rollup", dest="max_rollup", type=int, default=5, help="Max rollup actions.")
+    p.add_argument("--max-adopt", dest="max_adopt", type=int, default=10, help="Max adoption actions.")
+    p.add_argument(
+        "--max-section",
+        dest="max_section",
+        type=int,
+        default=5,
+        help="Max section assignments per tick.",
+    )
+    p.add_argument(
+        "--max-external",
+        dest="max_external",
+        type=int,
+        default=3,
+        help="Max external probes per tick.",
+    )
+    p.add_argument(
+        "--sections-file",
+        dest="sections_file",
+        default=None,
+        help="JSON file describing section rules.",
+    )
+
+
+def _cli_args_section(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--project", dest="project_gid", default=None, help="Project GID filter.")
+    p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+    p.add_argument(
+        "--max-section",
+        dest="max_section",
+        type=_at_least_zero,
+        default=200,
+        help="Max section assignments (>=0).",
+    )
+    p.add_argument(
+        "--sections-file",
+        dest="sections_file",
+        default=None,
+        help="JSON file describing section rules (required with --root).",
+    )
+
+
+def _cli_args_adopt(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--project", dest="project_gid", default=None, help="Project GID filter.")
+    p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+    p.add_argument("--max-adopt", dest="max_adopt", type=int, default=10, help="Max adoptions.")
+
+
+def _cli_args_finish_node(p: argparse.ArgumentParser) -> None:
+    p.add_argument("task_gid", help="Task GID.")
+    p.add_argument("--result", dest="result_path", required=True, help="Result file path.")
+    p.add_argument("--meta-digest", dest="meta_digest", required=True, help="Control meta digest.")
+    p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+
+
+def _cli_args_recover(p: argparse.ArgumentParser) -> None:
+    p.add_argument("task_gid", help="Task GID.")
+    p.add_argument("--project", dest="project_gid", default=None, help="Project GID filter.")
+    p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+
+
+def _cli_args_request_human(p: argparse.ArgumentParser) -> None:
+    p.add_argument("task_gid", help="Task GID.")
+    p.add_argument("--project", dest="project_gid", default=None, help="Project GID filter.")
+    p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+
+
+def _cli_args_record_human_reply(p: argparse.ArgumentParser) -> None:
+    p.add_argument("task_gid", help="Task GID.")
+    p.add_argument("--message", required=True, help="Reply message text.")
+    p.add_argument("--ref", required=True, help="Pending request reference.")
+    p.add_argument("--project", dest="project_gid", default=None, help="Project GID filter.")
+    p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+
+
+def _cli_args_metrics(p: argparse.ArgumentParser) -> None:
+    p.add_argument(
+        "--days",
+        type=_at_least_one,
+        default=7,
+        help="Number of days to include (>=1).",
+    )
+    p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+
+
+def _cli_args_intake(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--items", required=True, help="JSON file of intake items.")
+    p.add_argument("--tag", action="append", required=True, dest="tag", help="Tag (repeatable).")
+    p.add_argument("--reference", default=None, help="Reference text for intake.")
+    p.add_argument("--project", dest="project_gid", default=None, help="Project GID.")
+    p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+
+
+def _cli_args_add(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--name", required=True, help="Task name.")
+    p.add_argument("--tag", action="append", required=True, dest="tag", help="Tag (repeatable).")
+    p.add_argument(
+        "--set",
+        action="append",
+        default=None,
+        help="field=value (repeatable). List fields with 'tasksmith fields'.",
+    )
+    p.add_argument("--due", dest="due_on", default=None, help="Due date YYYY-MM-DD.")
+    p.add_argument("--reference", default=None, help="Reference text for intake.")
+    p.add_argument("--project", dest="project_gid", default=None, help="Project GID.")
+    p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+
+
+def _cli_args_intake_seen(p: argparse.ArgumentParser) -> None:
+    p.add_argument(
+        "--unseen",
+        action="append",
+        default=None,
+        dest="unseen_ids",
+        help="Source IDs to filter as unseen (repeatable).",
+    )
+    p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+
+
+def _cli_args_tags(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--project", dest="project_gid", default=None, help="Project GID filter.")
+    p.add_argument("--finished-since", dest="finished_since", default=None, help="Filter ISO instant.")
+    p.add_argument("--finished-until", dest="finished_until", default=None, help="Filter ISO instant.")
+    p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+
+
+def _cli_args_external_add(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--title", required=True, help="Task title.")
+    p.add_argument("--check", dest="external_check", required=True, help="Probe name.")
+    at_group = p.add_mutually_exclusive_group(required=True)
+    at_group.add_argument("--at", dest="at_iso", default=None, help="Check at (YYYY-MM-DDTHH:MM).")
+    at_group.add_argument("--in", dest="in_minutes", type=int, default=None, help="Minutes from now.")
+    p.add_argument("--every", dest="check_every", type=int, default=60, help="Check interval minutes.")
+    p.add_argument(
+        "--check-max",
+        dest="check_max",
+        type=_at_least_one,
+        default=5,
+        help="Max check attempts (>=1).",
+    )
+    p.add_argument("--window", dest="check_window", default=None, help="Check window HH:MM-HH:MM.")
+    p.add_argument("--param", action="append", default=[], help="Probe param key=value.")
+    p.add_argument("--report-to", dest="report_to", default=None, help="Report destination.")
+    p.add_argument("--depends-on", action="append", default=None, dest="depends_on", help="Dependency gid.")
+    p.add_argument("--tag", action="append", default=None, dest="tag", help="Tag (repeatable).")
+    p.add_argument("--project", dest="project_gid", default=None, help="Project GID.")
+    p.add_argument("--json", action="store_true", help='Emit {"gid": "..."} on stdout.')
+
+
+def _cli_args_show(p: argparse.ArgumentParser) -> None:
+    p.add_argument("task_gid", help="Task GID.")
+    p.add_argument("--history", type=int, default=5, help="Story count.")
+    p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+
+
+def _cli_args_list(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--project", dest="project_gid", default=None, help="Project GID filter.")
+    p.add_argument(
+        "--status",
+        default="open",
+        choices=("open", "done", "all"),
+        help="Status filter.",
+    )
+    p.add_argument("--owner", default=None, help="Owner filter.")
+    p.add_argument(
+        "--executor",
+        default=None,
+        help="Executor filter (exact match, e.g. persona:alice).",
+    )
+    p.add_argument("--tag", default=None, help="Tag filter.")
+    p.add_argument("--due-before", dest="due_before", default=None, help="Due before YYYY-MM-DD.")
+    p.add_argument(
+        "--overdue",
+        action="store_true",
+        help="Only open tasks whose due date is before today in the configured timezone.",
+    )
+    p.add_argument("--sort", default="due", choices=("due", "id"), help="Sort order.")
+    p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+
+
+def _cli_args_update(p: argparse.ArgumentParser) -> None:
+    p.add_argument("task_gid", help="Task GID.")
+    p.add_argument(
+        "--set",
+        action="append",
+        default=None,
+        help="field=value (repeatable). List fields with 'tasksmith fields'.",
+    )
+    p.add_argument("--add-tag", action="append", default=None, dest="add_tag", help="Add tag.")
+    p.add_argument("--remove-tag", action="append", default=None, dest="remove_tag", help="Remove tag.")
+    p.add_argument("--due", dest="due_on", default=None, help="Due date YYYY-MM-DD.")
+    p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+
+
+def _cli_args_done(p: argparse.ArgumentParser) -> None:
+    p.add_argument("task_gid", help="Task GID.")
+    p.add_argument("--note", default="", help="Note text.")
+    p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+
+
+def _cli_args_cancel(p: argparse.ArgumentParser) -> None:
+    p.add_argument("task_gid", help="Task GID.")
+    p.add_argument("--note", default="", help="Note text.")
+    p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+
+
+def _cli_args_reopen(p: argparse.ArgumentParser) -> None:
+    p.add_argument("task_gid", help="Task GID.")
+    p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+
+
+def _cli_args_approve(p: argparse.ArgumentParser) -> None:
+    p.add_argument("task_gid", help="Task GID.")
+    p.add_argument("--note", default="", help="Note text.")
+    p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+
+
+def _cli_args_comment(p: argparse.ArgumentParser) -> None:
+    p.add_argument("task_gid", help="Task GID.")
+    p.add_argument("--text", required=True, help="Comment text.")
+    p.add_argument("--json", action="store_true", help='Emit {"gid": "..."} on stdout.')
+
+
+def _cli_args_mcp(p: argparse.ArgumentParser) -> None:
+    return
+
+
+_CLI_ARGUMENTS: dict[str, Callable[[argparse.ArgumentParser], None]] = {
+    "fields": _cli_args_fields,
+    "list": _cli_args_list,
+    "show": _cli_args_show,
+    "tags": _cli_args_tags,
+    "intake": _cli_args_intake,
+    "add": _cli_args_add,
+    "intake-seen": _cli_args_intake_seen,
+    "external-add": _cli_args_external_add,
+    "update": _cli_args_update,
+    "done": _cli_args_done,
+    "cancel": _cli_args_cancel,
+    "reopen": _cli_args_reopen,
+    "approve": _cli_args_approve,
+    "comment": _cli_args_comment,
+    "reconcile": _cli_args_reconcile,
+    "tick": _cli_args_tick,
+    "section": _cli_args_section,
+    "adopt": _cli_args_adopt,
+    "finish-node": _cli_args_finish_node,
+    "recover": _cli_args_recover,
+    "request-human": _cli_args_request_human,
+    "record-human-reply": _cli_args_record_human_reply,
+    "metrics": _cli_args_metrics,
+    "mcp": _cli_args_mcp,
+}
+
+
 def _build_parser() -> _ArgParser:
     parser = _ArgParser(prog="tasksmith", allow_abbrev=False)
     parser.add_argument(
@@ -569,240 +843,37 @@ def _build_parser() -> _ArgParser:
     )
 
     subs = parser.add_subparsers(dest="command", required=True)
+    ext_sub = None
+    covered: set[str] = set()
 
-    fld = subs.add_parser("fields", allow_abbrev=False, help="List task field definitions.")
-    fld.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+    for op in OPERATIONS:
+        if len(op.cli) == 2:
+            if ext_sub is None:
+                ext = subs.add_parser(
+                    "external",
+                    allow_abbrev=False,
+                    help="External-owner tasks.",
+                )
+                ext_sub = ext.add_subparsers(dest="external_command", required=True)
+            p = ext_sub.add_parser(op.cli[1], allow_abbrev=False, help=op.summary)
+        else:
+            p = subs.add_parser(op.cli[0], allow_abbrev=False, help=op.summary)
+        try:
+            arg_fn = _CLI_ARGUMENTS[op.name]
+        except KeyError as exc:
+            raise KeyError(f"missing CLI arguments for operation {op.name!r}") from exc
+        arg_fn(p)
+        if op.kind != "read":
+            p.add_argument("--dry-run", action="store_true", help="Do not write changes.")
+        covered.add(op.name)
 
-    rec = subs.add_parser("reconcile", allow_abbrev=False, help="Classify incomplete tasks.")
-    rec.add_argument("--project", dest="project_gid", default=None, help="Project GID filter.")
-    rec.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
-
-    tick_p = subs.add_parser("tick", allow_abbrev=False, help="Advance the pipeline.")
-    tick_p.add_argument("--project", dest="project_gid", default=None, help="Project GID filter.")
-    tick_p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
-    tick_p.add_argument("--dry-run", action="store_true", help="Do not write changes.")
-    tick_p.add_argument("--max", type=_at_least_zero, default=None, help="Max concurrent AI runs (>=0).")
-    tick_p.add_argument("--max-human", dest="max_human", type=int, default=3, help="Max human requests.")
-    tick_p.add_argument("--max-review", dest="max_review", type=int, default=1, help="Max review transitions.")
-    tick_p.add_argument("--max-rollup", dest="max_rollup", type=int, default=5, help="Max rollup actions.")
-    tick_p.add_argument("--max-adopt", dest="max_adopt", type=int, default=10, help="Max adoption actions.")
-    tick_p.add_argument(
-        "--max-section",
-        dest="max_section",
-        type=int,
-        default=5,
-        help="Max section assignments per tick.",
-    )
-    tick_p.add_argument(
-        "--max-external",
-        dest="max_external",
-        type=int,
-        default=3,
-        help="Max external probes per tick.",
-    )
-    tick_p.add_argument(
-        "--sections-file",
-        dest="sections_file",
-        default=None,
-        help="JSON file describing section rules.",
-    )
-
-    sec = subs.add_parser("section", allow_abbrev=False, help="Assign section metadata.")
-    sec.add_argument("--project", dest="project_gid", default=None, help="Project GID filter.")
-    sec.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
-    sec.add_argument("--dry-run", action="store_true", help="Do not write changes.")
-    sec.add_argument(
-        "--max-section",
-        dest="max_section",
-        type=_at_least_zero,
-        default=200,
-        help="Max section assignments (>=0).",
-    )
-    sec.add_argument(
-        "--sections-file",
-        dest="sections_file",
-        default=None,
-        help="JSON file describing section rules (required with --root).",
-    )
-
-    adopt_p = subs.add_parser("adopt", allow_abbrev=False, help="Adopt store completion flags.")
-    adopt_p.add_argument("--project", dest="project_gid", default=None, help="Project GID filter.")
-    adopt_p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
-    adopt_p.add_argument("--dry-run", action="store_true", help="Do not write changes.")
-    adopt_p.add_argument("--max-adopt", dest="max_adopt", type=int, default=10, help="Max adoptions.")
-
-    fin = subs.add_parser("finish-node", allow_abbrev=False, help="Apply a job result to a task.")
-    fin.add_argument("task_gid", help="Task GID.")
-    fin.add_argument("--result", dest="result_path", required=True, help="Result file path.")
-    fin.add_argument("--meta-digest", dest="meta_digest", required=True, help="Control meta digest.")
-    fin.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
-    fin.add_argument("--dry-run", action="store_true", help="Do not write changes.")
-
-    recov = subs.add_parser("recover", allow_abbrev=False, help="Retry a stuck AI node.")
-    recov.add_argument("task_gid", help="Task GID.")
-    recov.add_argument("--project", dest="project_gid", default=None, help="Project GID filter.")
-    recov.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
-    recov.add_argument("--dry-run", action="store_true", help="Do not write changes.")
-
-    rh = subs.add_parser("request-human", allow_abbrev=False, help="Send a human request.")
-    rh.add_argument("task_gid", help="Task GID.")
-    rh.add_argument("--project", dest="project_gid", default=None, help="Project GID filter.")
-    rh.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
-    rh.add_argument("--dry-run", action="store_true", help="Do not write changes.")
-
-    rhr = subs.add_parser("record-human-reply", allow_abbrev=False, help="Record a human reply.")
-    rhr.add_argument("task_gid", help="Task GID.")
-    rhr.add_argument("--message", required=True, help="Reply message text.")
-    rhr.add_argument("--ref", required=True, help="Pending request reference.")
-    rhr.add_argument("--project", dest="project_gid", default=None, help="Project GID filter.")
-    rhr.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
-    rhr.add_argument("--dry-run", action="store_true", help="Do not write changes.")
-
-    metrics_p = subs.add_parser("metrics", allow_abbrev=False, help="Show rolling metrics.")
-    metrics_p.add_argument(
-        "--days",
-        type=_at_least_one,
-        default=7,
-        help="Number of days to include (>=1).",
-    )
-    metrics_p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
-
-    intake_p = subs.add_parser("intake", allow_abbrev=False, help="Register tasks from a JSON file.")
-    intake_p.add_argument("--items", required=True, help="JSON file of intake items.")
-    intake_p.add_argument("--tag", action="append", required=True, dest="tag", help="Tag (repeatable).")
-    intake_p.add_argument("--reference", default=None, help="Reference text for intake.")
-    intake_p.add_argument("--project", dest="project_gid", default=None, help="Project GID.")
-    intake_p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
-    intake_p.add_argument("--dry-run", action="store_true", help="Do not write changes.")
-
-    add_p = subs.add_parser(
-        "add",
-        allow_abbrev=False,
-        help="Register a single task from CLI arguments.",
-    )
-    add_p.add_argument("--name", required=True, help="Task name.")
-    add_p.add_argument("--tag", action="append", required=True, dest="tag", help="Tag (repeatable).")
-    add_p.add_argument(
-        "--set",
-        action="append",
-        default=None,
-        help="field=value (repeatable). List fields with 'tasksmith fields'.",
-    )
-    add_p.add_argument("--due", dest="due_on", default=None, help="Due date YYYY-MM-DD.")
-    add_p.add_argument("--reference", default=None, help="Reference text for intake.")
-    add_p.add_argument("--project", dest="project_gid", default=None, help="Project GID.")
-    add_p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
-    add_p.add_argument("--dry-run", action="store_true", help="Do not write changes.")
-
-    seen_p = subs.add_parser("intake-seen", allow_abbrev=False, help="Query intake seen state.")
-    seen_p.add_argument(
-        "--unseen",
-        action="append",
-        default=None,
-        dest="unseen_ids",
-        help="Source IDs to filter as unseen (repeatable).",
-    )
-    seen_p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
-
-    tags_p = subs.add_parser("tags", allow_abbrev=False, help="Summarize tasks by tag.")
-    tags_p.add_argument("--project", dest="project_gid", default=None, help="Project GID filter.")
-    tags_p.add_argument("--finished-since", dest="finished_since", default=None, help="Filter ISO instant.")
-    tags_p.add_argument("--finished-until", dest="finished_until", default=None, help="Filter ISO instant.")
-    tags_p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
-
-    ext = subs.add_parser("external", allow_abbrev=False, help="External-owner tasks.")
-    ext_sub = ext.add_subparsers(dest="external_command", required=True)
-    add = ext_sub.add_parser("add", allow_abbrev=False, help="Create an EXTERNAL task.")
-    add.add_argument("--title", required=True, help="Task title.")
-    add.add_argument("--check", dest="external_check", required=True, help="Probe name.")
-    at_group = add.add_mutually_exclusive_group(required=True)
-    at_group.add_argument("--at", dest="at_iso", default=None, help="Check at (YYYY-MM-DDTHH:MM).")
-    at_group.add_argument("--in", dest="in_minutes", type=int, default=None, help="Minutes from now.")
-    add.add_argument("--every", dest="check_every", type=int, default=60, help="Check interval minutes.")
-    add.add_argument(
-        "--check-max",
-        dest="check_max",
-        type=_at_least_one,
-        default=5,
-        help="Max check attempts (>=1).",
-    )
-    add.add_argument("--window", dest="check_window", default=None, help="Check window HH:MM-HH:MM.")
-    add.add_argument("--param", action="append", default=[], help="Probe param key=value.")
-    add.add_argument("--report-to", dest="report_to", default=None, help="Report destination.")
-    add.add_argument("--depends-on", action="append", default=None, dest="depends_on", help="Dependency gid.")
-    add.add_argument("--tag", action="append", default=None, dest="tag", help="Tag (repeatable).")
-    add.add_argument("--project", dest="project_gid", default=None, help="Project GID.")
-    add.add_argument("--json", action="store_true", help='Emit {"gid": "..."} on stdout.')
-    add.add_argument("--dry-run", action="store_true", help="Do not write changes.")
-
-    show_p = subs.add_parser("show", allow_abbrev=False, help="Show one task.")
-    show_p.add_argument("task_gid", help="Task GID.")
-    show_p.add_argument("--history", type=int, default=5, help="Story count.")
-    show_p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
-
-    list_p = subs.add_parser("list", allow_abbrev=False, help="List tasks.")
-    list_p.add_argument("--project", dest="project_gid", default=None, help="Project GID filter.")
-    list_p.add_argument(
-        "--status",
-        default="open",
-        choices=("open", "done", "all"),
-        help="Status filter.",
-    )
-    list_p.add_argument("--owner", default=None, help="Owner filter.")
-    list_p.add_argument(
-        "--executor",
-        default=None,
-        help="Executor filter (exact match, e.g. persona:alice).",
-    )
-    list_p.add_argument("--tag", default=None, help="Tag filter.")
-    list_p.add_argument("--due-before", dest="due_before", default=None, help="Due before YYYY-MM-DD.")
-    list_p.add_argument(
-        "--overdue",
-        action="store_true",
-        help="Only open tasks whose due date is before today in the configured timezone.",
-    )
-    list_p.add_argument("--sort", default="due", choices=("due", "id"), help="Sort order.")
-    list_p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
-
-    upd = subs.add_parser("update", allow_abbrev=False, help="Patch task fields.")
-    upd.add_argument("task_gid", help="Task GID.")
-    upd.add_argument(
-        "--set",
-        action="append",
-        default=None,
-        help="field=value (repeatable). List fields with 'tasksmith fields'.",
-    )
-    upd.add_argument("--add-tag", action="append", default=None, dest="add_tag", help="Add tag.")
-    upd.add_argument("--remove-tag", action="append", default=None, dest="remove_tag", help="Remove tag.")
-    upd.add_argument("--due", dest="due_on", default=None, help="Due date YYYY-MM-DD.")
-    upd.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
-    upd.add_argument("--dry-run", action="store_true", help="Do not write changes.")
-
-    for name, has_note in (
-        ("done", True),
-        ("cancel", True),
-        ("reopen", False),
-        ("approve", True),
-    ):
-        help_text = (
-            "Approve a REVIEW task (human approval) and move it to READY."
-            if name == "approve"
-            else f"Mark task {name}."
+    if covered != set(_CLI_ARGUMENTS):
+        extra_cli = set(_CLI_ARGUMENTS) - covered
+        extra_ops = covered - set(_CLI_ARGUMENTS)
+        raise ValueError(
+            f"CLI arguments mismatch: extra in table {sorted(extra_ops)}; "
+            f"extra in _CLI_ARGUMENTS {sorted(extra_cli)}"
         )
-        p = subs.add_parser(name, allow_abbrev=False, help=help_text)
-        p.add_argument("task_gid", help="Task GID.")
-        if has_note:
-            p.add_argument("--note", default="", help="Note text.")
-        p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
-        p.add_argument("--dry-run", action="store_true", help="Do not write changes.")
-
-    com = subs.add_parser("comment", allow_abbrev=False, help="Append a comment.")
-    com.add_argument("task_gid", help="Task GID.")
-    com.add_argument("--text", required=True, help="Comment text.")
-    com.add_argument("--json", action="store_true", help='Emit {"gid": "..."} on stdout.')
-    com.add_argument("--dry-run", action="store_true", help="Do not write changes.")
-
-    subs.add_parser("mcp", allow_abbrev=False, help="MCP server over stdio.")
 
     return parser
 
@@ -886,8 +957,6 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str, str]]) -> int:
-    from datetime import datetime, timedelta
-
     if command == "metrics":
         summary = aggregate_metrics(days=args.days)
         if args.json:
@@ -1123,67 +1192,40 @@ def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str,
         return 0
 
     if command == "external-add":
-        if _AT_HAS_SECONDS_RE.match((args.at_iso or "").strip()):
-            _cli_usage("--at must not include seconds", command="external add")
         params: dict[str, str] = {}
         for spec in args.param:
             if "=" not in spec:
                 _cli_usage("--param requires key=value", command="external add")
             key, val = spec.split("=", 1)
             params[key] = val
-        st = settings()
-        tz = ZoneInfo(st.timezone)
-        if args.in_minutes is not None:
-            if args.in_minutes < 0:
-                _cli_usage("--in must be non-negative", command="external add")
-            check_at = datetime.now(tz) + timedelta(minutes=args.in_minutes)
-        else:
-            try:
-                check_at = parse_check_at(args.at_iso or "")
-            except ValueError as exc:
-                _cli_usage(str(exc), command="external add")
-        body = new_external_body(
-            objective=args.title,
-            check=args.external_check,
-            check_at=check_at,
-            check_every=args.check_every,
-            check_max=args.check_max,
-            check_window=args.check_window,
-            params=params or None,
-            report_to=args.report_to,
-        )
-        from tasksmith.body import parse_sections
-        from tasksmith.external import external_violations
-
-        ext_secs = parse_sections(body)
-        violations = external_violations(ext_secs) if ext_secs else []
-        if violations:
-            _cli_usage(violations[0].message, command="external add")
+        try:
+            result = ops.external_add(
+                title=args.title,
+                check=args.external_check,
+                at=args.at_iso,
+                in_minutes=args.in_minutes,
+                check_every=args.check_every,
+                check_max=args.check_max,
+                check_window=args.check_window,
+                params=params or None,
+                report_to=args.report_to,
+                depends_on=args.depends_on,
+                tags=args.tag,
+                project_id=args.project_gid,
+                dry_run=args.dry_run,
+            )
+        except ops.ExternalInputError as exc:
+            _cli_usage(str(exc), command="external add")
         if args.dry_run:
             if args.json:
-                print(json.dumps({"dry_run": True, "title": args.title}, ensure_ascii=False))
+                print(json.dumps(result, ensure_ascii=False))
             else:
                 print(f"dry-run: would create external task {args.title}")
             return 0
-        from tasksmith.fields import apply, validate
-
-        field_values: dict[str, object] = {}
-        if args.depends_on:
-            field_values["depends_on"] = list(args.depends_on)
-        if args.tag:
-            field_values["tags"] = list(args.tag)
-        if field_values:
-            validated = validate(field_values, for_create=True, store=task_store())
-            body, _store_args = apply(body, validated)
-        gid = task_store().create_task(
-            args.title,
-            body=body,
-            project_gid=args.project_gid,
-        )
         if args.json:
-            print(json.dumps({"gid": gid}, ensure_ascii=False))
+            print(json.dumps(result, ensure_ascii=False))
         else:
-            print(gid)
+            print(result["gid"])
         return 0
 
     if command == "reconcile":
