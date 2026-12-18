@@ -121,31 +121,50 @@ def _updatable_field_names() -> list[str]:
     return [f.name for f in FIELDS if f.on_update]
 
 
-def _update_fields_hint() -> str:
+def _creatable_field_names() -> list[str]:
+    from tasksmith.fields import FIELDS
+
+    return [f.name for f in FIELDS if f.on_create]
+
+
+def _fields_hint(*, for_create: bool) -> str:
+    if for_create:
+        names = ", ".join(_creatable_field_names())
+        return f"creatable fields: {names}; see 'tasksmith fields'"
     names = ", ".join(_updatable_field_names())
     return f"updatable fields: {names}; see 'tasksmith fields'"
 
 
-def _validate_update_field_keys(keys: list[str]) -> None:
+def _validate_field_keys(keys: list[str], *, for_create: bool = False) -> None:
     from tasksmith.fields import FIELDS
 
     by_name = {f.name: f for f in FIELDS}
     unknown = sorted(k for k in keys if k not in by_name)
+    hint = _fields_hint(for_create=for_create)
     if unknown:
         raise _CliError(
             "UNKNOWN_FIELD",
             f"unknown fields: {', '.join(unknown)}",
-            hint=_update_fields_hint(),
+            hint=hint,
             details={"fields": unknown},
         )
-    disallowed = sorted(k for k in keys if not by_name[k].on_update)
+    if for_create:
+        disallowed = sorted(k for k in keys if not by_name[k].on_create)
+        msg_prefix = "fields not allowed on create"
+    else:
+        disallowed = sorted(k for k in keys if not by_name[k].on_update)
+        msg_prefix = "fields not allowed on update"
     if disallowed:
         raise _CliError(
             "UNKNOWN_FIELD",
-            f"fields not allowed on update: {', '.join(disallowed)}",
-            hint=_update_fields_hint(),
+            f"{msg_prefix}: {', '.join(disallowed)}",
+            hint=hint,
             details={"fields": disallowed},
         )
+
+
+def _validate_update_field_keys(keys: list[str]) -> None:
+    _validate_field_keys(keys, for_create=False)
 
 
 def _executor_kind_rows() -> list[dict]:
@@ -447,24 +466,49 @@ def _require_route(
         _cli_usage(f"--route is required for {command}", command=command)
 
 
-def _parse_set_changes(set_specs: list[str] | None) -> dict[str, object]:
+_ADD_SET_FIELDS = frozenset({"name", "due_on", "tags"})
+
+
+def _parse_set_changes(
+    set_specs: list[str] | None,
+    *,
+    command: str = "update",
+) -> dict[str, object]:
     changes: dict[str, object] = {}
     for spec in set_specs or []:
         if "=" not in spec:
-            _cli_usage("--set requires field=value", command="update")
+            _cli_usage("--set requires field=value", command=command)
         key, raw = spec.split("=", 1)
         key = key.strip()
         if key == "tags":
+            if command == "add":
+                _cli_usage(
+                    "tags cannot be set via --set; use --tag",
+                    hint="use --tag",
+                    command=command,
+                )
             _cli_usage(
                 "tags cannot be set directly; use --add-tag / --remove-tag",
                 hint="use --add-tag / --remove-tag",
-                command="update",
+                command=command,
             )
         if key == "depends_on":
             changes[key] = [p.strip() for p in raw.split(",") if p.strip()]
         else:
             changes[key] = raw
     return changes
+
+
+def _reject_add_set_dedicated_fields(set_specs: list[str] | None) -> None:
+    for spec in set_specs or []:
+        if "=" not in spec:
+            continue
+        key = spec.split("=", 1)[0].strip()
+        if key in _ADD_SET_FIELDS:
+            _cli_usage(
+                f"{key} cannot be set via --set; use dedicated options",
+                command="add",
+            )
 
 
 def _emit_task_view(data: dict, *, json_out: bool) -> None:
@@ -630,6 +674,25 @@ def _build_parser() -> _ArgParser:
     intake_p.add_argument("--project", dest="project_gid", default=None, help="Project GID.")
     intake_p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
     intake_p.add_argument("--dry-run", action="store_true", help="Do not write changes.")
+
+    add_p = subs.add_parser(
+        "add",
+        allow_abbrev=False,
+        help="Register a single task from CLI arguments.",
+    )
+    add_p.add_argument("--name", required=True, help="Task name.")
+    add_p.add_argument("--tag", action="append", required=True, dest="tag", help="Tag (repeatable).")
+    add_p.add_argument(
+        "--set",
+        action="append",
+        default=None,
+        help="field=value (repeatable). List fields with 'tasksmith fields'.",
+    )
+    add_p.add_argument("--due", dest="due_on", default=None, help="Due date YYYY-MM-DD.")
+    add_p.add_argument("--reference", default=None, help="Reference text for intake.")
+    add_p.add_argument("--project", dest="project_gid", default=None, help="Project GID.")
+    add_p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+    add_p.add_argument("--dry-run", action="store_true", help="Do not write changes.")
 
     seen_p = subs.add_parser("intake-seen", allow_abbrev=False, help="Query intake seen state.")
     seen_p.add_argument(
@@ -864,6 +927,63 @@ def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str,
             )
         return 0 if not result.failed else 1
 
+    if command == "add":
+        from tasksmith.fields import validate
+
+        name = str(args.name).strip()
+        if not name:
+            _cli_usage("--name requires non-empty text", command="add")
+        _reject_add_set_dedicated_fields(args.set)
+        changes = _parse_set_changes(args.set, command="add")
+        _validate_field_keys(list(changes.keys()), for_create=True)
+        if args.due_on:
+            try:
+                changes["due_on"] = parse_due_on(args.due_on)
+            except ValueError as exc:
+                _cli_usage(str(exc), command="add")
+        changes["name"] = name
+        validated = validate(changes, for_create=True, store=task_store())
+        item: dict[str, object] = {"text": str(validated["name"])}
+        for key, value in validated.items():
+            if key == "name":
+                continue
+            item[key] = value
+        result = register_items(
+            [item],
+            project_id=args.project_gid,
+            tags=args.tag,
+            store=task_store(),
+            reference=args.reference,
+            dry_run=args.dry_run,
+        )
+        if result.failed:
+            for row in result.failed:
+                print(
+                    f"failed: {row.get('text', '')} {row.get('error', '')}".strip(),
+                    file=sys.stderr,
+                )
+            if args.json:
+                payload = result_payload(result, store=task_store(), dry_run=args.dry_run)
+                print(json.dumps(payload, ensure_ascii=False, indent=2))
+            return 1
+        dup_gid = result._duplicate_gids.get(name)
+        if dup_gid is not None:
+            if args.json:
+                payload = result_payload(result, store=task_store(), dry_run=args.dry_run)
+                print(json.dumps(payload, ensure_ascii=False, indent=2))
+            else:
+                print(f"duplicate gid={dup_gid}")
+            return 0
+        if args.json:
+            payload = result_payload(result, store=task_store(), dry_run=args.dry_run)
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+        elif args.dry_run:
+            print(f"dry-run name={name} state=REVIEW")
+        else:
+            gid = result.created[0]
+            print(f"created gid={gid} state=REVIEW")
+        return 0
+
     if command == "show":
         data = ops.show(args.task_gid, history=args.history)
         _emit_task_view(data, json_out=args.json)
@@ -888,8 +1008,8 @@ def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str,
         return 0
 
     if command == "update":
-        changes = _parse_set_changes(args.set)
-        _validate_update_field_keys(list(changes.keys()))
+        changes = _parse_set_changes(args.set, command="update")
+        _validate_field_keys(list(changes.keys()), for_create=False)
         if args.due_on:
             try:
                 changes["due_on"] = parse_due_on(args.due_on)

@@ -9,7 +9,7 @@ import re
 import time
 from collections.abc import Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterator
@@ -72,6 +72,7 @@ class IntakeResult:
     created: list[str]
     skipped: list[dict]
     failed: list[dict]
+    _duplicate_gids: dict[str, str] = field(default_factory=dict, repr=False, compare=False)
 
 
 def _utc_iso() -> str:
@@ -330,19 +331,19 @@ def _create_task_from_item(
     return task_gid, store.get_task(task_gid), None
 
 
-def _already_registered(
+def _find_registered(
     existing: list[dict],
     *,
     tags: Sequence[str],
     text: str,
-) -> bool:
+) -> dict | None:
     tag_set = set(tags)
     for task in existing:
         if task.get("name") != text:
             continue
         if tag_set.intersection(parse_tags(task.get("body"))):
-            return True
-    return False
+            return task
+    return None
 
 
 def _process_plain_item(
@@ -357,6 +358,7 @@ def _process_plain_item(
     created: list[str],
     skipped: list[dict],
     failed: list[dict],
+    duplicate_gids: dict[str, str],
     dry_run: bool = False,
 ) -> None:
     text = str(item.get("text", "")).strip()
@@ -371,8 +373,11 @@ def _process_plain_item(
         skipped.append({"text": str(item.get("text", "")), "reason": "empty text"})
         return
 
-    if _already_registered(existing, tags=normalized_tags, text=text) or text in seen_texts:
+    matched = _find_registered(existing, tags=normalized_tags, text=text)
+    if matched is not None or text in seen_texts:
         skipped.append({"text": text, "reason": "already registered"})
+        if matched is not None:
+            duplicate_gids[text] = str(matched["gid"])
         seen_texts.add(text)
         return
 
@@ -442,7 +447,7 @@ def _process_seen_item(
             seen_in_call.add(source_id)
             return
 
-        if _already_registered(existing, tags=normalized_tags, text=text):
+        if _find_registered(existing, tags=normalized_tags, text=text) is not None:
             skipped.append({"text": text, "reason": "already registered"})
             _record("duplicate", None)
             seen_in_call.add(source_id)
@@ -509,6 +514,7 @@ def register_items(
     seen_texts: set[str] = set()
     seen_in_call: set[str] = set()
     resolved_seen: Path | None = None
+    duplicate_gids: dict[str, str] = {}
 
     for item in items:
         validated, val_err = _validate_item(item)
@@ -562,10 +568,16 @@ def register_items(
             created=created,
             skipped=skipped,
             failed=failed,
+            duplicate_gids=duplicate_gids,
             dry_run=dry_run,
         )
 
-    return IntakeResult(created=created, skipped=skipped, failed=failed)
+    return IntakeResult(
+        created=created,
+        skipped=skipped,
+        failed=failed,
+        _duplicate_gids=duplicate_gids,
+    )
 
 
 def result_payload(result: IntakeResult, *, store: TaskStore, dry_run: bool) -> dict:

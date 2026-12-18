@@ -76,6 +76,7 @@ No `console_scripts` entry; invoke as `python -m tasksmith [--root DIR] [--queue
 - `python -m tasksmith record-human-reply` — Record a human reply (`task_gid --message TEXT --ref REF`). Requires `--route`.
 - `python -m tasksmith metrics` — Rolling metrics (`--days`, default 7).
 - `python -m tasksmith intake` — Register tasks from a JSON item file (`--items`, `--tag`, optional `--reference`; items accept unified field keys).
+- `python -m tasksmith add` — Register one task from CLI arguments (`--name`, `--tag`, optional `--set field=value`, `--due`, `--reference`, `--json`, `--dry-run`). Use `intake` for multiple items from a file.
 - `python -m tasksmith show <task_gid>` — Show one task (`--history`, `--json`).
 - `python -m tasksmith list` — List tasks (`--status`, `--owner`, `--tag`, `--due-before`, `--overdue`, `--sort`, `--json`).
 - `python -m tasksmith update <task_gid>` — Patch task fields (`--set field=value`, `--add-tag`, `--remove-tag`, `--due`, `--json`).
