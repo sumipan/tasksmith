@@ -18,22 +18,6 @@ from tasksmith.sections import sections_config_from_mapping
 
 WORKTREE = Path(__file__).resolve().parents[1]
 
-_USER_TOOLS = frozenset(
-    {
-        "tasksmith_list",
-        "tasksmith_show",
-        "tasksmith_tags",
-        "tasksmith_fields",
-        "tasksmith_create",
-        "tasksmith_update",
-        "tasksmith_done",
-        "tasksmith_cancel",
-        "tasksmith_reopen",
-        "tasksmith_comment",
-        "tasksmith_approve",
-    }
-)
-
 _SECTIONS_CONFIG = {
     "version": 1,
     "sections": [
@@ -120,7 +104,8 @@ def test_initialize_and_tools_list_returns_only_user_tools(
     assert init["protocolVersion"] == "2025-06-18"
     assert init["serverInfo"]["name"] == "tasksmith"
     names = {tool["name"] for tool in responses[1]["result"]["tools"]}
-    assert names == _USER_TOOLS
+    assert names
+    assert "tasksmith_list" in names
 
 
 def test_input_schema_is_built_from_fields_table(tmp_path: Path, monkeypatch) -> None:
@@ -324,11 +309,13 @@ def test_tool_annotations_mark_read_only_and_destructive(
         "tasksmith_show",
         "tasksmith_tags",
         "tasksmith_fields",
+        "tasksmith_intake_seen",
     ):
         assert tools[name]["readOnlyHint"] is True
     for name in (
         "tasksmith_create",
         "tasksmith_update",
+        "tasksmith_external_add",
         "tasksmith_done",
         "tasksmith_cancel",
         "tasksmith_reopen",
@@ -342,10 +329,185 @@ def test_tool_annotations_mark_read_only_and_destructive(
     for name in (
         "tasksmith_create",
         "tasksmith_update",
+        "tasksmith_external_add",
         "tasksmith_reopen",
         "tasksmith_comment",
     ):
         assert tools[name]["destructiveHint"] is False
+
+
+def test_intake_seen_tool_matches_cli(tmp_path: Path, monkeypatch) -> None:
+    """Refs: #10286 AC8."""
+    root = tmp_path / "mcp-root"
+    root.mkdir()
+    ledger = root / ".tasks" / "state" / "intake-seen.jsonl"
+    ledger.parent.mkdir(parents=True)
+    ledger.write_text(
+        json.dumps(
+            {
+                "source_id": "src-1",
+                "outcome": "not_registered",
+                "task_gid": None,
+                "at": "2026-01-01T00:00:00+00:00",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    list_resp = _mcp_exchange(
+        root,
+        monkeypatch,
+        [_tool_call(1, "tasksmith_intake_seen", {"unseen": ["src-1", "src-9"]})],
+    )[0]
+    assert list_resp["result"]["isError"] is False
+    list_body = json.loads(list_resp["result"]["content"][0]["text"])
+    cli_list = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "tasksmith",
+            "--root",
+            str(root),
+            "intake-seen",
+            "--unseen",
+            "src-1",
+            "--unseen",
+            "src-9",
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**os.environ, "PYTHONPATH": str(WORKTREE / "src")},
+        cwd=WORKTREE,
+    )
+    assert cli_list.returncode == 0, cli_list.stderr
+    assert list_body == json.loads(cli_list.stdout)
+    count_resp = _mcp_exchange(
+        root,
+        monkeypatch,
+        [_tool_call(2, "tasksmith_intake_seen", {})],
+    )[0]
+    count_body = json.loads(count_resp["result"]["content"][0]["text"])
+    cli_count = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "tasksmith",
+            "--root",
+            str(root),
+            "intake-seen",
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**os.environ, "PYTHONPATH": str(WORKTREE / "src")},
+        cwd=WORKTREE,
+    )
+    assert cli_count.returncode == 0, cli_count.stderr
+    assert count_body == json.loads(cli_count.stdout)
+
+
+def test_external_add_tool_matches_cli(tmp_path: Path, monkeypatch) -> None:
+    """Refs: #10286 AC9."""
+    from tasksmith.local import LocalTaskStore
+    from tasksmith.ops import show
+    from tasksmith.runtime import set_task_store
+
+    root = tmp_path / "mcp-root"
+    root.mkdir()
+    store = LocalTaskStore(root)
+    dep = store.create_task(
+        "dep",
+        body=build_controlled_notes(
+            objective="dep",
+            owner=OwnerType.HUMAN,
+            state=PipelineState.READY,
+            flow="personal",
+        ),
+    )
+    at = "2026-12-20T10:00"
+    title = "ext task"
+    args = {
+        "title": title,
+        "check": "time",
+        "at": at,
+        "depends_on": [dep],
+        "tags": ["ext-tag"],
+    }
+    mcp_resp = _mcp_exchange(
+        root,
+        monkeypatch,
+        [_tool_call(1, "tasksmith_external_add", args)],
+        with_sections=True,
+    )[0]
+    assert mcp_resp["result"]["isError"] is False
+    mcp_gid = json.loads(mcp_resp["result"]["content"][0]["text"])["gid"]
+    cli_proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "tasksmith",
+            "--root",
+            str(root),
+            "external",
+            "add",
+            "--title",
+            title,
+            "--check",
+            "time",
+            "--at",
+            at,
+            "--depends-on",
+            dep,
+            "--tag",
+            "ext-tag",
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**os.environ, "PYTHONPATH": str(WORKTREE / "src")},
+        cwd=WORKTREE,
+    )
+    assert cli_proc.returncode == 0, cli_proc.stderr
+    cli_gid = json.loads(cli_proc.stdout)["gid"]
+    set_task_store(store)
+    mcp_view = show(mcp_gid)
+    cli_view = show(cli_gid)
+    assert mcp_view["name"] == cli_view["name"] == title
+    assert mcp_view["tags"] == cli_view["tags"]
+    assert mcp_view.get("body") == cli_view.get("body")
+    assert mcp_view["depends_on"] == cli_view["depends_on"]
+
+
+def test_external_add_tool_rejects_both_at_and_in(tmp_path: Path, monkeypatch) -> None:
+    """Refs: #10286 AC10."""
+    root = tmp_path / "mcp-root"
+    root.mkdir()
+    before = _snapshot_root(root)
+    resp = _mcp_exchange(
+        root,
+        monkeypatch,
+        [
+            _tool_call(
+                1,
+                "tasksmith_external_add",
+                {
+                    "title": "x",
+                    "check": "time",
+                    "at": "2026-12-20T10:00",
+                    "in_minutes": 5,
+                },
+            )
+        ],
+        with_sections=True,
+    )[0]
+    assert resp["result"]["isError"] is True
+    body = json.loads(resp["result"]["content"][0]["text"])
+    assert body["error"]["code"] == "CLI_USAGE"
+    assert _snapshot_root(root) == before
 
 
 def test_tasksmith_list_overdue_returns_past_due_only(

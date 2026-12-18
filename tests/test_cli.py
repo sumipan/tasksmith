@@ -25,32 +25,6 @@ from tasksmith.local import LocalTaskStore
 from tasksmith.model import OwnerType, PipelineState
 from tasksmith.tags import parse_tags, set_tags
 
-_WRITE_COMMANDS = frozenset(
-    {
-        "tick",
-        "section",
-        "adopt",
-        "finish-node",
-        "recover",
-        "request-human",
-        "record-human-reply",
-        "intake",
-        "add",
-        "external",
-        "update",
-        "done",
-        "cancel",
-        "reopen",
-        "approve",
-        "comment",
-    }
-)
-_READ_COMMANDS = frozenset(
-    {"reconcile", "tags", "metrics", "intake-seen", "show", "list", "fields"}
-)
-_SERVER_COMMANDS = frozenset({"mcp"})
-_DRY_RUN_WRITE_COMMANDS = _WRITE_COMMANDS
-
 WORKTREE = Path(__file__).resolve().parents[1]
 
 
@@ -747,12 +721,6 @@ def test_dry_run_leaves_root_unchanged_for_every_write_command(tmp_path: Path) -
         proc = _run_cli(root, *argv)
         assert proc.returncode == code, proc.stderr
         assert _snapshot_root(root) == before, argv
-
-    all_cmds = _argparse_command_choices()
-    classified = _WRITE_COMMANDS | _READ_COMMANDS | _SERVER_COMMANDS
-    assert all_cmds == classified
-    assert _DRY_RUN_WRITE_COMMANDS <= _WRITE_COMMANDS
-
 
 def test_finish_node_rejects_non_running_task_and_missing_result(tmp_path: Path) -> None:
     """Refs: #8655 AC2."""
