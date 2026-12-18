@@ -23,7 +23,7 @@ from tasksmith.language import LanguagePack
 from tasksmith.language_en import EN
 from tasksmith.local import LocalTaskStore
 from tasksmith.model import OwnerType, PipelineState
-from tasksmith.tags import set_tags
+from tasksmith.tags import parse_tags, set_tags
 
 _WRITE_COMMANDS = frozenset(
     {
@@ -35,6 +35,7 @@ _WRITE_COMMANDS = frozenset(
         "request-human",
         "record-human-reply",
         "intake",
+        "add",
         "external",
         "update",
         "done",
@@ -708,6 +709,7 @@ def test_dry_run_leaves_root_unchanged_for_every_write_command(tmp_path: Path) -
             ],
             0,
         ),
+        (["add", "--name", "solo", "--tag", "t", "--dry-run"], 0),
         (
             [
                 "external",
@@ -1109,6 +1111,7 @@ def test_each_command_help_lists_only_its_own_arguments() -> None:
     owned = {
         "--title": {"external add"},
         "--items": {"intake"},
+        "--name": {"add"},
         "--message": {"record-human-reply"},
         "--sections-file": {"tick", "section"},
         "--check-max": {"external add"},
@@ -1118,7 +1121,7 @@ def test_each_command_help_lists_only_its_own_arguments() -> None:
     }
     commands = [
         "reconcile", "tick", "section", "adopt", "finish-node", "recover",
-        "request-human", "record-human-reply", "metrics", "intake", "intake-seen",
+        "request-human", "record-human-reply", "metrics", "intake", "add", "intake-seen",
         "tags", "external add", "show", "list", "update", "done", "cancel",
         "reopen", "approve", "comment", "fields",
     ]
@@ -1807,3 +1810,128 @@ def test_list_executor_option(tmp_path: Path) -> None:
     rows = json.loads(proc.stdout)
     assert len(rows) == 1
     assert rows[0]["executor"] == "persona:alice"
+
+
+def test_add_json_creates_review_task_with_fields(tmp_path: Path) -> None:
+    """Refs: #10285 AC1."""
+    root = tmp_path / "cli-root"
+    root.mkdir()
+    proc = _run_cli(
+        root,
+        "add",
+        "--name",
+        "Call Mori",
+        "--set",
+        "owner=HUMAN",
+        "--due",
+        "2026-12-20",
+        "--tag",
+        "t1",
+        "--json",
+    )
+    assert proc.returncode == 0, proc.stderr
+    payload = json.loads(proc.stdout)
+    assert payload["created"][0]["state"] == "REVIEW"
+    store = LocalTaskStore(root)
+    tasks = store.list_tasks(None)
+    assert len(tasks) == 1
+    task = tasks[0]
+    sections = parse_sections(task["body"])
+    assert sections is not None
+    assert parse_meta_field(sections, "owner") == OwnerType.HUMAN.value
+    assert task["due_on"] == "2026-12-20"
+    assert "t1" in parse_tags(task["body"])
+
+
+def test_add_duplicate_returns_existing_gid_without_write(tmp_path: Path) -> None:
+    """Refs: #10285 AC2."""
+    root = tmp_path / "cli-root"
+    root.mkdir()
+    first = _run_cli(root, "add", "--name", "Dup", "--tag", "t1", "--project", "p")
+    assert first.returncode == 0, first.stderr
+    first_gid = first.stdout.strip().split("gid=", 1)[1].split()[0]
+    second = _run_cli(root, "add", "--name", "Dup", "--tag", "t1", "--project", "p")
+    assert second.returncode == 0, second.stderr
+    assert second.stdout.strip() == f"duplicate gid={first_gid}"
+    store = LocalTaskStore(root)
+    assert len(store.list_tasks("p")) == 1
+
+
+def test_add_requires_nonempty_name_without_write(tmp_path: Path) -> None:
+    """Refs: #10285 AC3."""
+    root = tmp_path / "cli-root"
+    root.mkdir()
+    missing = _run_cli(root, "add", "--tag", "t1")
+    assert missing.returncode == 2, missing.stderr
+    _assert_error_stderr(missing, "CLI_USAGE")
+
+    blank = _run_cli(root, "add", "--name", "   ", "--tag", "t1")
+    assert blank.returncode == 2, blank.stderr
+    _assert_error_stderr(blank, "CLI_USAGE")
+    store = LocalTaskStore(root)
+    assert store.list_tasks(None) == []
+
+
+def test_add_unknown_field_matches_update_error_code(tmp_path: Path) -> None:
+    """Refs: #10285 AC4."""
+    root = tmp_path / "cli-root"
+    root.mkdir()
+    items = tmp_path / "items.json"
+    items.write_text(json.dumps([{"text": "x"}]), encoding="utf-8")
+    intake = _run_cli(
+        root,
+        "intake",
+        "--items",
+        str(items),
+        "--project",
+        "p",
+        "--tag",
+        "t",
+        "--json",
+    )
+    assert intake.returncode == 0, intake.stderr
+    gid = json.loads(intake.stdout)["created"][0]["gid"]
+
+    add_bad = _run_cli(
+        root,
+        "add",
+        "--name",
+        "nope",
+        "--tag",
+        "t",
+        "--set",
+        "nosuch=1",
+        "--json",
+    )
+    assert add_bad.returncode == 1, add_bad.stderr
+    add_err = json.loads(add_bad.stdout)["error"]
+    assert add_err["code"] == "UNKNOWN_FIELD"
+    assert add_err["details"]["fields"] == ["nosuch"]
+
+    update_bad = _run_cli(root, "update", gid, "--set", "nosuch=1", "--json")
+    assert update_bad.returncode == 1, update_bad.stderr
+    update_err = json.loads(update_bad.stdout)["error"]
+    assert update_err["code"] == "UNKNOWN_FIELD"
+    assert update_err["details"]["fields"] == ["nosuch"]
+
+
+def test_add_dry_run_reports_without_writing(tmp_path: Path) -> None:
+    """Refs: #10285 AC5."""
+    root = tmp_path / "cli-root"
+    root.mkdir()
+    proc = _run_cli(
+        root,
+        "add",
+        "--name",
+        "Preview",
+        "--tag",
+        "t1",
+        "--dry-run",
+        "--json",
+    )
+    assert proc.returncode == 0, proc.stderr
+    payload = json.loads(proc.stdout)
+    assert payload["dry_run"] is True
+    assert payload["created"][0]["gid"] is None
+    store = LocalTaskStore(root)
+    assert len(store.list_tasks(None)) == 0

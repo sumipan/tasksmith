@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import io
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 from tasksmith.body import build_controlled_notes, update_meta_field
@@ -779,3 +782,145 @@ def test_initialize_instructions_require_human_request_for_approval(
     lowered = instructions.lower()
     assert "approve" in lowered
     assert "asked" in lowered
+
+
+def _run_add_cli(root: Path, *argv: str) -> subprocess.CompletedProcess[str]:
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(WORKTREE / "src")
+    return subprocess.run(
+        [sys.executable, "-m", "tasksmith", "--root", str(root), "add", *argv],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+        cwd=WORKTREE,
+    )
+
+
+def _comparable_task(task: dict) -> dict:
+    return {
+        "name": task["name"],
+        "body": task["body"],
+        "due_on": task.get("due_on"),
+        "section_gid": task.get("section_gid"),
+    }
+
+
+def test_add_and_mcp_create_store_equivalent_fields(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Refs: #10285 AC6."""
+    from tasksmith.language import set_language
+
+    set_language(None)
+    root_cli = tmp_path / "cli-root"
+    root_mcp = tmp_path / "mcp-root"
+    root_cli.mkdir()
+    root_mcp.mkdir()
+    tag = "eq"
+    reference = "source: notes"
+    name = "same fields"
+    acceptance = "- [ ] ship"
+
+    add_proc = _run_add_cli(
+        root_cli,
+        "--name",
+        name,
+        "--tag",
+        tag,
+        "--reference",
+        reference,
+        "--set",
+        "owner=HUMAN",
+        "--due",
+        "2026-12-20",
+        "--set",
+        f"acceptance={acceptance}",
+    )
+    assert add_proc.returncode == 0, add_proc.stderr
+
+    mcp_resp = _mcp_exchange(
+        root_mcp,
+        monkeypatch,
+        [
+            _tool_call(
+                1,
+                "tasksmith_create",
+                {
+                    "items": [
+                        {
+                            "text": name,
+                            "owner": "HUMAN",
+                            "due_on": "2026-12-20",
+                            "acceptance": acceptance,
+                        }
+                    ],
+                    "tags": [tag],
+                    "reference": reference,
+                },
+            )
+        ],
+    )[0]
+    assert mcp_resp["result"]["isError"] is False
+
+    cli_task = LocalTaskStore(root_cli).list_tasks(None)[0]
+    mcp_gid = json.loads(mcp_resp["result"]["content"][0]["text"])["created"][0]["gid"]
+    mcp_task = LocalTaskStore(root_mcp).get_task(mcp_gid)
+    assert _comparable_task(cli_task) == _comparable_task(mcp_task)
+
+
+def test_add_keeps_intake_and_mcp_payload_contracts(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Refs: #10285 AC7."""
+    root = tmp_path / "payload-root"
+    root.mkdir()
+    items = tmp_path / "one.json"
+    items.write_text(json.dumps([{"text": "solo", "owner": "HUMAN"}]), encoding="utf-8")
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(WORKTREE / "src")
+
+    intake_proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "tasksmith",
+            "--root",
+            str(root),
+            "intake",
+            "--items",
+            str(items),
+            "--tag",
+            "t",
+            "--json",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+        cwd=WORKTREE,
+    )
+    assert intake_proc.returncode == 0, intake_proc.stderr
+    intake_payload = json.loads(intake_proc.stdout)
+    assert set(intake_payload.keys()) == {"created", "skipped", "failed", "note"}
+    intake_row = intake_payload["created"][0]
+    assert set(intake_row.keys()) == {"gid", "name", "state", "permalink_url"}
+
+    mcp_root = tmp_path / "mcp-payload"
+    mcp_root.mkdir()
+    mcp_resp = _mcp_exchange(
+        mcp_root,
+        monkeypatch,
+        [
+            _tool_call(
+                2,
+                "tasksmith_create",
+                {"items": [{"text": "solo2", "owner": "HUMAN"}], "tags": ["t"]},
+            )
+        ],
+    )[0]
+    assert mcp_resp["result"]["isError"] is False
+    mcp_payload = json.loads(mcp_resp["result"]["content"][0]["text"])
+    assert set(mcp_payload.keys()) == {"created", "skipped", "failed", "note"}
+    mcp_row = mcp_payload["created"][0]
+    assert set(mcp_row.keys()) == {"gid", "name", "state", "permalink_url"}
