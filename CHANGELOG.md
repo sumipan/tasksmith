@@ -4,6 +4,20 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 
 ## Unreleased
 
+## 0.13.7 - 2026-12-18
+
+### Added
+
+- tick: auto-ready clean AI tasks still in REVIEW
+- mcp: expose tasksmith_approve for REVIEW to READY transitions
+- cli: add single-task registration command
+- operations: drive CLI and MCP entry points from one registry
+
+### Fixed
+
+- logging: align tasksmith log levels with OSS LG1–LG7
+- address CP2 review findings (#10210)
+
 ## 0.13.6 - 2026-12-17
 
 ### Added
