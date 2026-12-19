@@ -152,3 +152,34 @@ def test_no_affected_tests_writes_empty_junit(
     run_mock.assert_not_called()
     assert junit.is_file()
     assert 'tests="0"' in junit.read_text(encoding="utf-8")
+
+
+def test_conventions_added_for_src_change(tmp_path: Path, affected_tests) -> None:
+    """Refs #10493: src changes include tests/conventions/test_*.py when present."""
+    repo = _make_repo(
+        tmp_path,
+        [
+            "src/pkg/foo.py",
+            "tests/test_foo.py",
+            "tests/conventions/test_a.py",
+            "tests/conventions/helper.txt",
+        ],
+    )
+    assert affected_tests.select_tests(repo, ["src/pkg/foo.py"]) == [
+        "tests/conventions/test_a.py",
+        "tests/test_foo.py",
+    ]
+
+
+def test_no_conventions_dir_keeps_selection(tmp_path: Path, affected_tests) -> None:
+    """Refs #10493: without tests/conventions/, only mirrored tests are selected."""
+    repo = _make_repo(tmp_path, ["src/pkg/foo.py", "tests/test_foo.py"])
+    assert affected_tests.select_tests(repo, ["src/pkg/foo.py"]) == [
+        "tests/test_foo.py",
+    ]
+
+
+def test_docs_only_change_skips_conventions(tmp_path: Path, affected_tests) -> None:
+    """Refs #10493: docs/README-only changes do not add convention tests."""
+    repo = _make_repo(tmp_path, ["tests/conventions/test_a.py"])
+    assert affected_tests.select_tests(repo, ["README.md", "docs/x.md"]) == []

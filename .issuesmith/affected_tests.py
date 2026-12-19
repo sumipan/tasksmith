@@ -10,6 +10,8 @@ from pathlib import Path, PurePosixPath
 
 TIMEOUT_SEC = 300
 
+_CONVENTIONS_DIR = "tests/conventions"
+
 _EMPTY_JUNIT = (
     '<testsuites><testsuite name="affected" tests="0" failures="0" '
     'errors="0" skipped="0"/></testsuites>'
@@ -68,6 +70,18 @@ def _test_stem_from_src(posix: str) -> str | None:
     return path.with_suffix("").as_posix().replace("/", "_")
 
 
+def _convention_tests(root: Path) -> list[str]:
+    """Return sorted POSIX paths for tests/conventions/test_*.py (top level only)."""
+    conv_dir = root / _CONVENTIONS_DIR
+    if not conv_dir.is_dir():
+        return []
+    found: list[str] = []
+    for path in sorted(conv_dir.glob("test_*.py")):
+        if path.is_file():
+            found.append(path.relative_to(root).as_posix())
+    return found
+
+
 def _matching_test_paths(repo: Path, stem: str) -> list[str]:
     tests_dir = repo / "tests"
     if not tests_dir.is_dir():
@@ -99,6 +113,8 @@ def select_tests(root: Path, changed: Iterable[str]) -> list[str]:
             stem = _test_stem_from_src(posix)
             if stem is not None:
                 selected.update(_matching_test_paths(root, stem))
+    if any(raw.replace("\\", "/").startswith(("src/", "tests/")) for raw in changed):
+        selected.update(_convention_tests(root))
     return sorted(selected)
 
 
