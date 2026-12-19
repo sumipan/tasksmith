@@ -99,9 +99,11 @@ def _matching_test_paths(repo: Path, stem: str) -> list[str]:
 def select_tests(root: Path, changed: Iterable[str]) -> list[str]:
     """Pick existing test_*.py paths for changed files (no git calls)."""
     selected: set[str] = set()
+    needs_conventions = False
     for raw in changed:
         posix = raw.replace("\\", "/")
         if posix.startswith("tests/"):
+            needs_conventions = True
             path = PurePosixPath(posix)
             name = path.name
             if name.startswith("test_") and name.endswith(".py"):
@@ -110,10 +112,11 @@ def select_tests(root: Path, changed: Iterable[str]) -> list[str]:
                     selected.add(posix)
             continue
         if posix.startswith("src/"):
+            needs_conventions = True
             stem = _test_stem_from_src(posix)
             if stem is not None:
                 selected.update(_matching_test_paths(root, stem))
-    if any(raw.replace("\\", "/").startswith(("src/", "tests/")) for raw in changed):
+    if needs_conventions:
         selected.update(_convention_tests(root))
     return sorted(selected)
 

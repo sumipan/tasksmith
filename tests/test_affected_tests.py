@@ -171,6 +171,24 @@ def test_conventions_added_for_src_change(tmp_path: Path, affected_tests) -> Non
     ]
 
 
+def test_conventions_added_when_changed_is_iterator(
+    tmp_path: Path, affected_tests
+) -> None:
+    """Refs #10493: iter([src/...]) still includes tests/conventions/test_a.py."""
+    repo = _make_repo(
+        tmp_path,
+        [
+            "src/pkg/foo.py",
+            "tests/test_foo.py",
+            "tests/conventions/test_a.py",
+        ],
+    )
+    assert affected_tests.select_tests(repo, iter(["src/pkg/foo.py"])) == [
+        "tests/conventions/test_a.py",
+        "tests/test_foo.py",
+    ]
+
+
 def test_no_conventions_dir_keeps_selection(tmp_path: Path, affected_tests) -> None:
     """Refs #10493: without tests/conventions/, only mirrored tests are selected."""
     repo = _make_repo(tmp_path, ["src/pkg/foo.py", "tests/test_foo.py"])
