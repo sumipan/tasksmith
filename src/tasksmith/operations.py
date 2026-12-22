@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-__all__: list[str] = []
+__all__ = ["OPERATIONS"]
 
 _OPERATOR_REASON = "operator command; run by the scheduler, not by agents"
 

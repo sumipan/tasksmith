@@ -29,6 +29,8 @@ __all__ = [
     "GhdagThinker",
     "Thinker",
     "executor",
+    "executor_kind",
+    "parse_executor",
     "set_executor",
     "set_thinker",
     "thinker",

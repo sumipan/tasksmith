@@ -15,6 +15,14 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from tasksmith import ops
 from tasksmith.execution import GhdagExecutor, GhdagThinker, set_executor, set_thinker
 from tasksmith.file_channel import FileChannel
+from tasksmith.frontend import (
+    CliError,
+    command_help_hint,
+    error_from_exception,
+    field_rows,
+    filter_tag_groups,
+    validate_field_keys,
+)
 from tasksmith.human import record_human_reply, request_human
 from tasksmith.intake import (
     parse_due_on,
@@ -29,7 +37,6 @@ from tasksmith.reconcile import ReconcileResult, reconcile
 from tasksmith.runtime import set_human_channel, set_task_store, task_store
 from tasksmith.sections import SectionsConfig, sections_config_from_mapping
 from tasksmith.settings import Settings, set_settings, settings, settings_installed
-from tasksmith.store import TaskNotFoundError, TaskStoreError
 from tasksmith.tags import summarize
 from tasksmith.tick import (
     adopt_completions,
@@ -44,35 +51,8 @@ from tasksmith.tick import (
 
 __all__ = ["main"]
 
-class _CliError(Exception):
-    def __init__(
-        self,
-        code: str,
-        message: str,
-        *,
-        hint: str | None = None,
-        details: dict | None = None,
-    ) -> None:
-        super().__init__(message)
-        self.code = code
-        self.message = message
-        self.hint = hint
-        self.details = details if details is not None else {}
 
-
-def _command_help_hint(command: str | None = None) -> str:
-    if command:
-        return f"run 'tasksmith {command} --help'"
-    argv = sys.argv[1:]
-    idx = 0
-    while idx < len(argv) and argv[idx].startswith("-"):
-        idx += 1
-    if idx < len(argv):
-        return f"run 'tasksmith {argv[idx]} --help'"
-    return "run 'tasksmith --help'"
-
-
-def _emit_error(err: _CliError, *, json_out: bool) -> int:
+def _emit_error(err: CliError, *, json_out: bool) -> int:
     exit_code = 2 if err.code == "CLI_USAGE" else 1
     print(f"error[{err.code}]: {err.message}", file=sys.stderr)
     if err.hint:
@@ -96,220 +76,27 @@ def _emit_error(err: _CliError, *, json_out: bool) -> int:
 
 
 def _cli_usage(message: str, *, hint: str | None = None, command: str | None = None) -> None:
-    raise _CliError(
+    raise CliError(
         "CLI_USAGE",
         message,
-        hint=hint or _command_help_hint(command),
+        hint=hint or command_help_hint(command),
         details={},
     )
 
 
 class _ArgParser(argparse.ArgumentParser):
     def error(self, message: str) -> None:
-        hint = _command_help_hint()
+        hint = command_help_hint()
         print(f"error[CLI_USAGE]: {message}", file=sys.stderr)
         print(f"  hint: {hint}", file=sys.stderr)
         sys.exit(2)
 
 
-def _updatable_field_names() -> list[str]:
-    from tasksmith.fields import FIELDS
-
-    return [f.name for f in FIELDS if f.on_update]
-
-
-def _creatable_field_names() -> list[str]:
-    from tasksmith.fields import FIELDS
-
-    return [f.name for f in FIELDS if f.on_create]
-
-
-def _fields_hint(*, for_create: bool) -> str:
-    if for_create:
-        names = ", ".join(_creatable_field_names())
-        return f"creatable fields: {names}; see 'tasksmith fields'"
-    names = ", ".join(_updatable_field_names())
-    return f"updatable fields: {names}; see 'tasksmith fields'"
-
-
-def _validate_field_keys(keys: list[str], *, for_create: bool = False) -> None:
-    from tasksmith.fields import FIELDS
-
-    by_name = {f.name: f for f in FIELDS}
-    unknown = sorted(k for k in keys if k not in by_name)
-    hint = _fields_hint(for_create=for_create)
-    if unknown:
-        raise _CliError(
-            "UNKNOWN_FIELD",
-            f"unknown fields: {', '.join(unknown)}",
-            hint=hint,
-            details={"fields": unknown},
-        )
-    if for_create:
-        disallowed = sorted(k for k in keys if not by_name[k].on_create)
-        msg_prefix = "fields not allowed on create"
-    else:
-        disallowed = sorted(k for k in keys if not by_name[k].on_update)
-        msg_prefix = "fields not allowed on update"
-    if disallowed:
-        raise _CliError(
-            "UNKNOWN_FIELD",
-            f"{msg_prefix}: {', '.join(disallowed)}",
-            hint=hint,
-            details={"fields": disallowed},
-        )
-
-
-def _validate_update_field_keys(keys: list[str]) -> None:
-    _validate_field_keys(keys, for_create=False)
-
-
-def _executor_kind_rows() -> list[dict]:
-    from tasksmith.settings import settings
-
-    rows: list[dict] = [{"kind": "skill", "names": None}]
-    kinds = settings().executor_kinds
-    for kind in sorted(kinds):
-        entry = kinds[kind]
-        if entry.names is not None:
-            rows.append({"kind": kind, "names": list(entry.names())})
-        else:
-            rows.append({"kind": kind, "names": None})
-    return rows
-
-
-def _field_rows() -> list[dict]:
-    from tasksmith.fields import FIELDS
-
-    rows: list[dict] = []
-    for f in FIELDS:
-        row = {
-            "name": f.name,
-            "kind": f.kind,
-            "choices": list(f.choices) if f.kind == "choice" else [],
-            "on_create": f.on_create,
-            "on_update": f.on_update,
-            "description": f.description,
-        }
-        if f.name == "executor":
-            row["executors"] = _executor_kind_rows()
-        rows.append(row)
-    return rows
-
-
-def _error_from_exception(
-    exc: Exception, *, command: str, gid: str | None
-) -> _CliError:
-    if isinstance(exc, _CliError):
-        return exc
-    if isinstance(exc, ops.ExternalInputError):
-        return _CliError(
-            "CLI_USAGE",
-            str(exc),
-            hint=_command_help_hint(command),
-            details={},
-        )
-    if isinstance(exc, TaskNotFoundError):
-        missing = gid or "?"
-        return _CliError(
-            "NOT_FOUND",
-            f"task not found: {missing}",
-            hint="run 'tasksmith list' to find task ids",
-            details={"gid": str(missing)},
-        )
-    if isinstance(exc, TaskStoreError):
-        return _CliError("STORE_ERROR", str(exc), hint=None, details={})
-    if isinstance(exc, ValueError):
-        g = gid or "?"
-        if command in ("done", "cancel", "reopen", "approve"):
-            return _CliError(
-                "INVALID_STATE",
-                str(exc),
-                hint="run 'tasksmith show <gid>' to check the current state",
-                details={"gid": str(g)},
-            )
-        if command == "comment":
-            return _CliError(
-                "INVALID_VALUE",
-                str(exc),
-                hint=(
-                    "pass non-empty text without lines starting with 'PIPELINE_STATUS:'; "
-                    "change the state with done, cancel or reopen"
-                ),
-                details={},
-            )
-        return _CliError(
-            "INVALID_VALUE",
-            str(exc),
-            hint="see 'tasksmith fields' for value formats",
-            details={},
-        )
-    return _CliError(
-        "INTERNAL",
-        f"{type(exc).__name__}: {exc}",
-        hint=None,
-        details={},
-    )
-
-
-def _filter_tag_groups(
-    groups: list,
-    finished_since: str | None,
-    finished_until: str | None,
-) -> list:
-    from datetime import datetime, timezone
-
-    from tasksmith.tags import TagGroup
-
-    if finished_since is None and finished_until is None:
-        return groups
-
-    def _parse_instant(raw: str) -> datetime:
-
-        text = raw.strip()
-        if text.endswith("Z"):
-            text = f"{text[:-1]}+00:00"
-        dt = datetime.fromisoformat(text)
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return dt
-
-    try:
-        since = _parse_instant(finished_since) if finished_since is not None else None
-        until = _parse_instant(finished_until) if finished_until is not None else None
-    except ValueError as exc:
-        raise _CliError(
-            "CLI_USAGE",
-            str(exc),
-            hint=_command_help_hint("tags"),
-            details={},
-        ) from exc
-    filtered: list[TagGroup] = []
-    for group in groups:
-        if not group.finished or group.finished_at is None:
-            continue
-        try:
-            at = _parse_instant(group.finished_at)
-        except ValueError:
-            raise _CliError(
-                "CLI_USAGE",
-                f"invalid finished_at on tag {group.tag!r}",
-                hint=_command_help_hint("tags"),
-                details={},
-            )
-        if since is not None and at < since:
-            continue
-        if until is not None and at >= until:
-            continue
-        filtered.append(group)
-    return filtered
-
-
 def _cmd_fields(args: argparse.Namespace) -> int:
     if args.json:
-        print(json.dumps(_field_rows(), ensure_ascii=False, indent=2))
+        print(json.dumps(field_rows(), ensure_ascii=False, indent=2))
     else:
-        for row in _field_rows():
+        for row in field_rows():
             choices_part = ""
             if row["kind"] == "choice" and row["choices"]:
                 choices_part = f" ({', '.join(row['choices'])})"
@@ -946,12 +733,12 @@ def main(argv: list[str] | None = None) -> int:
             )
 
         return _run_command(args, command, routes)
-    except _CliError as err:
+    except CliError as err:
         return _emit_error(err, json_out=json_out)
     except Exception as exc:
         gid = getattr(args, "task_gid", None)
         return _emit_error(
-            _error_from_exception(exc, command=command, gid=gid),
+            error_from_exception(exc, command=command, gid=gid),
             json_out=json_out,
         )
 
@@ -1004,7 +791,7 @@ def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str,
             _cli_usage("--name requires non-empty text", command="add")
         _reject_add_set_dedicated_fields(args.set)
         changes = _parse_set_changes(args.set, command="add")
-        _validate_field_keys(list(changes.keys()), for_create=True)
+        validate_field_keys(list(changes.keys()), for_create=True)
         if args.due_on:
             try:
                 changes["due_on"] = parse_due_on(args.due_on)
@@ -1078,7 +865,7 @@ def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str,
 
     if command == "update":
         changes = _parse_set_changes(args.set, command="update")
-        _validate_field_keys(list(changes.keys()), for_create=False)
+        validate_field_keys(list(changes.keys()), for_create=False)
         if args.due_on:
             try:
                 changes["due_on"] = parse_due_on(args.due_on)
@@ -1175,7 +962,7 @@ def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str,
 
     if command == "tags":
         groups = summarize(task_store().list_tasks(args.project_gid))
-        groups = _filter_tag_groups(
+        groups = filter_tag_groups(
             groups,
             args.finished_since,
             args.finished_until,

@@ -342,11 +342,11 @@ Global options (before the command):
 
 ### Errors
 
-Structured errors use a `code` from `_CliError` in `cli.py`. Exit codes: `CLI_USAGE` → `2`; every other code → `1` (`_emit_error`).
+Structured errors use a `code` from `CliError` in `tasksmith.frontend`. Exit codes: `CLI_USAGE` → `2`; every other code → `1` (`_emit_error`).
 
 | Code | When | Exit |
 |------|------|------|
-| `CLI_USAGE` | Wrong arguments or usage (including values turned into `_CliError`, such as bad `tags` filters) | `2` |
+| `CLI_USAGE` | Wrong arguments or usage (including values turned into `CliError`, such as bad `tags` filters) | `2` |
 | `UNKNOWN_FIELD` | `update --set` names an unknown field or a field that is not allowed on update (`details.fields` lists names) | `1` |
 | `NOT_FOUND` | Task id does not exist (`details.gid`) | `1` |
 | `INVALID_STATE` | `done` / `cancel` / `reopen` is not valid for the current task state (`details.gid`) | `1` |
@@ -360,7 +360,7 @@ With `--json`, the same stderr lines are printed and stdout gets `{"error": {"co
 
 ### fields
 
-List task field definitions (`tasksmith.fields.FIELDS`). One text line per field, or with `--json` an array of objects with keys `name`, `kind`, `choices` (only when `kind` is `choice`), `on_create`, `on_update`, and `description` (`_field_rows`).
+List task field definitions (`tasksmith.fields.FIELDS`). One text line per field, or with `--json` an array of objects with keys `name`, `kind`, `choices` (only when `kind` is `choice`), `on_create`, `on_update`, and `description` (`tasksmith.frontend.field_rows`).
 
 Writes: no. `--root` is not required (`main` handles `fields` before store setup).
 
@@ -493,7 +493,7 @@ Lifecycle and comments. `done` / `cancel` accept optional `--note`. `comment` re
 
 Start with `python -m tasksmith [--root DIR] [--queue-dir DIR] [--route ENGINE[:MODEL]]... [--timezone TZ] mcp`. Global options match other commands (`--root`, `TASKSMITH_ROOT`, and so on). The process speaks newline-delimited JSON-RPC 2.0 on stdio. Supported `protocolVersion` is `2025-06-18`. Methods: `initialize`, `ping`, `tools/list`, `tools/call`. Notifications get no response.
 
-The only supported entry point is the CLI `mcp` subcommand. `tasksmith.mcp` has an empty `__all__`; do not treat `tasksmith.mcp.serve` as public API.
+The only supported entry point is the CLI `mcp` subcommand. `tasksmith.mcp.__all__` lists `serve` for in-package use only; `tasksmith.mcp.serve` is not public API.
 
 | Tool | Role | Writes store | `annotations` |
 |------|------|--------------|-----------------|
@@ -592,7 +592,7 @@ A pack controls section headings and the strings tasksmith writes in comments an
 
 ## Public API
 
-Only the modules and names below are public. Names not listed here, and any module without a listing, are not part of the stable API. Modules such as `tasksmith.local`, `tasksmith.store`, `tasksmith.pending`, `tasksmith.fields`, `tasksmith.ops`, `tasksmith.mcp`, and submodules under `tasksmith.asana.*` are internal (some define `__all__` for in-package use only). MCP is started only via `python -m tasksmith mcp`; `tasksmith.mcp` is not a public import surface.
+Only the modules and names below are public. Names not listed here, and any module without a listing, are not part of the stable API. Modules such as `tasksmith.local`, `tasksmith.store`, `tasksmith.pending`, `tasksmith.fields`, `tasksmith.ops`, `tasksmith.mcp`, `tasksmith.frontend`, `tasksmith.operations`, and submodules under `tasksmith.asana.*` are internal (some define `__all__` for in-package use only). MCP is started only via `python -m tasksmith mcp`; `tasksmith.mcp` is not a public import surface.
 
 | Module | Names |
 |--------|-------|
@@ -601,20 +601,20 @@ Only the modules and names below are public. Names not listed here, and any modu
 | `tasksmith.body` | `EDITABLE_SECTIONS`, `FORMAT_MARKER`, `FORMAT_VERSION`, `build_controlled_notes`, `format_version`, `is_controlled_notes`, `new_controlled_notes`, `parse_meta_field`, `parse_sections`, `parse_start_on`, `remove_meta_field`, `replace_editable_sections`, `section_items`, `serialize_sections`, `set_start_on`, `update_meta_field` |
 | `tasksmith.cli` | `main` |
 | `tasksmith.events` | `EVENT_KINDS`, `EventKind`, `EventSink`, `NullSink`, `TasksmithEvent`, `first_line`, `safe_emit`, `utc_now_iso` |
-| `tasksmith.execution` | `EngineFailed`, `EngineUnavailable`, `Executor`, `ExecutorKind`, `GhdagExecutor`, `GhdagThinker`, `Thinker`, `executor`, `set_executor`, `set_thinker`, `thinker` |
+| `tasksmith.execution` | `EngineFailed`, `EngineUnavailable`, `Executor`, `ExecutorKind`, `GhdagExecutor`, `GhdagThinker`, `Thinker`, `executor`, `executor_kind`, `parse_executor`, `set_executor`, `set_thinker`, `thinker` |
 | `tasksmith.external` | `BUILTIN_PROBES`, `Probe`, `ProbeResult`, `external_violations`, `format_check_at`, `in_window`, `new_external_body`, `next_window_start`, `parse_check_at`, `parse_check_params`, `resolve_probe` |
 | `tasksmith.file_channel` | `FileChannel` |
 | `tasksmith.gates` | `AC_MAX_COUNT`, `AC_MIN_COUNT`, `check_design_doc`, `format_violations_comment` |
 | `tasksmith.human` | `HumanChannel`, `RequestHumanResult`, `RequestReviewResult`, `RecordHumanReplyResult`, `build_human_request_text`, `request_human`, `build_review_request_text`, `request_review`, `post_review_digest`, `collect_human_reply_violations`, `record_human_reply`, `remind_waiting_humans`, `parse_judgment_choices` |
-| `tasksmith.intake` | `IntakeResult`, `mark_seen`, `register_items`, `seen_ids`, `unseen` |
+| `tasksmith.intake` | `IntakeResult`, `mark_seen`, `parse_due_on`, `register_items`, `result_payload`, `seen_ids`, `unseen`, `seen_lock` |
 | `tasksmith.language` | `LanguagePack`, `SECTION_IDS`, `language`, `language_installed`, `set_language`, `validate_pack` |
 | `tasksmith.language_en` | `EN` |
 | `tasksmith.model` | `FLOW_DAG`, `FLOW_PERSONAL`, `OwnerType`, `PipelineState`, `Violation` |
 | `tasksmith.reconcile` | `ReconcileNode`, `ReconcileResult`, `reconcile` |
 | `tasksmith.runtime` | `human_channel`, `human_channel_installed`, `set_human_channel`, `set_task_store`, `task_store` |
 | `tasksmith.sections` | `SectionDef`, `SectionsConfig`, `classify_section`, `evaluate_classification`, `sections_config_from_mapping` |
-| `tasksmith.settings` | `Settings`, `set_settings`, `settings`, `settings_installed` |
+| `tasksmith.settings` | `Settings`, `local_today`, `set_settings`, `settings`, `settings_installed` |
 | `tasksmith.tags` | `TagGroup`, `parse_tags`, `set_tags`, `summarize` |
 | `tasksmith.tick` | `AdoptResult`, `FinishNodeResult`, `RecoverResult`, `SectionAssignment`, `TickResult`, `adopt_completions`, `aggregate_metrics`, `assign_sections`, `finish_node`, `format_metrics_text`, `recover`, `section_counts`, `tick` |
-| `tasksmith.transition` | `RollupResult`, `pipeline_status_comment`, `plan_parent_due`, `rollup_parent_due`, `rollup_parent_of_task`, `transition_task`, `validate_subtask_row` |
+| `tasksmith.transition` | `RollupResult`, `finish_running_task`, `has_pipeline_status_line`, `parse_pipeline_status`, `pipeline_status_comment`, `plan_parent_due`, `rollup_parent_due`, `rollup_parent_of_task`, `transition_task`, `validate_subtask_row` |
 

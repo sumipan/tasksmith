@@ -21,6 +21,9 @@ from tasksmith.runtime import task_store
 
 __all__ = [
     "RollupResult",
+    "finish_running_task",
+    "has_pipeline_status_line",
+    "parse_pipeline_status",
     "pipeline_status_comment",
     "plan_parent_due",
     "rollup_parent_due",

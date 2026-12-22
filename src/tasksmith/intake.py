@@ -24,6 +24,7 @@ from tasksmith.tags import parse_tags, set_tags
 __all__ = [
     "IntakeResult",
     "mark_seen",
+    "parse_due_on",
     "register_items",
     "result_payload",
     "seen_ids",

@@ -7,14 +7,14 @@ from dataclasses import asdict
 from typing import IO, Any
 
 from tasksmith import __version__, ops
-from tasksmith.cli import (
-    _CliError,
-    _error_from_exception,
-    _field_rows,
-    _filter_tag_groups,
-    _validate_update_field_keys,
-)
 from tasksmith.fields import FIELDS, Field
+from tasksmith.frontend import (
+    CliError,
+    error_from_exception,
+    field_rows,
+    filter_tag_groups,
+    validate_update_field_keys,
+)
 from tasksmith.intake import parse_due_on as parse_due_on_value
 from tasksmith.intake import register_items, result_payload
 from tasksmith.operations import OPERATIONS
@@ -46,7 +46,7 @@ Only approve a task or mark a human's task done, cancelled or changed when that 
 On errors, read error.code and error.hint and fix the call; do not retry blindly.
 """
 
-__all__: list[str] = []
+__all__ = ["serve"]
 
 JSONRPC_VERSION = "2.0"
 SUPPORTED_PROTOCOL_VERSION = "2025-06-18"
@@ -342,8 +342,8 @@ def _tool_definitions() -> list[dict[str, Any]]:
     return tools
 
 
-def _usage_error(message: str) -> _CliError:
-    return _CliError(
+def _usage_error(message: str) -> CliError:
+    return CliError(
         "CLI_USAGE",
         message,
         hint=_SCHEMA_HINT,
@@ -351,7 +351,7 @@ def _usage_error(message: str) -> _CliError:
     )
 
 
-def _error_payload(err: _CliError) -> dict[str, Any]:
+def _error_payload(err: CliError) -> dict[str, Any]:
     return {
         "error": {
             "code": err.code,
@@ -443,7 +443,7 @@ def _invoke_tool(name: str, arguments: dict[str, Any]) -> tuple[Any, bool]:
             groups = summarize(
                 task_store().list_tasks(_optional_str(arguments, "project"))
             )
-            groups = _filter_tag_groups(
+            groups = filter_tag_groups(
                 groups,
                 _optional_str(arguments, "finished_since"),
                 _optional_str(arguments, "finished_until"),
@@ -451,7 +451,7 @@ def _invoke_tool(name: str, arguments: dict[str, Any]) -> tuple[Any, bool]:
             return [asdict(g) for g in groups], False
 
         if name == "tasksmith_fields":
-            return _field_rows(), False
+            return field_rows(), False
 
         if name == "tasksmith_create":
             if "items" not in arguments:
@@ -484,7 +484,7 @@ def _invoke_tool(name: str, arguments: dict[str, Any]) -> tuple[Any, bool]:
             changes = dict(changes_raw)
             add_tags = _optional_string_list(arguments, "add_tags")
             remove_tags = _optional_string_list(arguments, "remove_tags")
-            _validate_update_field_keys(list(changes.keys()))
+            validate_update_field_keys(list(changes.keys()))
             if "due_on" in changes:
                 changes["due_on"] = parse_due_on_value(changes["due_on"])
             if not changes and not add_tags and not remove_tags:
@@ -613,7 +613,7 @@ def _invoke_tool(name: str, arguments: dict[str, Any]) -> tuple[Any, bool]:
 
         raise _usage_error(f"unknown tool: {name}")
     except Exception as exc:
-        err = _error_from_exception(exc, command=command, gid=gid)
+        err = error_from_exception(exc, command=command, gid=gid)
         return _error_payload(err), True
 
 

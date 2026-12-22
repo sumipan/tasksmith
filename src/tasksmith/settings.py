@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "Settings",
+    "local_today",
     "set_settings",
     "settings",
     "settings_installed",
