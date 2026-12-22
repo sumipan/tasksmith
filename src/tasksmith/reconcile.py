@@ -27,6 +27,13 @@ __all__ = [
     "ReconcileNode",
     "ReconcileResult",
     "reconcile",
+    "SECTION_UNRESOLVED_KEY",
+    "body_depends_on",
+    "body_meta",
+    "flatten_incomplete_tasks",
+    "index_all_tasks",
+    "load_sections_config",
+    "resolve_project_gid",
 ]
 
 # Body states for which completed=true may adopt DONE as the state (RUNNING is excluded because the running order writes it)
@@ -39,7 +46,7 @@ _ADOPTABLE_COMPLETION_STATES = frozenset(
     }
 )
 
-_SECTION_UNRESOLVED_KEY = "_section_unresolved"
+SECTION_UNRESOLVED_KEY = "_section_unresolved"
 
 _NOTES_CHANGE_RE = re.compile(r"changed the description|changed the name of this task", re.I)
 
@@ -89,13 +96,13 @@ class ReconcileResult:
     inverted_periods: list[ReconcileNode] = field(default_factory=list)
 
 
-def _project_gid(project_gid: str | None) -> str | None:
+def resolve_project_gid(project_gid: str | None) -> str | None:
     return project_gid or settings().project_id
 
 
 
 
-def _body_meta(body: str | None) -> tuple[str | None, str | None]:
+def body_meta(body: str | None) -> tuple[str | None, str | None]:
     """Read (state, owner) from the body. (None, None) when not in the fixed format."""
     if not isinstance(body, str) or not is_controlled_notes(body):
         return None, None
@@ -105,7 +112,7 @@ def _body_meta(body: str | None) -> tuple[str | None, str | None]:
     return parse_meta_field(sections, "state"), parse_meta_field(sections, "owner")
 
 
-def _body_depends_on(body: str | None) -> list[str]:
+def body_depends_on(body: str | None) -> list[str]:
     """Read the GID list from ``depends_on:`` of the body control metadata (source of truth for dependencies)."""
     if not isinstance(body, str) or not is_controlled_notes(body):
         return []
@@ -118,7 +125,7 @@ def _body_depends_on(body: str | None) -> list[str]:
     return [part.strip() for part in raw.split(",") if part.strip()]
 
 
-def _index_all_tasks(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+def index_all_tasks(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """Index parents and subtasks by GID, including completed ones (for dependency satisfaction checks)."""
     by_gid: dict[str, dict[str, Any]] = {}
     for row in rows:
@@ -148,7 +155,7 @@ def _is_dependency_done(dep_gid: str, all_by_gid: dict[str, dict[str, Any]]) -> 
             raise
         all_by_gid[dep_gid] = task
     notes = task.get("body")
-    state, _ = _body_meta(notes if isinstance(notes, str) else None)
+    state, _ = body_meta(notes if isinstance(notes, str) else None)
     if state == PipelineState.CANCELLED.value:
         return False
     if task.get("completed"):
@@ -156,7 +163,7 @@ def _is_dependency_done(dep_gid: str, all_by_gid: dict[str, dict[str, Any]]) -> 
     return state == PipelineState.DONE.value
 
 
-def _flatten_incomplete_tasks(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def flatten_incomplete_tasks(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
     for row in rows:
@@ -231,7 +238,7 @@ def _detect_notes_drift(
     return None
 
 
-def _load_sections_config() -> Any:
+def load_sections_config() -> Any:
     return settings().sections
 
 
@@ -252,7 +259,7 @@ def _find_completable_parents(rows: list[dict[str, Any]]) -> list[ReconcileNode]
             continue
         if format_version(parent_notes) != FORMAT_VERSION:
             continue
-        p_state, p_owner = _body_meta(parent_notes)
+        p_state, p_owner = body_meta(parent_notes)
         if p_state != PipelineState.RUNNING.value:
             continue
 
@@ -265,7 +272,7 @@ def _find_completable_parents(rows: list[dict[str, Any]]) -> list[ReconcileNode]
             if format_version(sub_notes) != FORMAT_VERSION:
                 ok = False
                 break
-            s_state, _ = _body_meta(sub_notes)
+            s_state, _ = body_meta(sub_notes)
             completed = bool(sub.get("completed"))
             if s_state != PipelineState.DONE.value or not completed:
                 ok = False
@@ -295,13 +302,13 @@ def reconcile(
 ) -> ReconcileResult:
     """Classify incomplete tasks (no writes). State, owner and dependencies are taken from the body."""
     started = time.perf_counter()
-    pid = _project_gid(project_gid)
+    pid = resolve_project_gid(project_gid)
     today = local_today().isoformat()
 
     rows = task_store().list_tasks(pid)
-    incomplete = _flatten_incomplete_tasks(rows)
+    incomplete = flatten_incomplete_tasks(rows)
     by_gid = {str(t["gid"]): t for t in incomplete if t.get("gid")}
-    all_by_gid = _index_all_tasks(rows)
+    all_by_gid = index_all_tasks(rows)
 
     # Resolve the secretary account name via /users/me with the secretary token (do not use the user's base client)
     ai_names = task_store().ai_actor_names()
@@ -313,7 +320,7 @@ def reconcile(
     deps_map: dict[str, list[str]] = {}
     for gid, task in by_gid.items():
         notes_s = task.get("body") if isinstance(task.get("body"), str) else None
-        deps_map[gid] = _body_depends_on(notes_s)
+        deps_map[gid] = body_depends_on(notes_s)
 
     cycle_nodes = _find_cycles(deps_map)
     cycle_list = sorted(cycle_nodes)
@@ -327,7 +334,7 @@ def reconcile(
         body = task.get("body")
         notes_s = body if isinstance(body, str) else None
         controlled_by_gid[gid] = is_controlled_notes(notes_s)
-        state, owner = _body_meta(notes_s)
+        state, owner = body_meta(notes_s)
         state_by_gid[gid] = state
         owner_by_gid[gid] = owner
         if notes_s:
@@ -507,7 +514,7 @@ def reconcile(
         notes_s = task.get("body") if isinstance(task.get("body"), str) else None
         if not notes_s or not is_controlled_notes(notes_s):
             continue
-        state, owner = _body_meta(notes_s)
+        state, owner = body_meta(notes_s)
         if state is None or state in (
             PipelineState.DONE.value,
             PipelineState.CANCELLED.value,
@@ -563,11 +570,11 @@ def reconcile(
     # unsectioned: managed tasks whose body has no section:, or that are in the default section in the store
     # Tasks whose body has _section_unresolved go to section_unresolved (assign_sections does not retry them)
     section_notes: dict[str, str] = {}
-    sections_cfg = _load_sections_config()
+    sections_cfg = load_sections_config()
     if sections_cfg is not None:
         default_def = sections_cfg.default_section()
         default_gid = default_def.gid if default_def else None
-        pid = _project_gid(project_gid)
+        pid = resolve_project_gid(project_gid)
         lane_id_by_gid = {s.gid: s.id for s in sections_cfg.sections if not s.default}
         def _lane_id(task: dict[str, Any]) -> str | None:
             sec_gid = task.get("section_gid") or None
@@ -611,7 +618,7 @@ def reconcile(
                 else:
                     hint = _lane_id(parent)
 
-            unresolved = bool(secs and parse_meta_field(secs, _SECTION_UNRESOLVED_KEY))
+            unresolved = bool(secs and parse_meta_field(secs, SECTION_UNRESOLVED_KEY))
             due_on_v = task.get("due_on")
             permalink = task.get("permalink_url")
             bucket = "section_unresolved" if unresolved else "unsectioned"

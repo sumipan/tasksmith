@@ -28,6 +28,7 @@ __all__ = [
     "result_payload",
     "seen_ids",
     "unseen",
+    "seen_lock",
 ]
 
 _INTAKE_NOTE_REVIEW = (
@@ -90,7 +91,7 @@ def _lock_path(seen_path: Path) -> Path:
 
 
 @contextmanager
-def _seen_lock(seen_path: Path) -> Iterator[None]:
+def seen_lock(seen_path: Path) -> Iterator[None]:
     lock = _lock_path(seen_path)
     seen_path.parent.mkdir(parents=True, exist_ok=True)
     deadline = time.monotonic() + 30.0
@@ -210,7 +211,7 @@ def mark_seen(
         if not isinstance(source_id, str) or not source_id:
             raise ValueError("source_id must be a non-empty string")
     seen_path = _resolve_seen_path(path)
-    with _seen_lock(seen_path):
+    with seen_lock(seen_path):
         known = _load_seen_ids(seen_path)
         for source_id in source_ids:
             if source_id in known:
@@ -427,7 +428,7 @@ def _process_seen_item(
         if not dry_run:
             _append_record(seen_path, source_id=source_id, outcome=outcome, task_gid=task_gid)
 
-    lock = contextlib.nullcontext() if dry_run else _seen_lock(seen_path)
+    lock = contextlib.nullcontext() if dry_run else seen_lock(seen_path)
     with lock:
         known = _load_seen_ids(seen_path)
         if source_id in known or source_id in seen_in_call:
@@ -582,7 +583,7 @@ def register_items(
 
 def result_payload(result: IntakeResult, *, store: TaskStore, dry_run: bool) -> dict:
     """JSON-ready intake outcome with enriched created rows."""
-    from tasksmith.ops import _task_state
+    from tasksmith.ops import task_state
 
     created_rows: list[dict] = []
     for entry in result.created:
@@ -601,7 +602,7 @@ def result_payload(result: IntakeResult, *, store: TaskStore, dry_run: bool) -> 
             {
                 "gid": entry,
                 "name": task.get("name", ""),
-                "state": _task_state(task),
+                "state": task_state(task),
                 "permalink_url": task.get("permalink_url", ""),
             }
         )

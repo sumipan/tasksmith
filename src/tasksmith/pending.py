@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from tasksmith.intake import _seen_lock
+from tasksmith.intake import seen_lock
 from tasksmith.settings import settings
 
 __all__ = [
@@ -92,7 +92,7 @@ def _delivered_ids(entry: dict[str, Any]) -> list[str]:
 
 
 def register(ref: str, loop_id: str) -> None:
-    with _seen_lock(pending_path()):
+    with seen_lock(pending_path()):
         data = _load_map()
         existing = data.get(ref)
         delivered_event_ids = _delivered_ids(existing) if isinstance(existing, dict) else []
@@ -105,7 +105,7 @@ def register(ref: str, loop_id: str) -> None:
 
 
 def set_question(ref: str, question_id: str) -> None:
-    with _seen_lock(pending_path()):
+    with seen_lock(pending_path()):
         data = _load_map()
         entry = data.get(ref)
         if not isinstance(entry, dict):
@@ -136,7 +136,7 @@ def find_by_loop_id(loop_id: str) -> str | None:
 
 
 def clear_question(ref: str) -> None:
-    with _seen_lock(pending_path()):
+    with seen_lock(pending_path()):
         data = _load_map()
         entry = data.get(ref)
         if not isinstance(entry, dict):
@@ -148,7 +148,7 @@ def clear_question(ref: str) -> None:
 
 
 def unregister(ref: str) -> None:
-    with _seen_lock(pending_path()):
+    with seen_lock(pending_path()):
         data = _load_map()
         if ref not in data:
             return

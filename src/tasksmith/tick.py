@@ -43,14 +43,14 @@ from tasksmith.intake import parse_due_on
 from tasksmith.language import language
 from tasksmith.model import OwnerType, PipelineState
 from tasksmith.reconcile import (
-    _SECTION_UNRESOLVED_KEY,
+    SECTION_UNRESOLVED_KEY,
     ReconcileNode,
     ReconcileResult,
-    _body_meta,
-    _flatten_incomplete_tasks,
-    _load_sections_config,
-    _project_gid,
+    body_meta,
+    flatten_incomplete_tasks,
+    load_sections_config,
     reconcile,
+    resolve_project_gid,
 )
 from tasksmith.runtime import task_store
 from tasksmith.settings import settings
@@ -70,6 +70,11 @@ __all__ = [
     "recover",
     "section_counts",
     "tick",
+    "append_metrics",
+    "emit_event",
+    "execution_id",
+    "parse_hhmm",
+    "tz",
 ]
 
 _log = logging.getLogger(__name__)
@@ -97,7 +102,7 @@ def _default_metrics_path() -> Path:
     return settings().state_dir / "metrics.jsonl"
 
 
-def _append_metrics(record: dict[str, Any], *, metrics_path: Path | None = None) -> None:
+def append_metrics(record: dict[str, Any], *, metrics_path: Path | None = None) -> None:
     """Append one tasksmith JSONL line. Store state is not rolled back on failure."""
     path = metrics_path if metrics_path is not None else _default_metrics_path()
     try:
@@ -123,11 +128,11 @@ def _control_meta_changed(
 
 
 
-def _execution_id(prefix: str, gid: str) -> str:
+def execution_id(prefix: str, gid: str) -> str:
     return f"{prefix}-{gid}-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
 
 
-def _emit_event(
+def emit_event(
     sink: EventSink | None,
     kind: EventKind,
     *,
@@ -164,13 +169,13 @@ def _resolve_event_sink(*, dry_run: bool = False) -> EventSink:
 def _count_running_from_project(
     project_gid: str | None) -> int:
     """Count incomplete tasks whose body state=RUNNING."""
-    pid = _project_gid(project_gid)
+    pid = resolve_project_gid(project_gid)
     rows = task_store().list_tasks(pid)
     n = 0
-    for task in _flatten_incomplete_tasks(rows):
+    for task in flatten_incomplete_tasks(rows):
         body = task.get("body")
         notes_s = body if isinstance(body, str) else None
-        state, _owner = _body_meta(notes_s)
+        state, _owner = body_meta(notes_s)
         if state == PipelineState.RUNNING.value:
             n += 1
     return n
@@ -233,13 +238,13 @@ def _block_failed_running_ai_nodes(
     dry_run: bool,
     messages: list[str],
 ) -> None:
-    pid = _project_gid(project_gid)
+    pid = resolve_project_gid(project_gid)
     try:
         rows = task_store().list_tasks(pid)
     except Exception:
         _log.exception("[tasksmith] failed-job sweep: list_tasks failed")
         return
-    for task in _flatten_incomplete_tasks(rows):
+    for task in flatten_incomplete_tasks(rows):
         body = task.get("body")
         if not isinstance(body, str) or not is_controlled_notes(body):
             continue
@@ -286,7 +291,7 @@ def _block_failed_running_ai_nodes(
             gid,
             state=PipelineState.BLOCKED,
             actor="tasksmith-tick",
-            execution_id=_execution_id("tick-fail", gid),
+            execution_id=execution_id("tick-fail", gid),
             detail=reason,
         )
 
@@ -325,14 +330,14 @@ def _reconcile_counts(result: ReconcileResult) -> dict[str, int]:
     }
 
 
-def _tz() -> ZoneInfo:
+def tz() -> ZoneInfo:
     return ZoneInfo(settings().timezone)
 
 
 _QUIET_HOURS_TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
 
-def _parse_hhmm(s: str) -> tuple[int, int]:
+def parse_hhmm(s: str) -> tuple[int, int]:
     m = _QUIET_HOURS_TIME_RE.match(s.strip())
     if not m:
         raise ValueError(f"Not in HH:MM format: {s!r}")
@@ -344,11 +349,11 @@ def _is_quiet_hours(now: datetime, quiet_hours: list[str]) -> bool:
     if not quiet_hours or len(quiet_hours) != 2:
         return False
     try:
-        sh, sm = _parse_hhmm(quiet_hours[0])
-        eh, em = _parse_hhmm(quiet_hours[1])
+        sh, sm = parse_hhmm(quiet_hours[0])
+        eh, em = parse_hhmm(quiet_hours[1])
     except ValueError:
         return False
-    now_jst = now.astimezone(_tz())
+    now_jst = now.astimezone(tz())
     now_min = now_jst.hour * 60 + now_jst.minute
     start_min = sh * 60 + sm
     end_min = eh * 60 + em
@@ -388,7 +393,7 @@ def _start_on_reached(
     except ValueError:
         messages.append(f"held gid={task_gid}: unreadable start_on {raw}")
         return False
-    return now_dt.astimezone(_tz()).date() >= start_on
+    return now_dt.astimezone(tz()).date() >= start_on
 
 
 def _startable(node: ReconcileNode, *, now_dt: datetime, messages: list[str]) -> bool:
@@ -436,7 +441,7 @@ def _design_doc_gate(
             node.task_gid,
             state=PipelineState.REVIEW,
             actor=actor,
-            execution_id=_execution_id("design-gate", node.task_gid),
+            execution_id=execution_id("design-gate", node.task_gid),
             detail=detail,
         )
     messages.append(
@@ -585,7 +590,7 @@ def _run_external_probes(
                     node.task_gid,
                     state=PipelineState.DONE,
                     actor="tasksmith-tick",
-                    execution_id=_execution_id("external-done", node.task_gid),
+                    execution_id=execution_id("external-done", node.task_gid),
                     detail=report or msg,
                 )
                 outcome = "done"
@@ -604,7 +609,7 @@ def _run_external_probes(
                         node.task_gid,
                         state=PipelineState.BLOCKED,
                         actor="tasksmith-tick",
-                        execution_id=_execution_id("external-blocked", node.task_gid),
+                        execution_id=execution_id("external-blocked", node.task_gid),
                         detail=exhausted,
                     )
                     outcome = "blocked"
@@ -635,7 +640,7 @@ def _run_external_probes(
                     node.task_gid,
                     state=PipelineState.BLOCKED,
                     actor="tasksmith-tick",
-                    execution_id=_execution_id("external-blocked", node.task_gid),
+                    execution_id=execution_id("external-blocked", node.task_gid),
                     detail=exhausted,
                 )
                 outcome = "blocked"
@@ -694,7 +699,7 @@ def adopt_completions(
                 gid,
                 state=PipelineState.DONE,
                 actor="tasksmith-adopt",
-                execution_id=_execution_id("adopt-done", gid),
+                execution_id=execution_id("adopt-done", gid),
                 detail=language().messages["adopt.done_detail"],
             )
             adopted.append(gid)
@@ -723,7 +728,7 @@ def adopt_completions(
                 gid,
                 state=target,
                 actor="tasksmith-adopt",
-                execution_id=_execution_id("adopt-reopen", gid),
+                execution_id=execution_id("adopt-reopen", gid),
                 detail=language().messages["adopt.reopen_detail"],
             )
             reopened.append(gid)
@@ -809,7 +814,7 @@ def assign_sections(
         raise ValueError("--max-section must be 0 or greater")
     if max_section == 0:
         return []
-    now_iso = (now or datetime.now(_tz())).astimezone(_tz()).isoformat(timespec="seconds")
+    now_iso = (now or datetime.now(tz())).astimezone(tz()).isoformat(timespec="seconds")
     parents = [n for n in result.unsectioned if n.parent_gid is None]
     subs = [n for n in result.unsectioned if n.parent_gid is not None]
     unsectioned_parents = {n.task_gid for n in parents}
@@ -842,7 +847,7 @@ def assign_sections(
                         new_notes = update_meta_field(notes, "section", section_id, create=True)
                     else:
                         new_notes = update_meta_field(
-                            notes, _SECTION_UNRESOLVED_KEY, now_iso, create=True
+                            notes, SECTION_UNRESOLVED_KEY, now_iso, create=True
                         )
                     task_store().update_task(node.task_gid, body=new_notes)
                 if move and section_id:
@@ -884,11 +889,11 @@ def _assign_sections_step(
     counts: dict[str, int],
 ) -> tuple[ReconcileResult, list[str]]:
     """Assign lanes before the READY gate; refresh bodies on ``ready`` / ``adoptable_reopens``."""
-    config = _load_sections_config()
+    config = load_sections_config()
     if config is None:
         return result, ["assign_sections skipped: sections config missing"]
     messages: list[str] = []
-    now_iso = (now or datetime.now(_tz())).astimezone(_tz()).isoformat(timespec="seconds")
+    now_iso = (now or datetime.now(tz())).astimezone(tz()).isoformat(timespec="seconds")
     assignments = assign_sections(
         result,
         config=config,
@@ -927,7 +932,7 @@ def _assign_sections_step(
             body_by_gid[a.task_gid] = update_meta_field(notes, "section", a.section_id, create=True)
         elif a.outcome == "unresolved" and notes:
             body_by_gid[a.task_gid] = update_meta_field(
-                notes, _SECTION_UNRESOLVED_KEY, now_iso, create=True
+                notes, SECTION_UNRESOLVED_KEY, now_iso, create=True
             )
         elif not dry_run:
             task = task_store().get_task(a.task_gid)
@@ -989,7 +994,7 @@ def tick(
     """Advance READY HUMAN / AI nodes and remind overdue WAITING_HUMAN nodes."""
     started = time.monotonic()
     def _emit(result: TickResult) -> TickResult:
-        _append_metrics(
+        append_metrics(
             {
                 "kind": "tasksmith_tick",
                 "timestamp": _utc_now_iso(),
@@ -1026,7 +1031,7 @@ def tick(
         return _emit(body_result)
     except Exception as exc:
         if not dry_run:
-            _append_metrics(
+            append_metrics(
                 {
                     "kind": "tasksmith_tick",
                     "timestamp": _utc_now_iso(),
@@ -1060,12 +1065,12 @@ def _tick_body(
     """The tick body (called from the metrics wrapper)."""
     from tasksmith.human import (
         RequestHumanResult,
-        _request_review_batch,
-        _review_reasons,
         build_human_request_text,
         post_review_digest,
         remind_waiting_humans,
         request_human,
+        request_review_batch,
+        review_reasons,
     )
     from tasksmith.runtime import human_channel_installed
 
@@ -1096,7 +1101,7 @@ def _tick_body(
     counts = _reconcile_counts(result)
     warnings_t = tuple(result.warnings)
     st = settings()
-    now_dt = now or datetime.now(_tz())
+    now_dt = now or datetime.now(tz())
     quiet_hours = list(st.quiet_hours) if st.quiet_hours else None
     in_quiet = _is_quiet_hours(now_dt, quiet_hours) if quiet_hours else False
     messages: list[str] = []
@@ -1163,7 +1168,7 @@ def _tick_body(
             node.task_gid,
             state=PipelineState.DONE,
             actor="tasksmith-tick",
-            execution_id=_execution_id("parent-done", node.task_gid),
+            execution_id=execution_id("parent-done", node.task_gid),
             detail=language().messages["tick.parent_done_detail"],
         )
         completed_parents.append(node.task_gid)
@@ -1207,7 +1212,7 @@ def _tick_body(
         if parse_meta_field(sections, "_review_requested"):
             continue
         stories = task_store().get_task_stories(node.task_gid)
-        reasons = _review_reasons(
+        reasons = review_reasons(
             sections,
             body=body,
             stories=stories,
@@ -1224,7 +1229,7 @@ def _tick_body(
             node.task_gid,
             state=PipelineState.READY,
             actor="tasksmith-tick",
-            execution_id=_execution_id("auto-ready", node.task_gid),
+            execution_id=execution_id("auto-ready", node.task_gid),
             detail="auto_ready: REVIEW -> READY (no violations, no judgments)",
         )
         if actual == PipelineState.READY:
@@ -1245,7 +1250,7 @@ def _tick_body(
             messages.append("skip review/digest: human_channel not installed")
     else:
         messages.extend(
-            _request_review_batch(
+            request_review_batch(
                 review_remaining,
                 project_gid=project_gid,
                 max_review=max_review,
@@ -1330,7 +1335,7 @@ def _tick_body(
                         node.task_gid,
                         state=PipelineState.BLOCKED,
                         actor="tasksmith-tick",
-                        execution_id=_execution_id("tick", node.task_gid),
+                        execution_id=execution_id("tick", node.task_gid),
                         detail=skill_err,
                     )
                 return TickResult(
@@ -1389,7 +1394,7 @@ def _tick_body(
             node.task_gid,
             state=PipelineState.RUNNING,
             actor="tasksmith-tick",
-            execution_id=_execution_id("tick", node.task_gid),
+            execution_id=execution_id("tick", node.task_gid),
             detail=language().messages["tick.running_detail"].format(generation=generation),
         )
         blocked_unused_key_detail: str | None = None
@@ -1421,7 +1426,7 @@ def _tick_body(
                     node.task_gid,
                     state=PipelineState.BLOCKED,
                     actor="tasksmith-tick",
-                    execution_id=_execution_id("tick", node.task_gid),
+                    execution_id=execution_id("tick", node.task_gid),
                     detail=detail,
                 )
             except Exception:
@@ -1436,7 +1441,7 @@ def _tick_body(
                 node.task_gid,
                 state=PipelineState.BLOCKED,
                 actor="tasksmith-tick",
-                execution_id=_execution_id("tick", node.task_gid),
+                execution_id=execution_id("tick", node.task_gid),
                 detail=blocked_unused_key_detail,
             )
             messages.append(f"blocked gid={node.task_gid}: {blocked_unused_key_detail}")
@@ -1655,7 +1660,7 @@ def finish_node(
     ``TaskStoreError`` / ``ValueError`` without mutating the task. After that,
     nothing in this function raises.
     """
-    exec_id = _execution_id("finish", task_gid)
+    exec_id = execution_id("finish", task_gid)
     task_meta: dict[str, Any] = {}
 
     task = task_store().get_task(task_gid)
@@ -1707,7 +1712,7 @@ def finish_node(
             summary = language().messages["events.finish_node.stopped_summary"].format(state=state.value, reason=first_line(reason))
             if executor_name:
                 summary += language().messages["events.finish_node.executor_suffix"].format(executor_name=executor_name)
-        _emit_event(
+        emit_event(
             event_sink,
             kind,
             task_gid=task_gid,
@@ -1874,7 +1879,7 @@ def recover(
         task_gid,
         state=PipelineState.READY,
         actor="tasksmith-recover",
-        execution_id=_execution_id("recover", task_gid),
+        execution_id=execution_id("recover", task_gid),
         detail="recover: BLOCKED → READY",
     )
     return RecoverResult(

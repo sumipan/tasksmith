@@ -31,6 +31,7 @@ __all__ = [
     "reopen",
     "show",
     "update",
+    "task_state",
 ]
 
 _AT_HAS_SECONDS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:")
@@ -63,7 +64,7 @@ def _flatten_tasks(rows: list[dict]) -> list[dict]:
     return out
 
 
-def _task_state(task: dict) -> str | None:
+def task_state(task: dict) -> str | None:
     body = task.get("body") or ""
     sections = parse_sections(body)
     if sections is None:
@@ -93,7 +94,7 @@ def _list_row(task: dict, *, today: date) -> dict:
     return {
         "gid": task["gid"],
         "name": task.get("name", ""),
-        "state": _task_state(task),
+        "state": task_state(task),
         "owner": parse_meta_field(sections, "owner") if sections else None,
         "due_on": due_on,
         "days_overdue": _days_overdue(due_on, today),
@@ -125,13 +126,13 @@ def show(task_gid: str, *, history: int = 5) -> dict:
             {
                 "gid": child["gid"],
                 "name": child.get("name", ""),
-                "state": _task_state(child),
+                "state": task_state(child),
             }
         )
     return {
         **fields,
         "gid": task_gid,
-        "state": _task_state(task),
+        "state": task_state(task),
         "completed": bool(task.get("completed")),
         "completed_at": task.get("completed_at"),
         "permalink_url": task.get("permalink_url", ""),
@@ -299,7 +300,7 @@ def _execution_id() -> str:
 
 def _current_state(task_gid: str) -> PipelineState:
     task = task_store().get_task(task_gid)
-    raw = _task_state(task)
+    raw = task_state(task)
     if raw is None:
         raise ValueError("task has no pipeline state")
     return PipelineState(raw)
@@ -393,9 +394,9 @@ def approve(task_gid: str, *, note: str = "") -> dict:
         execution_id=_execution_id(),
         detail=note,
     )
-    from tasksmith.human import _clear_review_request
+    from tasksmith.human import clear_review_request
 
-    _clear_review_request(task_gid)
+    clear_review_request(task_gid)
     return show(task_gid)
 
 

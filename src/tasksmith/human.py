@@ -25,27 +25,26 @@ from tasksmith.body import (
     serialize_sections,
     update_meta_field,
 )
-from tasksmith.events import EventSink, first_line
+from tasksmith.events import EventSink, first_line, utc_now_iso
 from tasksmith.execution import thinker
 from tasksmith.gates import check_design_doc, format_violations_comment
 from tasksmith.language import language
 from tasksmith.model import OwnerType, PipelineState
 from tasksmith.reconcile import (
     ReconcileNode,
-    _body_depends_on,
-    _body_meta,
-    _index_all_tasks,
-    _project_gid,
+    body_depends_on,
+    body_meta,
+    index_all_tasks,
+    resolve_project_gid,
 )
 from tasksmith.runtime import human_channel, human_channel_installed, task_store
 from tasksmith.settings import settings
 from tasksmith.tick import (
-    _append_metrics,
-    _emit_event,
-    _execution_id,
-    _parse_hhmm,
-    _tz,
-    _utc_now_iso,
+    append_metrics,
+    emit_event,
+    execution_id,
+    parse_hhmm,
+    tz,
 )
 from tasksmith.transition import parse_pipeline_status, pipeline_status_comment, transition_task
 
@@ -108,6 +107,9 @@ __all__ = [
     "record_human_reply",
     "remind_waiting_humans",
     "parse_judgment_choices",
+    "clear_review_request",
+    "request_review_batch",
+    "review_reasons",
 ]
 
 @dataclass(frozen=True)
@@ -324,7 +326,7 @@ def request_human(
     if not human_channel_installed():
         raise RuntimeError("human channel is not installed")
 
-    exec_id = _execution_id("request-human", task_gid)
+    exec_id = execution_id("request-human", task_gid)
     notes_with_since = update_meta_field(body, "_waiting_since", now_iso, create=True)
     notes_with_since = update_meta_field(notes_with_since, "_reminded_count", "0", create=True)
     notes_with_since = update_meta_field(notes_with_since, "_request_id", exec_id, create=True)
@@ -352,7 +354,7 @@ def request_human(
         raise
     loops_pending.register(ref, f"tasksmith:{task_gid}")
     loops_pending.set_question(ref, task_gid)
-    _emit_event(
+    emit_event(
         event_sink,
         "human_requested",
         task_gid=task_gid,
@@ -377,7 +379,7 @@ def request_human(
         pipeline_status_comment(
             state=PipelineState.WAITING_HUMAN,
             actor="tasksmith-request-human",
-            execution_id=_execution_id("request-human-comment", task_gid),
+            execution_id=execution_id("request-human-comment", task_gid),
             detail=detail,
         ),
     )
@@ -394,11 +396,11 @@ def request_human(
 
 def _jst_today(now: datetime | date | None = None) -> date:
     if now is None:
-        return datetime.now(_tz()).date()
+        return datetime.now(tz()).date()
     if isinstance(now, datetime):
         if now.tzinfo is None:
             now = now.replace(tzinfo=timezone.utc)
-        return now.astimezone(_tz()).date()
+        return now.astimezone(tz()).date()
     return now  # already a date
 
 
@@ -412,7 +414,7 @@ def _meta_timestamp_on_jst_date(raw: str | None, *, day: date) -> bool:
             return date.fromisoformat(raw.strip()[:10]) == day
         except ValueError:
             return False
-    return dt.astimezone(_tz()).date() == day
+    return dt.astimezone(tz()).date() == day
 
 
 def _review_detail_from_stories(stories: list[dict[str, Any]]) -> str:
@@ -427,7 +429,7 @@ def _review_detail_from_stories(stories: list[dict[str, Any]]) -> str:
     return latest
 
 
-def _review_reasons(
+def review_reasons(
     sections: dict[str, str],
     *,
     body: str,
@@ -472,7 +474,7 @@ def build_review_request_reasons(
     is_subtask: bool = False,
 ) -> list[str]:
     """Bullet list of REVIEW reasons (deterministic): violations -> judgments -> drift detail."""
-    return _review_reasons(
+    return review_reasons(
         sections, body=body, stories=stories, is_subtask=is_subtask,
     ) or [language().messages["review_request.reason_unknown"]]
 
@@ -589,12 +591,12 @@ def request_review(
     )
     task_store().update_task(task_gid, body=notes_with_meta)
 
-    exec_id = _execution_id("request-review", task_gid)
+    exec_id = execution_id("request-review", task_gid)
     ref = human_channel().ask(request_text)
     loops_pending.register(ref, f"tasksmith:{task_gid}")
     loops_pending.set_question(ref, task_gid)
     channel_id, _, thread_ts = ref.partition(":")
-    _emit_event(
+    emit_event(
         event_sink,
         "review_requested",
         task_gid=task_gid,
@@ -631,12 +633,12 @@ def request_review(
 
 def _cap_day_from_now(now: datetime, quiet_hours: list[str] | None = None) -> date:
     """"Today" for the cap count: computed with 08:00 JST as the day boundary (uses quiet_hours[1])."""
-    now_jst = now.astimezone(_tz())
+    now_jst = now.astimezone(tz())
     boundary_hour = 8
     boundary_min = 0
     if quiet_hours and len(quiet_hours) == 2:
         try:
-            bh, bm = _parse_hhmm(quiet_hours[1])
+            bh, bm = parse_hhmm(quiet_hours[1])
             boundary_hour = bh
             boundary_min = bm
         except ValueError:
@@ -667,7 +669,7 @@ def _count_review_requested_today(
     return count
 
 
-def _request_review_batch(
+def request_review_batch(
     review_nodes: list[ReconcileNode],
     *,
     project_gid: str | None,
@@ -686,7 +688,7 @@ def _request_review_batch(
     messages: list[str] = []
     if max_review < 0:
         raise ValueError("--max-review must be 0 or greater")
-    now_dt = now or datetime.now(_tz())
+    now_dt = now or datetime.now(tz())
     st = settings()
     quiet_hours = list(st.quiet_hours) if st.quiet_hours else None
     dag_nodes = [
@@ -786,7 +788,7 @@ def _review_stale_days(sections: dict[str, str] | None, *, now: datetime) -> int
         except ValueError:
             return 0
         return max(0, (_jst_today(now) - d).days)
-    return max(0, (_jst_today(now) - dt.astimezone(_tz()).date()).days)
+    return max(0, (_jst_today(now) - dt.astimezone(tz()).date()).days)
 
 
 def post_review_digest(
@@ -802,7 +804,7 @@ def post_review_digest(
     """Daily digest of REVIEW / overdue / inverted periods. Posted once per JST date, at or after digest_at."""
     del cfg  # legacy callers; channel/digest_at come from settings()
     messages: list[str] = []
-    now_dt = now or datetime.now(_tz())
+    now_dt = now or datetime.now(tz())
     today = _jst_today(now_dt)
     # personal tasks are excluded from the REVIEW digest (inverted periods are not narrowed by flow)
     dag_review = [n for n in review if n.flow_type == "dag"]
@@ -820,8 +822,8 @@ def post_review_digest(
     digest_at = settings().digest_at
     if digest_at:
         try:
-            dh, dm = _parse_hhmm(digest_at)
-            now_jst = now_dt.astimezone(_tz())
+            dh, dm = parse_hhmm(digest_at)
+            now_jst = now_dt.astimezone(tz())
             cur_min = now_jst.hour * 60 + now_jst.minute
             digest_min = dh * 60 + dm
             if cur_min < digest_min:
@@ -1001,7 +1003,7 @@ def record_human_reply(
     """Interpret the human's Slack message, then transition the state, update the body and clean up pending."""
     from tasksmith import pending as loops_pending
 
-    exec_id = _execution_id("human-reply", task_gid)
+    exec_id = execution_id("human-reply", task_gid)
 
     def _finish(
         result: RecordHumanReplyResult,
@@ -1009,7 +1011,7 @@ def record_human_reply(
         interpretation: dict[str, Any] | None,
     ) -> RecordHumanReplyResult:
         if not dry_run:
-            _emit_event(
+            emit_event(
                 event_sink,
                 "human_reply",
                 task_gid=task_gid,
@@ -1021,10 +1023,10 @@ def record_human_reply(
                 execution_id=exec_id,
                 actor="tasksmith-record-human-reply",
             )
-        _append_metrics(
+        append_metrics(
             {
                 "kind": "tasksmith_human_reply",
-                "timestamp": _utc_now_iso(),
+                "timestamp": utc_now_iso(),
                 "task_gid": task_gid,
                 "raw_message": message,
                 "interpretation": interpretation,
@@ -1265,7 +1267,7 @@ def record_human_reply(
                 task_gid,
                 state=PipelineState.READY,
                 actor="tasksmith-fill",
-                execution_id=_execution_id("human-reply-fill", task_gid),
+                execution_id=execution_id("human-reply-fill", task_gid),
                 detail=audit,
             )
             loops_pending.clear_question(ref)
@@ -1325,10 +1327,10 @@ def record_human_reply(
                 split_raw = []
             count_raw = parse_meta_field(sections, "_replan_count")
             replan_n = int(count_raw) if count_raw and str(count_raw).isdigit() else 0
-            _append_metrics(
+            append_metrics(
                 {
                     "kind": "tasksmith_replan",
-                    "timestamp": _utc_now_iso(),
+                    "timestamp": utc_now_iso(),
                     "task_gid": task_gid,
                     "delta_days": delta_days,
                     "cascaded": [],
@@ -1468,7 +1470,7 @@ def record_human_reply(
     count_raw = parse_meta_field(sections, "_replan_count")
     replan_count = int(count_raw) if count_raw and str(count_raw).isdigit() else 0
     replan_count += 1
-    now_iso = _utc_now_iso()
+    now_iso = utc_now_iso()
     updated_notes = update_meta_field(body, "_replan_count", str(replan_count), create=True)
     updated_notes = update_meta_field(updated_notes, "_waiting_since", now_iso, create=True)
     updated_notes = update_meta_field(updated_notes, "_reminded_count", "0", create=True)
@@ -1476,18 +1478,18 @@ def record_human_reply(
 
     cascaded: list[str] = []
     if cascade and delta_days is not None:
-        pid = _project_gid(project_gid)
+        pid = resolve_project_gid(project_gid)
         rows = task_store().list_tasks(pid)
-        all_by_gid = _index_all_tasks(rows)
+        all_by_gid = index_all_tasks(rows)
         new_due_d = date.fromisoformat(due_on)
         for gid, row in all_by_gid.items():
             if gid == task_gid:
                 continue
             notes_s = row.get("body")
-            deps = _body_depends_on(notes_s if isinstance(notes_s, str) else None)
+            deps = body_depends_on(notes_s if isinstance(notes_s, str) else None)
             if task_gid not in deps:
                 continue
-            state, _ = _body_meta(notes_s if isinstance(notes_s, str) else None)
+            state, _ = body_meta(notes_s if isinstance(notes_s, str) else None)
             if state in (PipelineState.DONE.value, PipelineState.BLOCKED.value):
                 continue
             row_due = row.get("due_on")
@@ -1503,7 +1505,7 @@ def record_human_reply(
                 pipeline_status_comment(
                     state=PipelineState.WAITING_HUMAN,
                     actor="tasksmith-replan",
-                    execution_id=_execution_id("replan-cascade", gid),
+                    execution_id=execution_id("replan-cascade", gid),
                     detail=f"cascade from {task_gid}: due_on {row_due} → {shifted}",
                 ),
             )
@@ -1528,13 +1530,13 @@ def record_human_reply(
         pipeline_status_comment(
             state=PipelineState.WAITING_HUMAN,
             actor="tasksmith-replan",
-            execution_id=_execution_id("replan", task_gid),
+            execution_id=execution_id("replan", task_gid),
             detail=detail,
         ),
     )
     loops_pending.clear_question(ref)
     loops_pending.set_question(ref, task_gid)
-    _append_metrics(
+    append_metrics(
         {
             "kind": "tasksmith_replan",
             "timestamp": now_iso,
@@ -1639,7 +1641,7 @@ def remind_waiting_humans(
                     node.task_gid,
                     state=PipelineState.BLOCKED,
                     actor="tasksmith-remind",
-                    execution_id=_execution_id("remind", node.task_gid),
+                    execution_id=execution_id("remind", node.task_gid),
                     detail="no pending ref for WAITING_HUMAN",
                 )
             continue
@@ -1659,7 +1661,7 @@ def remind_waiting_humans(
                     node.task_gid,
                     state=PipelineState.REVIEW,
                     actor="tasksmith-remind-escalate",
-                    execution_id=_execution_id("remind-escalate", node.task_gid),
+                    execution_id=execution_id("remind-escalate", node.task_gid),
                     detail=escalate_text,
                 )
                 loops_pending.unregister(ref)
@@ -1679,7 +1681,7 @@ def remind_waiting_humans(
         if due_on is not None:
             due_d = date.fromisoformat(due_on)
             b_date = (due_d + timedelta(days=1)).isoformat()
-            today_d = now_utc.astimezone(_tz()).date()
+            today_d = now_utc.astimezone(tz()).date()
             c_date = _next_monday(today_d).isoformat()
             lines.append(language().messages["remind.option_b"].format(b_date=b_date))
             lines.append(language().messages["remind.option_c"].format(c_date=c_date))
@@ -1702,13 +1704,13 @@ def remind_waiting_humans(
                 node.task_gid,
                 f"{text}\n\n_reminded_count: {new_count}\n"
                 f"ACTOR: tasksmith-tick\n"
-                f"EXECUTION_ID: {_execution_id('remind', node.task_gid)}",
+                f"EXECUTION_ID: {execution_id('remind', node.task_gid)}",
             )
         acted.append(node.task_gid)
     return acted
 
 
-def _clear_review_request(task_gid: str) -> None:
+def clear_review_request(task_gid: str) -> None:
     """Clear the `_review_requested` line and the Slack pending of a node that became READY."""
     from tasksmith import pending as loops_pending
 

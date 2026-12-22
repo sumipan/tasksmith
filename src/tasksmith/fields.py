@@ -18,7 +18,7 @@ from tasksmith.body import (
 from tasksmith.execution import parse_executor
 from tasksmith.external import parse_check_at
 from tasksmith.model import FLOW_DAG, FLOW_PERSONAL, OwnerType
-from tasksmith.reconcile import _body_depends_on
+from tasksmith.reconcile import body_depends_on
 from tasksmith.store import TaskNotFoundError, TaskStore
 from tasksmith.tags import parse_tags, set_tags
 
@@ -30,7 +30,7 @@ _SECTION_FIELDS = frozenset(
 
 
 def _read_depends_on(task: dict) -> list[str]:
-    return _body_depends_on(task.get("body"))
+    return body_depends_on(task.get("body"))
 
 
 def _norm_depends_on(value: object, store: TaskStore) -> list[str]:

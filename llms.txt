@@ -25,7 +25,7 @@
 - `tasksmith.language` — LanguagePack, SECTION_IDS, language, language_installed, set_language
 - `tasksmith.language_en` — EN
 - `tasksmith.model` — FLOW_DAG, FLOW_PERSONAL, OwnerType, PipelineState, Violation
-- `tasksmith.reconcile` — ReconcileNode, ReconcileResult, reconcile, _SECTION_UNRESOLVED_KEY, _body_meta, _flatten_incomplete_tasks, _load_sections_config, _project_gid
+- `tasksmith.reconcile` — ReconcileNode, ReconcileResult, reconcile
 - `tasksmith.runtime` — human_channel, human_channel_installed, set_human_channel, set_task_store, task_store
 - `tasksmith.sections` — SectionDef, SectionsConfig, classify_section, evaluate_classification, sections_config_from_mapping
 - `tasksmith.settings` — Settings, set_settings, settings, settings_installed
