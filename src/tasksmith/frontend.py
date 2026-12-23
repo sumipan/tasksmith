@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import sys
 
-from tasksmith import ops
-from tasksmith.store import TaskNotFoundError, TaskStoreError
+from tasksmith.errors import TasksmithError
+from tasksmith.store import TaskNotFoundError
 
 __all__ = [
     "CliError",
@@ -136,13 +136,6 @@ def error_from_exception(
 ) -> CliError:
     if isinstance(exc, CliError):
         return exc
-    if isinstance(exc, ops.ExternalInputError):
-        return CliError(
-            "CLI_USAGE",
-            str(exc),
-            hint=command_help_hint(command),
-            details={},
-        )
     if isinstance(exc, TaskNotFoundError):
         missing = gid or "?"
         return CliError(
@@ -151,8 +144,16 @@ def error_from_exception(
             hint="run 'tasksmith list' to find task ids",
             details={"gid": str(missing)},
         )
-    if isinstance(exc, TaskStoreError):
-        return CliError("STORE_ERROR", str(exc), hint=None, details={})
+    if isinstance(exc, TasksmithError):
+        hint = exc.hint
+        if hint is None and exc.code == "CLI_USAGE":
+            hint = command_help_hint(command)
+        return CliError(
+            exc.code,
+            exc.message or str(exc),
+            hint=hint,
+            details=exc.details,
+        )
     if isinstance(exc, ValueError):
         g = gid or "?"
         if command in ("done", "cancel", "reopen", "approve"):

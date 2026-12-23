@@ -18,6 +18,8 @@ from ghdag.pipeline import (
 )
 from ghdag.workflow import StepConfig
 
+from tasksmith.errors import TasksmithError
+
 _EXECUTOR_REF_RE = re.compile(r"^([a-z][a-z0-9_-]*):(\S+)$")
 
 __all__ = [
@@ -40,12 +42,16 @@ _executor_override: Executor | None = None
 _thinker_override: Thinker | None = None
 
 
-class EngineUnavailable(Exception):
+class EngineUnavailable(TasksmithError):
     """No engine is available now (quota pause); retry later."""
 
+    code = "ENGINE_UNAVAILABLE"
 
-class EngineFailed(Exception):
+
+class EngineFailed(TasksmithError):
     """LLM job did not succeed or the result body is empty."""
+
+    code = "ENGINE_FAILED"
 
 
 class Thinker(Protocol):

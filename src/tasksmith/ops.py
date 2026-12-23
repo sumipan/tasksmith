@@ -9,6 +9,7 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from tasksmith.body import is_controlled_notes, parse_meta_field, parse_sections
+from tasksmith.errors import TasksmithError
 from tasksmith.external import external_violations, new_external_body, parse_check_at
 from tasksmith.fields import apply, read, validate
 from tasksmith.gates import check_design_doc, format_violations_comment
@@ -37,8 +38,10 @@ __all__ = [
 _AT_HAS_SECONDS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:")
 
 
-class ExternalInputError(ValueError):
+class ExternalInputError(TasksmithError, ValueError):
     """Invalid arguments for external task creation."""
+
+    code = "CLI_USAGE"
 
 
 def _gid_key(gid: str) -> tuple[int, str]:

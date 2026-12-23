@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Protocol, runtime_checkable
 
+from tasksmith.errors import TasksmithError
+
 __all__ = [
     "TaskNotFoundError",
     "TaskStore",
@@ -11,12 +13,16 @@ __all__ = [
 ]
 
 
-class TaskStoreError(Exception):
+class TaskStoreError(TasksmithError):
     """Base error for task store operations."""
+
+    code = "STORE_ERROR"
 
 
 class TaskNotFoundError(TaskStoreError):
     """Raised when a task identifier does not exist."""
+
+    code = "NOT_FOUND"
 
 
 @runtime_checkable

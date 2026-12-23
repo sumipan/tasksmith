@@ -342,7 +342,7 @@ Global options (before the command):
 
 ### Errors
 
-Structured errors use a `code` from `CliError` in `tasksmith.frontend`. Exit codes: `CLI_USAGE` → `2`; every other code → `1` (`_emit_error`).
+Structured errors use a `code` from `CliError` in `tasksmith.frontend` or from the `code` of a `tasksmith.TasksmithError`. Exit codes: `CLI_USAGE` → `2`; every other code → `1` (`_emit_error`).
 
 | Code | When | Exit |
 |------|------|------|
@@ -351,7 +351,13 @@ Structured errors use a `code` from `CliError` in `tasksmith.frontend`. Exit cod
 | `NOT_FOUND` | Task id does not exist (`details.gid`) | `1` |
 | `INVALID_STATE` | `done` / `cancel` / `reopen` is not valid for the current task state (`details.gid`) | `1` |
 | `INVALID_VALUE` | A field value has the wrong shape | `1` |
-| `STORE_ERROR` | `TaskStoreError` from the store | `1` |
+| `STORE_ERROR` | `TaskStoreError` from the store that is not an Asana error | `1` |
+| `ASANA_ERROR` | `AsanaError` from the Asana store | `1` |
+| `ASANA_CONFIG` | `AsanaConfigError`: invalid Asana client configuration | `1` |
+| `ASANA_API` | `AsanaAPIError`: HTTP error or malformed Asana API response | `1` |
+| `ASANA_RATE_LIMIT` | `AsanaRateLimitError`: Asana rate limit after retries | `1` |
+| `ENGINE_UNAVAILABLE` | `EngineUnavailable`: no engine is available now; retry later | `1` |
+| `ENGINE_FAILED` | `EngineFailed`: the LLM job failed or returned an empty result | `1` |
 | `INTERNAL` | Any exception not mapped to the codes above | `1` |
 
 Without `--json`, stderr gets `error[<CODE>]: <message>` and, when present, a second line `  hint: <hint>`.
@@ -596,7 +602,7 @@ Only the modules and names below are public. Names not listed here, and any modu
 
 | Module | Names |
 |--------|-------|
-| `tasksmith` | `LocalTaskStore`, `TaskNotFoundError`, `TaskStore`, `TaskStoreError`, `__version__` |
+| `tasksmith` | `LocalTaskStore`, `TaskNotFoundError`, `TaskStore`, `TaskStoreError`, `TasksmithError`, `__version__` |
 | `tasksmith.asana` | `AsanaAPIError`, `AsanaClient`, `AsanaConfigError`, `AsanaError`, `AsanaRateLimitError`, `AsanaTaskStore` |
 | `tasksmith.body` | `EDITABLE_SECTIONS`, `FORMAT_MARKER`, `FORMAT_VERSION`, `build_controlled_notes`, `format_version`, `is_controlled_notes`, `new_controlled_notes`, `parse_meta_field`, `parse_sections`, `parse_start_on`, `remove_meta_field`, `replace_editable_sections`, `section_items`, `serialize_sections`, `set_start_on`, `update_meta_field` |
 | `tasksmith.cli` | `main` |

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from importlib.metadata import PackageNotFoundError, version
 
+from tasksmith.errors import TasksmithError
 from tasksmith.local import LocalTaskStore
 from tasksmith.store import TaskNotFoundError, TaskStore, TaskStoreError
 
@@ -17,5 +18,6 @@ __all__ = [
     "TaskNotFoundError",
     "TaskStore",
     "TaskStoreError",
+    "TasksmithError",
     "__version__",
 ]

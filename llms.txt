@@ -13,7 +13,7 @@
 
 ## Public API
 
-- `tasksmith` — LocalTaskStore, TaskNotFoundError, TaskStore, TaskStoreError, __version__
+- `tasksmith` — LocalTaskStore, TaskNotFoundError, TaskStore, TaskStoreError, TasksmithError, __version__
 - `tasksmith.body` — EDITABLE_SECTIONS, FORMAT_MARKER, FORMAT_VERSION, build_controlled_notes, format_version, is_controlled_notes, new_controlled_notes, parse_meta_field, parse_sections, parse_start_on, remove_meta_field, replace_editable_sections, section_items, serialize_sections, set_start_on, update_meta_field
 - `tasksmith.cli` — main
 - `tasksmith.events` — EVENT_KINDS, EventKind, EventSink, NullSink, TasksmithEvent, first_line, safe_emit, utc_now_iso
@@ -57,7 +57,8 @@
 
 ## Errors
 
-- Base store errors: `tasksmith.TaskStoreError`, `TaskNotFoundError`.
+- Base class: `tasksmith.TasksmithError` with class attribute `code` and instance attributes `message`, `hint`, `details`; every library error below subclasses it, and the CLI / MCP report its `code`.
+- Base store errors: `tasksmith.TaskStoreError` (`STORE_ERROR`), `TaskNotFoundError` (`NOT_FOUND`).
 - Asana: `AsanaError` → `AsanaConfigError` / `AsanaAPIError` (`status_code`, `body`) → `AsanaRateLimitError`.
 - Execution: `EngineFailed`, `EngineUnavailable` (retry later).
 - CLI: exit `0` success, `1` operational failure, `2` usage / missing required flags (argparse).
