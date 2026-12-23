@@ -12,6 +12,7 @@ from collections import defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
+from enum import Enum
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -59,9 +60,13 @@ from tasksmith.transition import finish_running_task, parse_pipeline_status, tra
 __all__ = [
     "AdoptResult",
     "FinishNodeResult",
+    "FinishNodeStatus",
     "RecoverResult",
+    "RecoverStatus",
     "SectionAssignment",
+    "SectionOutcome",
     "TickResult",
+    "TickStatus",
     "adopt_completions",
     "aggregate_metrics",
     "assign_sections",
@@ -295,9 +300,17 @@ def _block_failed_running_ai_nodes(
         )
 
 
+class TickStatus(str, Enum):
+    ENQUEUED = "enqueued"
+    REQUESTED_HUMAN = "requested_human"
+    REMINDED = "reminded"
+    NOOP = "noop"
+    DRY_RUN = "dry_run"
+
+
 @dataclass(frozen=True)
 class TickResult:
-    status: str  # enqueued | requested_human | reminded | noop | dry_run
+    status: TickStatus
     task_gid: str | None = None
     name: str | None = None
     order_path: str | None = None
@@ -307,6 +320,9 @@ class TickResult:
     request_text: str | None = None
     reminded_gids: tuple[str, ...] = ()
     counts: dict[str, int] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "status", TickStatus(self.status))
     warnings: tuple[str, ...] = ()
 
 
@@ -743,17 +759,27 @@ def adopt_completions(
     )
 
 
-SECTION_OUTCOMES: tuple[str, ...] = (
-    "moved", "adopted", "classified", "inherited", "unresolved", "skipped",
-)
+class SectionOutcome(str, Enum):
+    MOVED = "moved"
+    ADOPTED = "adopted"
+    CLASSIFIED = "classified"
+    INHERITED = "inherited"
+    UNRESOLVED = "unresolved"
+    SKIPPED = "skipped"
+
+
+SECTION_OUTCOMES: tuple[str, ...] = tuple(o.value for o in SectionOutcome)
 
 
 @dataclass(frozen=True)
 class SectionAssignment:
     task_gid: str
     name: str
-    outcome: str  # moved | adopted | classified | inherited | unresolved | skipped
+    outcome: SectionOutcome
     section_id: str | None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "outcome", SectionOutcome(self.outcome))
 
 
 def _decide_section(
@@ -762,7 +788,7 @@ def _decide_section(
     *,
     config: Any,
     decided: dict[str, str | None],
-) -> tuple[str, str | None, bool, bool]:
+) -> tuple[SectionOutcome, str | None, bool, bool]:
     """Decide (outcome, section_id, whether to write the body, whether to move) for one item (deterministic, no LLM)."""
     from tasksmith.sections import classify_section
 
@@ -773,24 +799,24 @@ def _decide_section(
     if node.parent_gid is not None:
         # a subtask does not belong to a section (sec. 9.5); only the body inherits the parent's id
         if body_id:
-            return "inherited", body_id, False, False
+            return SectionOutcome.INHERITED, body_id, False, False
         parent_id = decided.get(node.parent_gid) if node.parent_gid in decided else None
         inherited = parent_id or (config.normalize_id(node.section_hint) if node.section_hint else None)
         if inherited:
-            return "inherited", inherited, True, False
-        return "unresolved", None, True, False
+            return SectionOutcome.INHERITED, inherited, True, False
+        return SectionOutcome.UNRESOLVED, None, True, False
 
     if body_id:
-        return "moved", body_id, False, True
+        return SectionOutcome.MOVED, body_id, False, True
     hint_id = config.normalize_id(node.section_hint) if node.section_hint else None
     if hint_id:
-        return "adopted", hint_id, True, False
+        return SectionOutcome.ADOPTED, hint_id, True, False
     objective = _objective_text(secs) if secs else ""
     classified = classify_section(node.name, objective, config=config)
     sec_def = config.by_id(classified) if classified else None
     if sec_def is not None and not sec_def.default:
-        return "classified", sec_def.id, True, True
-    return "unresolved", None, True, False
+        return SectionOutcome.CLASSIFIED, sec_def.id, True, True
+    return SectionOutcome.UNRESOLVED, None, True, False
 
 
 def assign_sections(
@@ -828,7 +854,7 @@ def assign_sections(
         ):
             # cap reached, or the parent is unprocessed in this tick. The cap is not consumed
             if is_sub:
-                out.append(SectionAssignment(node.task_gid, node.name, "skipped", None))
+                out.append(SectionAssignment(node.task_gid, node.name, SectionOutcome.SKIPPED, None))
             continue
         try:
             if dry_run:
@@ -902,17 +928,26 @@ def _assign_sections_step(
         warnings=messages,
     )
     by_outcome = section_counts(assignments)
-    sectioned = sum(by_outcome[k] for k in ("moved", "adopted", "classified", "inherited"))
+    sectioned = sum(
+        by_outcome[k]
+        for k in (
+            SectionOutcome.MOVED,
+            SectionOutcome.ADOPTED,
+            SectionOutcome.CLASSIFIED,
+            SectionOutcome.INHERITED,
+        )
+    )
     counts["sectioned"] = sectioned
     if dry_run:
         for a in assignments:
             messages.append(
-                f"dry-run section gid={a.task_gid} outcome={a.outcome}"
+                f"dry-run section gid={a.task_gid} outcome={a.outcome.value}"
                 f" section={a.section_id or '-'} name={a.name}"
             )
     messages.append(
         f"{'dry-run ' if dry_run else ''}assign_sections: sectioned={sectioned}"
-        f" unresolved={by_outcome['unresolved']} skipped={by_outcome['skipped']}"
+        f" unresolved={by_outcome[SectionOutcome.UNRESOLVED]}"
+        f" skipped={by_outcome[SectionOutcome.SKIPPED]}"
     )
 
     body_by_gid: dict[str, str] = {}
@@ -929,7 +964,7 @@ def _assign_sections_step(
             notes = task.get("body") if isinstance(task.get("body"), str) else ""
         if a.section_id and notes:
             body_by_gid[a.task_gid] = update_meta_field(notes, "section", a.section_id, create=True)
-        elif a.outcome == "unresolved" and notes:
+        elif a.outcome is SectionOutcome.UNRESOLVED and notes:
             body_by_gid[a.task_gid] = update_meta_field(
                 notes, SECTION_UNRESOLVED_KEY, now_iso, create=True
             )
@@ -961,7 +996,7 @@ def _assign_sections_step(
             rec = assign_by_gid.get(gid)
             if rec is not None and rec.section_id:
                 continue
-            if rec is not None and rec.outcome == "unresolved":
+            if rec is not None and rec.outcome is SectionOutcome.UNRESOLVED:
                 continue
             held_gids.add(gid)
             messages.append(f"held gid={gid}: section not decided in this tick")
@@ -1338,7 +1373,7 @@ def _tick_body(
                         detail=skill_err,
                     )
                 return TickResult(
-                    status="noop",
+                    status=TickStatus.NOOP,
                     task_gid=node.task_gid,
                     name=node.name,
                     reminded_gids=tuple(reminded),
@@ -1351,9 +1386,8 @@ def _tick_body(
                 order_preview = _build_run_prompt(sections, kind=run_kind, name=run_name)
         if dry_run:
             messages.append(f"dry-run ai: gid={node.task_gid} name={node.name!r}")
-            status = "dry_run"
             return TickResult(
-                status=status,
+                status=TickStatus.DRY_RUN,
                 task_gid=node.task_gid,
                 name=node.name,
                 order_preview=order_preview,
@@ -1375,7 +1409,7 @@ def _tick_body(
         if sections is None or resolved is None:
             messages.append(_held_format_invalid_message(node.task_gid))
             return TickResult(
-                status="noop",
+                status=TickStatus.NOOP,
                 task_gid=node.task_gid,
                 name=node.name,
                 reminded_gids=tuple(reminded),
@@ -1445,7 +1479,7 @@ def _tick_body(
             )
             messages.append(f"blocked gid={node.task_gid}: {blocked_unused_key_detail}")
             return TickResult(
-                status="noop",
+                status=TickStatus.NOOP,
                 task_gid=node.task_gid,
                 name=node.name,
                 order_path=None,
@@ -1459,7 +1493,7 @@ def _tick_body(
             )
         if llm_uuid is None:
             return TickResult(
-                status="noop",
+                status=TickStatus.NOOP,
                 task_gid=node.task_gid,
                 name=node.name,
                 order_path=None,
@@ -1473,7 +1507,7 @@ def _tick_body(
             )
         messages.append(f"enqueued gid={node.task_gid} llm_uuid={llm_uuid} key={idem_key}")
         return TickResult(
-            status="enqueued",
+            status=TickStatus.ENQUEUED,
             task_gid=node.task_gid,
             name=node.name,
             order_path=None,
@@ -1511,7 +1545,7 @@ def _tick_body(
         counts["rolled_up_parents"] = rolled_up_parents_count
     if human_result is not None:
         return TickResult(
-            status="dry_run" if dry_run else "requested_human",
+            status=TickStatus.DRY_RUN if dry_run else TickStatus.REQUESTED_HUMAN,
             task_gid=human_result.task_gid,
             name=next((n.name for n in human_ready if n.task_gid == human_result.task_gid), None),
             request_text=human_result.request_text,
@@ -1522,7 +1556,7 @@ def _tick_body(
         )
     if reminded:
         return TickResult(
-            status="reminded",
+            status=TickStatus.REMINDED,
             reminded_gids=tuple(reminded),
             counts=counts,
             warnings=warnings_t,
@@ -1530,14 +1564,14 @@ def _tick_body(
         )
     if messages:
         return TickResult(
-            status="noop",
+            status=TickStatus.NOOP,
             reminded_gids=tuple(reminded),
             counts=counts,
             warnings=warnings_t,
             message="\n".join(messages),
         )
     return TickResult(
-        status="noop",
+        status=TickStatus.NOOP,
         counts=counts,
         warnings=warnings_t,
         message=language().messages["tick.noop_no_ready"],
@@ -1638,12 +1672,24 @@ def _build_run_prompt(sections: dict[str, str], *, kind: str, name: str) -> str:
     return "".join(parts)
 
 
+class FinishNodeStatus(str, Enum):
+    """RUNNING is returned only by a dry run."""
+
+    DONE = "DONE"
+    BLOCKED = "BLOCKED"
+    REVIEW = "REVIEW"
+    RUNNING = "RUNNING"
+
+
 @dataclass(frozen=True)
 class FinishNodeResult:
-    status: str  # DONE | BLOCKED | REVIEW
+    status: FinishNodeStatus
     reason: str
     task_gid: str
     failed: bool = False
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "status", FinishNodeStatus(self.status))
 
 
 def finish_node(
@@ -1687,7 +1733,7 @@ def finish_node(
                 language().messages["finish_node.result_unreadable"].format(error=exc)
             ) from exc
         return FinishNodeResult(
-            status="RUNNING",
+            status=FinishNodeStatus.RUNNING,
             reason="dry-run: result not taken in",
             task_gid=task_gid,
         )
@@ -1735,7 +1781,7 @@ def finish_node(
             )
             _emit_finish(PipelineState.BLOCKED, llm_failure, executor_name=executor_name)
             return FinishNodeResult(
-                status="BLOCKED", reason=llm_failure, task_gid=task_gid, failed=True
+                status=FinishNodeStatus.BLOCKED, reason=llm_failure, task_gid=task_gid, failed=True
             )
 
         status, notes, ac_indices = _parse_run_markers(stdout)
@@ -1750,7 +1796,7 @@ def finish_node(
             )
             _emit_finish(PipelineState.BLOCKED, reason, executor_name=executor_name)
             return FinishNodeResult(
-                status="BLOCKED", reason=reason, task_gid=task_gid, failed=True
+                status=FinishNodeStatus.BLOCKED, reason=reason, task_gid=task_gid, failed=True
             )
 
         current_digest = _control_meta_digest(sections)
@@ -1765,7 +1811,7 @@ def finish_node(
                 detail=reason,
             )
             _emit_finish(PipelineState.REVIEW, reason, executor_name=executor_name)
-            return FinishNodeResult(status="REVIEW", reason=reason, task_gid=task_gid)
+            return FinishNodeResult(status=FinishNodeStatus.REVIEW, reason=reason, task_gid=task_gid)
 
         fresh_task = task_store().get_task(task_gid)
         fresh_notes = fresh_task.get("body")
@@ -1813,7 +1859,7 @@ def finish_node(
             notes=notes,
             ac_indices=ac_indices,
         )
-        return FinishNodeResult(status=target.value, reason=reason, task_gid=task_gid)
+        return FinishNodeResult(status=FinishNodeStatus(target.value), reason=reason, task_gid=task_gid)
     except Exception as exc:  # noqa: BLE001
         try:
             finish_running_task(
@@ -1825,7 +1871,7 @@ def finish_node(
             )
         except Exception as inner:  # noqa: BLE001
             return FinishNodeResult(
-                status="BLOCKED",
+                status=FinishNodeStatus.BLOCKED,
                 reason=language().messages["finish_node.exception_transition_failed"].format(error=exc, inner=inner),
                 task_gid=task_gid,
                 failed=True,
@@ -1833,15 +1879,23 @@ def finish_node(
         exc_reason = language().messages["finish_node.exception"].format(error=exc)
         _emit_finish(PipelineState.BLOCKED, exc_reason)
         return FinishNodeResult(
-            status="BLOCKED", reason=exc_reason, task_gid=task_gid, failed=True
+            status=FinishNodeStatus.BLOCKED, reason=exc_reason, task_gid=task_gid, failed=True
         )
+
+
+class RecoverStatus(str, Enum):
+    RECOVERED = "recovered"
+    ERROR = "error"
 
 
 @dataclass(frozen=True)
 class RecoverResult:
-    status: str  # recovered | error
+    status: RecoverStatus
     task_gid: str
     message: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "status", RecoverStatus(self.status))
 
 
 def recover(
@@ -1857,25 +1911,25 @@ def recover(
     body = task.get("body")
     if not isinstance(body, str):
         return RecoverResult(
-            status="error", task_gid=task_gid, message=language().messages["recover.error_no_body"]
+            status=RecoverStatus.ERROR, task_gid=task_gid, message=language().messages["recover.error_no_body"]
         )
     sections = parse_sections(body)
     if sections is None or not is_controlled_notes(body):
         return RecoverResult(
-            status="error",
+            status=RecoverStatus.ERROR,
             task_gid=task_gid,
             message=language().messages["recover.error_not_fixed_format"],
         )
     state = parse_meta_field(sections, "state")
     if state != PipelineState.BLOCKED.value:
         return RecoverResult(
-            status="error",
+            status=RecoverStatus.ERROR,
             task_gid=task_gid,
             message=language().messages["recover.error_not_blocked"].format(state=state),
         )
     if dry_run:
         return RecoverResult(
-            status="recovered",
+            status=RecoverStatus.RECOVERED,
             task_gid=task_gid,
             message=f"dry-run: would recover {task_gid} BLOCKED → READY",
         )
@@ -1887,7 +1941,7 @@ def recover(
         detail="recover: BLOCKED → READY",
     )
     return RecoverResult(
-        status="recovered",
+        status=RecoverStatus.RECOVERED,
         task_gid=task_gid,
         message=f"recovered: {task_gid} BLOCKED → READY",
     )

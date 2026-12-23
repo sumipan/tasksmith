@@ -1052,7 +1052,7 @@ def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str,
             print(json.dumps(section_payload, ensure_ascii=False, indent=2))
         else:
             for a in assignments:
-                print(f"{a.task_gid} {a.outcome} {a.section_id or '-'} {a.name}")
+                print(f"{a.task_gid} {a.outcome.value} {a.section_id or '-'} {a.name}")
             for w in warns:
                 print(w)
         return 0
@@ -1116,7 +1116,7 @@ def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str,
                 payload["dry_run"] = True
             print(json.dumps(payload, ensure_ascii=False, indent=2))
         else:
-            print(f"{rr.status}: {rr.reason} (gid={rr.task_gid})")
+            print(f"{rr.status.value}: {rr.reason} (gid={rr.task_gid})")
         return 1 if rr.failed else 0
 
     if command == "request-human":
