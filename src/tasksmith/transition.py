@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -92,21 +92,31 @@ class PipelineStatusMark:
     detail: str
 
 
-def parse_pipeline_status(text: str) -> PipelineStatusMark | None:
-    """Read the last line-start PIPELINE_STATUS marker and the body text before it."""
+def parse_pipeline_status(
+    text: str, *, accept: Collection[PipelineState] | None = None
+) -> PipelineStatusMark | None:
+    """Read a line-start PIPELINE_STATUS marker and the body text before it.
+
+    Without ``accept``, only the last marker line is read; an unknown value gives ``None``.
+    With ``accept``, the last marker line whose value is a state in ``accept`` is used;
+    other marker lines are skipped.
+    """
     if not text:
         return None
     matches = list(_PIPELINE_STATUS_RE.finditer(text))
     if not matches:
         return None
-    last = matches[-1]
-    raw_state = last.group(1).strip()
-    try:
-        state = PipelineState(raw_state)
-    except ValueError:
-        return None
-    detail = text[: last.start()].strip()
-    return PipelineStatusMark(state=state, detail=detail)
+    candidates = reversed(matches) if accept is not None else [matches[-1]]
+    for match in candidates:
+        try:
+            state = PipelineState(match.group(1).strip())
+        except ValueError:
+            continue
+        if accept is not None and state not in accept:
+            continue
+        detail = text[: match.start()].strip()
+        return PipelineStatusMark(state=state, detail=detail)
+    return None
 
 
 def has_pipeline_status_line(text: str) -> bool:

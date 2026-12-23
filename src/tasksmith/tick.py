@@ -54,7 +54,7 @@ from tasksmith.reconcile import (
 )
 from tasksmith.runtime import task_store
 from tasksmith.settings import settings
-from tasksmith.transition import finish_running_task, transition_task
+from tasksmith.transition import finish_running_task, parse_pipeline_status, transition_task
 
 __all__ = [
     "AdoptResult",
@@ -79,7 +79,6 @@ __all__ = [
 
 _log = logging.getLogger(__name__)
 
-_PIPELINE_STATUS_RE = re.compile(r"^PIPELINE_STATUS:\s*(DONE|BLOCKED)\s*$", re.M)
 _NOTE_RE = re.compile(r"^NOTE:\s*(.+)$", re.M)
 _AC_DONE_RE = re.compile(r"^AC_DONE:\s*([\d,\s]+)\s*$", re.M)
 # Control metadata that finish_node compares before and after reflecting the result (detects rewrites by the executor)
@@ -1568,10 +1567,11 @@ def _read_run_body(result_path: Path) -> tuple[str, str | None]:
     return task_result.body, None
 
 
-def _parse_run_markers(text: str) -> tuple[str | None, list[str], list[int]]:
-    status: str | None = None
-    for m in _PIPELINE_STATUS_RE.finditer(text or ""):
-        status = m.group(1)
+def _parse_run_markers(text: str) -> tuple[PipelineState | None, list[str], list[int]]:
+    mark = parse_pipeline_status(
+        text or "", accept=(PipelineState.DONE, PipelineState.BLOCKED)
+    )
+    status = mark.state if mark is not None else None
     notes = [m.strip() for m in _NOTE_RE.findall(text or "") if m.strip()]
     ac_indices: list[int] = []
     for m in _AC_DONE_RE.finditer(text or ""):
@@ -1793,8 +1793,12 @@ def finish_node(
             )
             task_store().update_task(task_gid, body=updated)
 
-        target = PipelineState.DONE if status == "DONE" else PipelineState.BLOCKED
-        reason = "LLM marker BLOCKED" if status == "BLOCKED" else f"finish-node → {target.value}"
+        target = status
+        reason = (
+            "LLM marker BLOCKED"
+            if status is PipelineState.BLOCKED
+            else f"finish-node → {target.value}"
+        )
         finish_running_task(
             task_gid,
             state=target,
