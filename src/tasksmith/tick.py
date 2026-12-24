@@ -16,7 +16,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
-from ghdag.core.vocabulary import QUEUE_FILE_RE
+from ghdag.io import QUEUE_FILE_RE
 from ghdag.pipeline import read_result
 
 from tasksmith.body import (

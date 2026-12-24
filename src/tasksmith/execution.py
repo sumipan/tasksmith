@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-from ghdag.io.exec_jsonl import extract_uuid
+from ghdag.io import extract_uuid
 from ghdag.llm import PERMISSIONS
 from ghdag.pipeline import (
     AuditContext,

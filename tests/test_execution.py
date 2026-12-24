@@ -28,7 +28,7 @@ def test_executor_kind_without_relaxed_flag():
     ExecutorKind(exists=lambda _: True, executor=object())
 @pytest.mark.parametrize("perm,e", ((None, "dangerous_full_access"), ("readonly_observe", "readonly_observe"), ("nope", None)))
 def test_ghdag_executor_permission(tmp_path, perm, e):
-    from ghdag.llm import PERMISSIONS; from ghdag.core.command import build_permission_flags; from tasksmith.execution import GhdagExecutor
+    from ghdag.llm import PERMISSIONS; from ghdag.pipeline import build_permission_flags; from tasksmith.execution import GhdagExecutor
     q, kw = tmp_path / "q", dict(state_dir=tmp_path / "s", route=[("claude", "m")], finish_template="echo x"); q.mkdir(); kw["queue_dir"] = q
     if e is None:
         with pytest.raises(ValueError, match="nope"): GhdagExecutor(**kw, permission=perm)

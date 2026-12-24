@@ -6,6 +6,7 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 
 ### Changed
 
+- tasksmith imports `extract_uuid`, `QUEUE_FILE_RE` and `build_permission_flags` from the ghdag packages `ghdag.io` and `ghdag.pipeline`. The minimum ghdag version is now 0.167.0 (`ghdag>=0.167.0`).
 - BREAKING: the language-pack message key `reconcile.warning.secretary_token_missing` is renamed to `reconcile.warning.ai_actor_unknown`, and its English text now starts with `ai_actor_unknown:` instead of `secretary_token_missing:`. Migration: Add `reconcile.warning.ai_actor_unknown` to custom language packs (the old key may stay until every deployment has upgraded). Callers that match the warning text on the `secretary_token_missing:` prefix match on `ai_actor_unknown:` instead.
 - BREAKING: `cfg` is removed from `tasksmith.human.request_review_batch` and `tasksmith.human.post_review_digest`, and `assign_owner` is removed from `TaskStore.create_task` / `create_subtask`, `LocalTaskStore` and `AsanaTaskStore`; passing either raises `TypeError`. Migration: Stop passing `cfg`; configure through `Settings`. Stop passing or forwarding `assign_owner`; a store that assigns people reads `owner:` from the body it receives.
 - The minimum ghdag version is now 0.166.0 (`ghdag>=0.166.0`); earlier versions lack `ghdag.core.command`, which the tests import.
