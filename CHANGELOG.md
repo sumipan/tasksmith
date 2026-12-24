@@ -4,6 +4,7 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 
 ## Unreleased
 
+- BREAKING: `TASKSMITH_ROOT` is no longer read for the local store root. If it is set, the CLI raises a usage error (exit `2`), and `tasksmith.runtime.task_store()` / `human_channel()` raise `RuntimeError` when no override is installed. Migration: use `--root DIR` instead of `TASKSMITH_ROOT=DIR`, or call `tasksmith.runtime.set_task_store(LocalTaskStore(Path(DIR)))` in library code. New public function: `tasksmith.runtime.reject_root_env`.
 - `GhdagExecutor` accepts optional `permission=` (a `ghdag.core.capabilities.PERMISSIONS` name) for the `llm` step; default remains `dangerous_full_access`.
 - File locks use advisory `flock` instead of create-exclusive lock files: a process that dies while holding a lock no longer blocks later writers, and lock files remain on disk after release (paths and timeout errors are unchanged).
 - CI runs mypy on `src/tasksmith`; `tasksmith.body.parse_meta_field` accepts any `Mapping[str, str]` for its sections argument.

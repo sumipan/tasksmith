@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import shlex
 import sys
 from collections.abc import Callable
@@ -35,7 +34,7 @@ from tasksmith.intake import (
 from tasksmith.local import LocalTaskStore
 from tasksmith.operations import OPERATIONS
 from tasksmith.reconcile import ReconcileResult, reconcile
-from tasksmith.runtime import set_human_channel, set_task_store, task_store
+from tasksmith.runtime import reject_root_env, set_human_channel, set_task_store, task_store
 from tasksmith.sections import SectionsConfig, sections_config_from_mapping
 from tasksmith.settings import Settings, set_settings, settings, settings_installed
 from tasksmith.tags import summarize
@@ -211,7 +210,7 @@ def _install_root(
 
 
 def _resolve_root(args: argparse.Namespace) -> Path | None:
-    raw = args.root or os.environ.get("TASKSMITH_ROOT", "").strip()
+    raw = args.root
     return Path(raw).resolve() if raw else None
 
 
@@ -610,7 +609,7 @@ def _build_parser() -> _ArgParser:
     parser.add_argument(
         "--root",
         default=None,
-        help="Local task store root (or TASKSMITH_ROOT).",
+        help="Local task store root.",
     )
     parser.add_argument(
         "--queue-dir",
@@ -699,6 +698,10 @@ def main(argv: list[str] | None = None) -> int:
         command = "external-add"
 
     try:
+        try:
+            reject_root_env()
+        except RuntimeError as exc:
+            _cli_usage(str(exc))
         root = _resolve_root(args)
         sections_path = getattr(args, "sections_file", None)
         if root is None and (args.timezone is not None or sections_path is not None):
@@ -719,7 +722,7 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 task_store()
             except RuntimeError:
-                _cli_usage("--root or TASKSMITH_ROOT is required")
+                _cli_usage("--root is required")
 
         _require_route(
             args.command,

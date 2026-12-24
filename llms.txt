@@ -27,7 +27,7 @@
 - `tasksmith.language_en` — EN
 - `tasksmith.model` — FLOW_DAG, FLOW_PERSONAL, FlowType, OwnerType, PipelineState, Violation
 - `tasksmith.reconcile` — ReconcileCategory, ReconcileNode, ReconcileResult, reconcile
-- `tasksmith.runtime` — human_channel, human_channel_installed, set_human_channel, set_task_store, task_store
+- `tasksmith.runtime` — human_channel, human_channel_installed, reject_root_env, set_human_channel, set_task_store, task_store
 - `tasksmith.sections` — SectionDef, SectionsConfig, classify_section, evaluate_classification, sections_config_from_mapping
 - `tasksmith.settings` — InvalidSettingsError, Settings, local_today, local_tz, parse_hhmm, set_settings, settings, settings_installed
 - `tasksmith.tags` — TagGroup, parse_tags, set_tags, summarize
@@ -38,7 +38,7 @@
 
 ## Quick start
 
-- Use an empty directory as `--root` (or set `TASKSMITH_ROOT`).
+- Use an empty directory as `--root`.
 - `LocalTaskStore(root)` + `build_controlled_notes(...)` to create tasks; wire stores with `tasksmith.runtime.set_task_store` when not using the CLI default.
 - `python -m tasksmith --root <dir> reconcile` to scan buckets (no API keys or Asana).
 - Full in-process loop: see `tests/test_local_loop.py`.
@@ -54,7 +54,7 @@
 - `tasksmith.settings.Settings` — host-injected runtime (`state_dir`, `project_id`, `executor_exists`, optional `executor_kinds` mapping kind names to `tasksmith.execution.ExecutorKind` (`exists`, `executor`, `relaxed_design_doc`), quotas, sections, probes). Use `set_settings` / `settings()`; unset settings raise at call time.
 - `tasksmith.execution.ExecutorKind` — per-kind `exists(name)`, `executor` (`used` / `submit` / `failure`), optional `relaxed_design_doc` (skip acceptance/deliverable gates). Kind `skill` always uses `executor_exists` and the default `executor()`; other kinds come only from `Settings.executor_kinds`.
 - Ports: `tasksmith.runtime.set_task_store`, `set_human_channel`, `tasksmith.execution.set_executor`, `set_thinker`.
-- CLI: `--root` or env `TASKSMITH_ROOT`; `tick` and `record-human-reply` need `--route ENGINE[:MODEL]` (repeatable) unless the host already wired execution.
+- CLI: `--root` (`TASKSMITH_ROOT` is rejected); `tick` and `record-human-reply` need `--route ENGINE[:MODEL]` (repeatable) unless the host already wired execution.
 
 ## Errors
 

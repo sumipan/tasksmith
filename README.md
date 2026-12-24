@@ -11,7 +11,7 @@ pip install -e ".[dev]"
 
 Python 3.14 or newer. The only runtime dependency is `ghdag`. `pyproject.toml` declares only a lower bound (`ghdag>=0.163.4`) and no source, so install ghdag first; the host that uses tasksmith decides which ghdag version to install.
 
-The only environment variable the CLI reads is `TASKSMITH_ROOT` (same meaning as `--root`).
+The CLI reads no environment variable for the local store root; it exits `2` if `TASKSMITH_ROOT` is set.
 
 ## Quick start
 
@@ -237,7 +237,7 @@ Four ports define how tasksmith talks to storage, humans, execution, and LLM int
 
 | Port | Protocol | Bundled implementation | Install / replace |
 |------|----------|------------------------|-------------------|
-| Task store | `tasksmith.TaskStore` — `get_task`, `list_tasks`, `get_task_stories`, `create_task`, `create_subtask`, `update_task`, `add_comment`, `ai_actor_names` | `LocalTaskStore` | `tasksmith.runtime.set_task_store` (default: `TASKSMITH_ROOT` → `LocalTaskStore`) |
+| Task store | `tasksmith.TaskStore` — `get_task`, `list_tasks`, `get_task_stories`, `create_task`, `create_subtask`, `update_task`, `add_comment`, `ai_actor_names` | `LocalTaskStore` | `tasksmith.runtime.set_task_store` (the CLI installs `LocalTaskStore` from `--root`) |
 | Human channel | `tasksmith.human.HumanChannel` — `ask`, `follow_up`, `announce`, `link` | `tasksmith.file_channel.FileChannel` | `tasksmith.runtime.set_human_channel` |
 | Executor | `tasksmith.execution.Executor` — `used`, `submit`, `failure` | `GhdagExecutor` | `tasksmith.execution.set_executor` |
 | Thinker | `tasksmith.execution.Thinker` — `ask` | `GhdagThinker` | `tasksmith.execution.set_thinker` |
@@ -335,12 +335,12 @@ Global options (before the command):
 
 | Flag | Meaning |
 |------|---------|
-| `--root` | Local store root; falls back to `TASKSMITH_ROOT` |
+| `--root` | Local store root |
 | `--queue-dir` | Ghdag queue directory (default `<root>/jobs` when `--root` is set) |
 | `--route` | Engine[:model] route (repeatable). Required for `tick` and `record-human-reply` when using `--root` without a host-injected executor/thinker |
 | `--timezone` | IANA timezone for `Settings.timezone` when using `--root` (default `UTC`) |
 
-`--timezone` and per-command `--sections-file` require `--root`. Most store-mutating commands exit `2` when `--root` / `TASKSMITH_ROOT` is missing.
+`--timezone` and per-command `--sections-file` require `--root`. Most store-mutating commands exit `2` when `--root` is missing.
 
 ### Errors
 
@@ -502,7 +502,7 @@ Lifecycle and comments. `done` / `cancel` accept optional `--note`. `comment` re
 
 ## MCP server
 
-Start with `python -m tasksmith [--root DIR] [--queue-dir DIR] [--route ENGINE[:MODEL]]... [--timezone TZ] mcp`. Global options match other commands (`--root`, `TASKSMITH_ROOT`, and so on). The process speaks newline-delimited JSON-RPC 2.0 on stdio. Supported `protocolVersion` is `2025-06-18`. Methods: `initialize`, `ping`, `tools/list`, `tools/call`. Notifications get no response.
+Start with `python -m tasksmith [--root DIR] [--queue-dir DIR] [--route ENGINE[:MODEL]]... [--timezone TZ] mcp`. Global options match other commands (`--root`, and so on). The process speaks newline-delimited JSON-RPC 2.0 on stdio. Supported `protocolVersion` is `2025-06-18`. Methods: `initialize`, `ping`, `tools/list`, `tools/call`. Notifications get no response.
 
 The only supported entry point is the CLI `mcp` subcommand. `tasksmith.mcp.__all__` lists `serve` for in-package use only; `tasksmith.mcp.serve` is not public API.
 
@@ -624,7 +624,7 @@ Only the modules and names below are public. Names not listed here, and any modu
 | `tasksmith.language_en` | `EN` |
 | `tasksmith.model` | `FLOW_DAG`, `FLOW_PERSONAL`, `FlowType`, `OwnerType`, `PipelineState`, `Violation` |
 | `tasksmith.reconcile` | `ReconcileCategory`, `ReconcileNode`, `ReconcileResult`, `reconcile` |
-| `tasksmith.runtime` | `human_channel`, `human_channel_installed`, `set_human_channel`, `set_task_store`, `task_store` |
+| `tasksmith.runtime` | `human_channel`, `human_channel_installed`, `reject_root_env`, `set_human_channel`, `set_task_store`, `task_store` |
 | `tasksmith.sections` | `SectionDef`, `SectionsConfig`, `classify_section`, `evaluate_classification`, `sections_config_from_mapping` |
 | `tasksmith.settings` | `InvalidSettingsError`, `Settings`, `local_today`, `local_tz`, `parse_hhmm`, `set_settings`, `settings`, `settings_installed` |
 | `tasksmith.tags` | `TagGroup`, `parse_tags`, `set_tags`, `summarize` |
