@@ -1,10 +1,13 @@
-"""MCP JSON-RPC 2.0 server over newline-delimited stdio."""
+"""MCP server over newline-delimited stdio, run by ghdag.mcp.McpServer."""
 
 from __future__ import annotations
 
 import json
 from dataclasses import asdict
 from typing import IO, Any
+
+from ghdag import GhdagError
+from ghdag.mcp import McpServer
 
 from tasksmith import __version__, ops
 from tasksmith.fields import FIELDS, Field
@@ -47,9 +50,6 @@ On errors, read error.code and error.hint and fix the call; do not retry blindly
 """
 
 __all__ = ["serve"]
-
-JSONRPC_VERSION = "2.0"
-SUPPORTED_PROTOCOL_VERSION = "2025-06-18"
 
 _MCP_TOOL_NAMES = frozenset(op.mcp for op in OPERATIONS if op.mcp)
 
@@ -617,118 +617,47 @@ def _invoke_tool(name: str, arguments: dict[str, Any]) -> tuple[Any, bool]:
         return _error_payload(err), True
 
 
-def _handle_tools_call(msg_id: Any, params: dict[str, Any]) -> dict[str, Any]:
-    name = params.get("name")
-    if not isinstance(name, str) or not name:
-        return _jsonrpc_error(msg_id, -32602, "Invalid params: name is required")
+class _ToolResultError(GhdagError):
+    """Raised so McpServer reports isError with the tool payload as structuredContent."""
 
-    arguments = params.get("arguments")
-    if arguments is None:
-        arguments = {}
-    if not isinstance(arguments, dict):
-        return _jsonrpc_error(msg_id, -32602, "Invalid params: arguments must be an object")
+    def __init__(
+        self, code: str, message: str, hint: str | None, structured: dict[str, Any]
+    ) -> None:
+        super().__init__(message, code=code, hint=hint)
+        self._structured = structured
 
-    if name not in _MCP_TOOL_NAMES:
-        return _jsonrpc_error(msg_id, -32602, f"Unknown tool: {name}")
-
-    try:
-        structured, is_error = _invoke_tool(name, arguments)
-    except Exception as exc:
-        return _jsonrpc_error(msg_id, -32603, str(exc))
-
-    payload = json.dumps(structured, ensure_ascii=False)
-    return _jsonrpc_result(
-        msg_id,
-        {
-            "content": [{"type": "text", "text": payload}],
-            "isError": is_error,
-        },
-    )
+    def to_dict(self) -> dict[str, Any]:
+        return self._structured
 
 
-def _jsonrpc_result(msg_id: Any, result: dict[str, Any]) -> dict[str, Any]:
-    return {"jsonrpc": JSONRPC_VERSION, "id": msg_id, "result": result}
+class _ToolRegistry:
+    def list_tools(self) -> list[dict[str, Any]]:
+        return _tool_definitions()
 
-
-def _jsonrpc_error(msg_id: Any, code: int, message: str) -> dict[str, Any]:
-    return {
-        "jsonrpc": JSONRPC_VERSION,
-        "id": msg_id,
-        "error": {"code": code, "message": message},
-    }
-
-
-def _handle_message(message: dict[str, Any]) -> dict[str, Any] | None:
-    if message.get("jsonrpc") != JSONRPC_VERSION:
-        return _jsonrpc_error(message.get("id"), -32600, "Invalid Request")
-
-    method = message.get("method")
-    if not isinstance(method, str) or not method:
-        return _jsonrpc_error(message.get("id"), -32600, "Invalid Request")
-
-    msg_id = message.get("id")
-    is_notification = "id" not in message
-
-    if method == "notifications/initialized":
-        return None
-
-    if is_notification:
-        return None
-
-    params = message.get("params")
-    if params is None:
-        params = {}
-    if not isinstance(params, dict):
-        return _jsonrpc_error(msg_id, -32600, "Invalid Request")
-
-    if method == "initialize":
-        return _jsonrpc_result(
-            msg_id,
-            {
-                "protocolVersion": SUPPORTED_PROTOCOL_VERSION,
-                "capabilities": {"tools": {}},
-                "serverInfo": {"name": "tasksmith", "version": __version__},
-                "instructions": _INSTRUCTIONS,
-            },
-        )
-    if method == "ping":
-        return _jsonrpc_result(msg_id, {})
-    if method == "tools/list":
-        return _jsonrpc_result(msg_id, {"tools": _tool_definitions()})
-    if method == "tools/call":
-        return _handle_tools_call(msg_id, params)
-    return _jsonrpc_error(msg_id, -32601, f"Method not found: {method}")
+    def call_tool(self, name: str, arguments: dict[str, Any] | None) -> Any:
+        if name not in _MCP_TOOL_NAMES:
+            raise KeyError(name)
+        payload, is_error = _invoke_tool(name, arguments or {})
+        if not is_error:
+            return payload
+        error = payload.get("error") if isinstance(payload, dict) else None
+        if isinstance(error, dict):
+            raise _ToolResultError(
+                str(error.get("code", "TOOL_FAILED")),
+                str(error.get("message", "")),
+                error.get("hint"),
+                payload,
+            )
+        failed = payload.get("failed") if isinstance(payload, dict) else None
+        count = len(failed) if isinstance(failed, list) else 0
+        raise _ToolResultError("INTAKE_FAILED", f"{count} item(s) failed", None, payload)
 
 
 def serve(stdin: IO[str], stdout: IO[str]) -> None:
     """Read newline-delimited JSON-RPC requests until EOF."""
-    for raw_line in stdin:
-        line = raw_line.strip()
-        if not line:
-            continue
-        msg_id: Any = None
-        try:
-            message = json.loads(line)
-        except json.JSONDecodeError:
-            stdout.write(
-                json.dumps(_jsonrpc_error(None, -32700, "Parse error"), ensure_ascii=False)
-                + "\n"
-            )
-            stdout.flush()
-            continue
-
-        if isinstance(message, dict):
-            msg_id = message.get("id")
-
-        try:
-            response = (
-                _handle_message(message)
-                if isinstance(message, dict)
-                else _jsonrpc_error(msg_id, -32600, "Invalid Request")
-            )
-        except Exception as exc:
-            response = _jsonrpc_error(msg_id, -32603, str(exc))
-
-        if response is not None:
-            stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
-            stdout.flush()
+    McpServer(
+        _ToolRegistry(),
+        name="tasksmith",
+        version=__version__,
+        instructions=_INSTRUCTIONS,
+    ).serve(stdin, stdout)
