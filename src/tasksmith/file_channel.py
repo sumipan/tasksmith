@@ -1,12 +1,11 @@
 """File-backed human channel for local tasksmith (stdlib only)."""
 from __future__ import annotations
 
-import contextlib
-import os
-import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+
+from tasksmith._filelock import file_lock
 
 __all__ = ["FileChannel"]
 
@@ -24,28 +23,13 @@ class FileChannel:
 
     @contextmanager
     def _locked(self) -> Iterator[None]:
-        self._root.mkdir(parents=True, exist_ok=True)
-        deadline = time.monotonic() + 10.0
-        fd = -1
-        while True:
-            try:
-                fd = os.open(
-                    str(self._lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY
-                )
-                break
-            except FileExistsError:
-                if time.monotonic() > deadline:
-                    raise TimeoutError(
-                        f"timed out waiting for channel lock at {self._lock_path}"
-                    )
-                time.sleep(0.05)
-        try:
+        with file_lock(
+            self._lock_path,
+            timeout=10.0,
+            poll_interval=0.05,
+            error=lambda p: TimeoutError(f"timed out waiting for channel lock at {p}"),
+        ):
             yield
-        finally:
-            if fd >= 0:
-                os.close(fd)
-            with contextlib.suppress(FileNotFoundError):
-                self._lock_path.unlink()
 
     def _next_request_id(self) -> int:
         self._requests_dir.mkdir(parents=True, exist_ok=True)

@@ -309,19 +309,19 @@ Under `<root>/.tasks/`:
 | `tasks/<id>.json` | One task (`gid`, `name`, `body`, `completed`, `completed_at`, `due_on`, `project`, `section`, `parent`, `assignee`, `created_at`, `modified_at`, …) |
 | `tasks/<id>.stories.jsonl` | Append-only comment/system stories |
 | `counter` | Last allocated numeric id |
-| `lock` | Exclusive lock file while writers run |
+| `lock` | Advisory `flock` lock file (stays on disk; kernel releases the lock when the holder exits) |
 | `requests/<n>.md` | Human request text |
 | `announcements.md` | Channel announcements |
-| `channel.lock` | Channel writer lock |
+| `channel.lock` | Advisory `flock` for channel writers (file stays on disk) |
 | `state/pending.json` | Pending human interactions |
 | `state/metrics.jsonl` | Metrics events |
 | `state/digest.json` | Review digest cursor state |
 | `state/intake-seen.jsonl` | Intake source_id ledger (UTC `at` per line) |
-| `state/intake-seen.jsonl.lock` | Lock while appending intake-seen records |
+| `state/intake-seen.jsonl.lock` | Advisory `flock` while appending intake-seen records (file stays on disk) |
 
 CLI commands with `--route` also use `<root>/jobs/` (ghdag queue; override with `--queue-dir`) and `<root>/.pipeline-state/`.
 
-Ids are decimal strings allocated from `counter` with an `O_CREAT|O_EXCL` lock so multiple processes can share one root safely.
+Ids are decimal strings allocated from `counter` under an exclusive `flock` lock so multiple processes can share one root safely.
 
 ## CLI
 

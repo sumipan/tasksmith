@@ -6,11 +6,11 @@ import contextlib
 import json
 import os
 import tempfile
-import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
+from tasksmith._filelock import file_lock
 from tasksmith.events import utc_now_iso
 from tasksmith.store import TaskNotFoundError, TaskStoreError
 
@@ -293,21 +293,9 @@ class LocalTaskStore:
 
     @contextmanager
     def _locked(self) -> Iterator[None]:
-        self._tasks_root.mkdir(parents=True, exist_ok=True)
-        deadline = time.monotonic() + 30.0
-        fd = -1
-        while True:
-            try:
-                fd = os.open(str(self._lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                break
-            except FileExistsError:
-                if time.monotonic() > deadline:
-                    raise TaskStoreError(f"timed out waiting for lock at {self._lock_path}")
-                time.sleep(0.01)
-        try:
+        with file_lock(
+            self._lock_path,
+            timeout=30.0,
+            error=lambda p: TaskStoreError(f"timed out waiting for lock at {p}"),
+        ):
             yield
-        finally:
-            if fd >= 0:
-                os.close(fd)
-            with contextlib.suppress(FileNotFoundError):
-                self._lock_path.unlink()

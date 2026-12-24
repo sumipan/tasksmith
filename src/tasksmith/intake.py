@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import json
-import os
 import re
-import time
 from collections.abc import Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -14,6 +12,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Iterator
 
+from tasksmith._filelock import file_lock
 from tasksmith.body import build_controlled_notes
 from tasksmith.events import utc_now_iso
 from tasksmith.fields import FIELDS, apply, validate
@@ -91,24 +90,12 @@ def _lock_path(seen_path: Path) -> Path:
 @contextmanager
 def seen_lock(seen_path: Path) -> Iterator[None]:
     lock = _lock_path(seen_path)
-    seen_path.parent.mkdir(parents=True, exist_ok=True)
-    deadline = time.monotonic() + 30.0
-    fd = -1
-    while True:
-        try:
-            fd = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            break
-        except FileExistsError:
-            if time.monotonic() > deadline:
-                raise TimeoutError(f"timed out waiting for intake lock at {lock}")
-            time.sleep(0.01)
-    try:
+    with file_lock(
+        lock,
+        timeout=30.0,
+        error=lambda p: TimeoutError(f"timed out waiting for intake lock at {p}"),
+    ):
         yield
-    finally:
-        if fd >= 0:
-            os.close(fd)
-        with contextlib.suppress(FileNotFoundError):
-            lock.unlink()
 
 
 def _parse_record_line(line: str, line_no: int) -> dict:
