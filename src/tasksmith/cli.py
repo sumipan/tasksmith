@@ -516,7 +516,7 @@ def _cli_args_list(p: argparse.ArgumentParser) -> None:
     p.add_argument(
         "--executor",
         default=None,
-        help="Executor filter (exact match, e.g. persona:alice).",
+        help="Executor filter (exact match, e.g. skill:demo).",
     )
     p.add_argument("--tag", default=None, help="Tag filter.")
     p.add_argument("--due-before", dest="due_before", default=None, help="Due before YYYY-MM-DD.")

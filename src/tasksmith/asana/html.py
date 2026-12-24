@@ -89,7 +89,7 @@ def section_plain_text(fragment: str | None) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Legacy nexus-cp (v1/v2/v3) and tasksmith/v1 HTML section read/write
+# Legacy format (v1/v2/v3) and tasksmith/v1 HTML section read/write
 # ---------------------------------------------------------------------------
 
 

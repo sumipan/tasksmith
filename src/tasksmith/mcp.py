@@ -122,7 +122,7 @@ def _input_schemas() -> dict[str, dict[str, Any]]:
             "owner": {"type": "string", "description": "Owner filter."},
             "executor": {
                 "type": "string",
-                "description": "Executor filter (exact match, e.g. persona:alice).",
+                "description": "Executor filter (exact match, e.g. skill:demo).",
             },
             "tag": {"type": "string", "description": "Tag filter."},
             "due_before": {

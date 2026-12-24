@@ -320,7 +320,7 @@ def request_human(
 
     if not ch:
         raise ValueError(
-            "request_channel_id is not set (tasksmith or asana_conversation.channel_ids in configs/secretary.yaml)"
+            "request_channel_id is not set (Settings.request_channel_id)"
         )
     if not human_channel_installed():
         raise RuntimeError("human channel is not installed")
@@ -505,7 +505,7 @@ def request_review(
     now: datetime | None = None,
     event_sink: EventSink | None = None,
 ) -> RequestReviewResult:
-    """Request a REVIEW node over Slack, register it in pending and write `_review_requested`. The state stays REVIEW."""
+    """Request a REVIEW node via the human channel, register it in pending and write `_review_requested`. The state stays REVIEW."""
     from tasksmith import pending as loops_pending
 
     ch = settings().request_channel_id
@@ -579,7 +579,7 @@ def request_review(
 
     if not ch:
         raise ValueError(
-            "request_channel_id is not set (tasksmith or asana_conversation.channel_ids in configs/secretary.yaml)"
+            "request_channel_id is not set (Settings.request_channel_id)"
         )
 
     if not human_channel_installed():
@@ -608,10 +608,10 @@ def request_review(
         actor="tasksmith-request-review",
     )
 
-    slack_permalink = human_channel().link(ref) or ""
+    request_link = human_channel().link(ref) or ""
     detail = listing
-    if slack_permalink:
-        detail = language().messages["request_review.detail_with_link"].format(listing=listing, permalink=slack_permalink)
+    if request_link:
+        detail = language().messages["request_review.detail_with_link"].format(listing=listing, permalink=request_link)
     task_store().add_comment(
         task_gid,
         pipeline_status_comment(
@@ -991,7 +991,7 @@ def record_human_reply(
     metrics_path: Path | None = None,
     event_sink: EventSink | None = None,
 ) -> RecordHumanReplyResult:
-    """Interpret the human's Slack message, then transition the state, update the body and clean up pending."""
+    """Interpret the human's reply on the human channel, then transition the state, update the body and clean up pending."""
     from tasksmith import pending as loops_pending
 
     exec_id = execution_id("human-reply", task_gid)
@@ -1702,7 +1702,7 @@ def remind_waiting_humans(
 
 
 def clear_review_request(task_gid: str) -> None:
-    """Clear the `_review_requested` line and the Slack pending of a node that became READY."""
+    """Clear the `_review_requested` line and the pending review request of a node that became READY."""
     from tasksmith import pending as loops_pending
 
     task = task_store().get_task(task_gid)

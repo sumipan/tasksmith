@@ -245,7 +245,7 @@ def _waiting_since(stories: list[dict[str, Any]]) -> str | None:
 def _detect_notes_drift(
     stories: list[dict[str, Any]], *, ai_names: frozenset[str]
 ) -> str | None:
-    """Detect body updates by non-secretary accounts (tag drift is unified into the body-vs-tag comparison)."""
+    """Detect body updates by accounts other than the automation account (tag drift is unified into the body-vs-tag comparison)."""
     recent = stories[-20:] if len(stories) > 20 else stories
     ordered = sorted(recent, key=lambda s: s.get("created_at") or "", reverse=True)
 
@@ -333,7 +333,7 @@ def reconcile(
     by_gid = {str(t["gid"]): t for t in incomplete if t.get("gid")}
     all_by_gid = index_all_tasks(rows)
 
-    # Resolve the secretary account name via /users/me with the secretary token (do not use the user's base client)
+    # Resolve the automation account names via the task store (`ai_actor_names`); do not use the user's base client
     ai_names = task_store().ai_actor_names()
     warnings: list[str] = []
     if not ai_names:
@@ -523,7 +523,7 @@ def reconcile(
             categorized["overdue"].append(node(ReconcileCategory.OVERDUE, language().messages["reconcile.overdue"].format(due_s=due_s)))
             continue
 
-        # 5. drift (only managed nodes get their body changes checked via stories; skipped when the secretary name cannot be resolved)
+        # 5. drift (only managed nodes get their body changes checked via stories; skipped when the automation account name cannot be resolved)
         if ai_names:
             stories = task_store().get_task_stories(gid)
             drift_reason = _detect_notes_drift(stories, ai_names=ai_names)
