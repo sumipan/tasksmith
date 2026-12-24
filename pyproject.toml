@@ -18,12 +18,56 @@ dev = [
   "pytest>=7.0.0",
   "ruff>=0.4.0",
   "mypy>=1.10",
+  "import-linter>=2.17",
 ]
 
 [tool.mypy]
 python_version = "3.14"
 files = ["src/tasksmith"]
 warn_unused_configs = true
+
+[tool.importlinter]
+root_packages = ["tasksmith"]
+
+[[tool.importlinter.contracts]]
+name = "Entry points are imported only by entry points"
+type = "protected"
+protected_modules = ["tasksmith.cli", "tasksmith.mcp"]
+allowed_importers = ["tasksmith.__main__", "tasksmith.cli"]
+
+[[tool.importlinter.contracts]]
+name = "Foundation modules do not import higher layers"
+type = "forbidden"
+source_modules = [
+  "tasksmith.model",
+  "tasksmith.errors",
+  "tasksmith.events",
+  "tasksmith._filelock",
+  "tasksmith.store",
+  "tasksmith.language",
+  "tasksmith.language_en",
+  "tasksmith.body",
+  "tasksmith.tags",
+  "tasksmith.local",
+]
+forbidden_modules = [
+  "tasksmith.tick",
+  "tasksmith.human",
+  "tasksmith.intake",
+  "tasksmith.pending",
+  "tasksmith.reconcile",
+  "tasksmith.ops",
+  "tasksmith.gates",
+  "tasksmith.transition",
+  "tasksmith.execution",
+  "tasksmith.external",
+  "tasksmith.runtime",
+  "tasksmith.settings",
+  "tasksmith.fields",
+  "tasksmith.cli",
+  "tasksmith.mcp",
+  "tasksmith.frontend",
+]
 
 [tool.hatch.metadata]
 allow-direct-references = true

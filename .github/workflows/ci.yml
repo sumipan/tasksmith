@@ -34,6 +34,9 @@ jobs:
       - name: Lint (ruff)
         run: ruff check src/
 
+      - name: Import contracts (import-linter)
+        run: lint-imports
+
       - name: Type check (mypy)
         run: mypy
 

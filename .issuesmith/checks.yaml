@@ -4,7 +4,7 @@ setup:
   inputs: [pyproject.toml]
   path: [.venv/bin]
 lint:
-  command: [ruff, check, src/]
+  command: [sh, -c, "ruff check src/ && lint-imports"]
 test:
   command:
     [python3, .issuesmith/affected_tests.py, -q, --junitxml=.issuesmith/junit.xml, -o, junit_family=xunit1]
