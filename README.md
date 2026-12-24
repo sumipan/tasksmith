@@ -345,11 +345,13 @@ Global options (before the command):
 
 ### Errors
 
-Structured errors use a `code` from `CliError` in `tasksmith.frontend` or from the `code` of a `tasksmith.TasksmithError`. Exit codes: `CLI_USAGE` → `2`; every other code → `1` (`_emit_error`).
+Structured errors use a `code` from `CliError` in `tasksmith.frontend` or from the `code` of a `tasksmith.TasksmithError`. Exit codes: `CLI_USAGE`, `SECTIONS_UNKNOWN_KEY` and `SECTIONS_INVALID` → `2`; every other code → `1` (`_emit_error`).
 
 | Code | When | Exit |
 |------|------|------|
 | `CLI_USAGE` | Wrong arguments or usage (including values turned into `CliError`, such as bad `tags` filters) | `2` |
+| `SECTIONS_UNKNOWN_KEY` | `--sections-file` has unknown keys only (top-level or per section); the hint lists the allowed keys (`details.path`, `details.violations`) | `2` |
+| `SECTIONS_INVALID` | `--sections-file` content fails validation, such as a wrongly typed `version`, `keywords` or `patterns` (`details.path`, `details.violations`) | `2` |
 | `UNKNOWN_FIELD` | `update --set` names an unknown field or a field that is not allowed on update (`details.fields` lists names) | `1` |
 | `NOT_FOUND` | Task id does not exist (`details.gid`) | `1` |
 | `INVALID_STATE` | `done` / `cancel` / `reopen` is not valid for the current task state (`details.gid`) | `1` |
@@ -626,7 +628,7 @@ Only the modules and names below are public. Names not listed here, and any modu
 | `tasksmith.model` | `FLOW_DAG`, `FLOW_PERSONAL`, `FlowType`, `OwnerType`, `PipelineState`, `Violation` |
 | `tasksmith.reconcile` | `ReconcileCategory`, `ReconcileNode`, `ReconcileResult`, `reconcile` |
 | `tasksmith.runtime` | `human_channel`, `human_channel_installed`, `reject_root_env`, `set_human_channel`, `set_task_store`, `task_store` |
-| `tasksmith.sections` | `SectionDef`, `SectionsConfig`, `classify_section`, `evaluate_classification`, `sections_config_from_mapping` |
+| `tasksmith.sections` | `ALLOWED_KEYS`, `ALLOWED_TOP_LEVEL_KEYS`, `SectionDef`, `SectionsConfig`, `classify_section`, `evaluate_classification`, `sections_config_from_mapping` |
 | `tasksmith.settings` | `InvalidSettingsError`, `Settings`, `local_today`, `local_tz`, `parse_hhmm`, `set_settings`, `settings`, `settings_installed` |
 | `tasksmith.tags` | `TagGroup`, `parse_tags`, `set_tags`, `summarize` |
 | `tasksmith.tick` | `AdoptResult`, `FinishNodeResult`, `FinishNodeStatus`, `RecoverResult`, `RecoverStatus`, `SectionAssignment`, `SectionOutcome`, `TickResult`, `TickStatus`, `adopt_completions`, `aggregate_metrics`, `assign_sections`, `finish_node`, `format_metrics_text`, `recover`, `section_counts`, `tick` |

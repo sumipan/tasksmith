@@ -9,6 +9,8 @@ from typing import Any
 from tasksmith.model import Violation
 
 __all__ = [
+    "ALLOWED_KEYS",
+    "ALLOWED_TOP_LEVEL_KEYS",
     "SectionDef",
     "SectionsConfig",
     "classify_section",
@@ -16,6 +18,7 @@ __all__ = [
     "sections_config_from_mapping",
 ]
 
+ALLOWED_TOP_LEVEL_KEYS = frozenset({"version", "project_gid", "sections"})
 ALLOWED_KEYS = frozenset({"id", "gid", "name", "default", "keywords", "patterns", "description"})
 
 
@@ -73,7 +76,23 @@ def sections_config_from_mapping(raw: object) -> tuple[SectionsConfig | None, li
         violations.append(Violation(rule_id="sections.load_error", message="Root must be a mapping"))
         return None, violations
 
+    unknown_top = set(raw) - ALLOWED_TOP_LEVEL_KEYS
+    if unknown_top:
+        violations.append(
+            Violation(
+                rule_id="sections.unknown_key",
+                message=f"unknown top-level keys: {', '.join(sorted(str(k) for k in unknown_top))}",
+            )
+        )
+
     version = raw.get("version")
+    if "version" in raw and (not isinstance(version, int) or isinstance(version, bool)):
+        violations.append(
+            Violation(
+                rule_id="sections.type_error",
+                message=f"version must be an integer, got {type(version).__name__}",
+            )
+        )
     project_gid = raw.get("project_gid", "")
     rows = raw.get("sections")
     if not isinstance(rows, list):
@@ -109,6 +128,22 @@ def sections_config_from_mapping(raw: object) -> tuple[SectionsConfig | None, li
         pats_raw = row.get("patterns", [])
         description = str(row.get("description", "")).strip()
 
+        type_error = False
+        for field_name, value in (("keywords", kws_raw), ("patterns", pats_raw)):
+            if not isinstance(value, list):
+                violations.append(
+                    Violation(
+                        rule_id="sections.type_error",
+                        message=(
+                            f"sections[{idx}] ({sid}) {field_name} must be a list, "
+                            f"got {type(value).__name__}"
+                        ),
+                    )
+                )
+                type_error = True
+        if type_error:
+            continue
+
         if gid and gid in seen_gids:
             violations.append(
                 Violation(
@@ -122,11 +157,6 @@ def sections_config_from_mapping(raw: object) -> tuple[SectionsConfig | None, li
 
         if is_default:
             default_count += 1
-
-        if not isinstance(kws_raw, list):
-            kws_raw = []
-        if not isinstance(pats_raw, list):
-            pats_raw = []
 
         keywords = tuple(str(k).strip() for k in kws_raw if str(k).strip())
         if not keywords and not pats_raw:
@@ -179,7 +209,7 @@ def sections_config_from_mapping(raw: object) -> tuple[SectionsConfig | None, li
         )
 
     config = SectionsConfig(
-        version=int(version) if isinstance(version, int) else 1,
+        version=version if isinstance(version, int) and not isinstance(version, bool) else 1,
         project_gid=str(project_gid).strip(),
         sections=tuple(section_defs),
     )

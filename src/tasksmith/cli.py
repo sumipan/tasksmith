@@ -35,7 +35,12 @@ from tasksmith.local import LocalTaskStore
 from tasksmith.operations import OPERATIONS
 from tasksmith.reconcile import ReconcileResult, reconcile
 from tasksmith.runtime import reject_root_env, set_human_channel, set_task_store, task_store
-from tasksmith.sections import SectionsConfig, sections_config_from_mapping
+from tasksmith.sections import (
+    ALLOWED_KEYS,
+    ALLOWED_TOP_LEVEL_KEYS,
+    SectionsConfig,
+    sections_config_from_mapping,
+)
 from tasksmith.settings import Settings, set_settings, settings, settings_installed
 from tasksmith.tags import summarize
 from tasksmith.tick import (
@@ -52,8 +57,11 @@ from tasksmith.tick import (
 __all__ = ["main"]
 
 
+_USAGE_EXIT_CODES = frozenset({"CLI_USAGE", "SECTIONS_UNKNOWN_KEY", "SECTIONS_INVALID"})
+
+
 def _emit_error(err: CliError, *, json_out: bool) -> int:
-    exit_code = 2 if err.code == "CLI_USAGE" else 1
+    exit_code = 2 if err.code in _USAGE_EXIT_CODES else 1
     print(f"error[{err.code}]: {err.message}", file=sys.stderr)
     if err.hint:
         print(f"  hint: {err.hint}", file=sys.stderr)
@@ -131,7 +139,7 @@ def _at_least_zero(value: str) -> int:
     return iv
 
 
-def _load_sections_file(path: str) -> SectionsConfig:
+def _load_sections_file(path: str, *, command: str | None = None) -> SectionsConfig:
     spec = Path(path)
     if not spec.is_file():
         raise ValueError(f"sections file not found: {path}")
@@ -141,7 +149,23 @@ def _load_sections_file(path: str) -> SectionsConfig:
         raise ValueError(str(exc)) from exc
     cfg, violations = sections_config_from_mapping(raw)
     if violations:
-        raise ValueError(violations[0].message)
+        has_unknown = any(v.rule_id == "sections.unknown_key" for v in violations)
+        all_unknown = all(v.rule_id == "sections.unknown_key" for v in violations)
+        hint = (
+            f"Allowed: top-level {', '.join(sorted(ALLOWED_TOP_LEVEL_KEYS))}; "
+            f"per section {', '.join(sorted(ALLOWED_KEYS))}"
+            if has_unknown
+            else command_help_hint(command)
+        )
+        raise CliError(
+            "SECTIONS_UNKNOWN_KEY" if all_unknown else "SECTIONS_INVALID",
+            f"invalid sections file {path}: " + "; ".join(v.message for v in violations),
+            hint=hint,
+            details={
+                "path": path,
+                "violations": [{"rule_id": v.rule_id, "message": v.message} for v in violations],
+            },
+        )
     if cfg is None:
         raise ValueError("invalid sections config")
     return cfg
@@ -710,7 +734,7 @@ def main(argv: list[str] | None = None) -> int:
         sections: SectionsConfig | None = None
         if sections_path is not None:
             try:
-                sections = _load_sections_file(sections_path)
+                sections = _load_sections_file(sections_path, command=command)
             except ValueError as exc:
                 _cli_usage(str(exc), command=command)
 
