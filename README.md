@@ -258,7 +258,7 @@ Task dicts from the store include `completed_at` (ISO 8601 UTC, or `None` when i
 | `Executor` | Idempotent `used` / `submit` / `failure`; custom executors must arrange `finish_node` with standard result markers (`tasksmith.execution.Executor`) |
 | `Thinker` | `ask(prompt, *, weight, timeout) -> str` (core uses `weight="light"`, `timeout=600`) |
 | `Probe` | Callable returning `ProbeResult` (`status` as `ProbeStatus`, optional `report`, `notify`) |
-| `ExecutorKind` | `exists`, `executor`, optional `relaxed_design_doc` registered in `Settings.executor_kinds` |
+| `ExecutorKind` | `exists`, `executor`, optional `names` registered in `Settings.executor_kinds` |
 | `EventSink` | Accept `TasksmithEvent` records (`tasksmith.events.EventSink`) |
 
 ## Asana as a task store

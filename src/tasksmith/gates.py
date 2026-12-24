@@ -129,7 +129,6 @@ def check_design_doc(
         _check_section_meta(sections, sections_config=sections_config, is_subtask=is_subtask, violations=violations)
         return violations
 
-    relaxed_design = False
     if owner == OwnerType.AI.value:
         executor_raw = (parse_meta_field(sections, "executor") or "").strip()
         parsed = parse_executor(executor_raw)
@@ -161,32 +160,29 @@ def check_design_doc(
                         ),
                     )
                 )
-            else:
-                relaxed_design = binding.relaxed_design_doc
 
-    if not relaxed_design:
-        ac_items = section_items(sections.get("acceptance") or "")
-        if not (AC_MIN_COUNT <= len(ac_items) <= AC_MAX_COUNT):
-            violations.append(
-                Violation(
-                    rule_id="design_doc.ac_count",
-                    message=texts["design_doc.ac_count.detail"].format(
-                        min=AC_MIN_COUNT, max=AC_MAX_COUNT, count=len(ac_items)
-                    ),
-                )
+    ac_items = section_items(sections.get("acceptance") or "")
+    if not (AC_MIN_COUNT <= len(ac_items) <= AC_MAX_COUNT):
+        violations.append(
+            Violation(
+                rule_id="design_doc.ac_count",
+                message=texts["design_doc.ac_count.detail"].format(
+                    min=AC_MIN_COUNT, max=AC_MAX_COUNT, count=len(ac_items)
+                ),
             )
-        for item in ac_items:
-            for word in language().word_lists["ac_vague"]:
-                if word in item:
-                    violations.append(
-                        Violation(
-                            rule_id="design_doc.ac_vague_word",
-                            message=texts["design_doc.ac_vague_word.detail"].format(word=word, item=item),
-                        )
+        )
+    for item in ac_items:
+        for word in language().word_lists["ac_vague"]:
+            if word in item:
+                violations.append(
+                    Violation(
+                        rule_id="design_doc.ac_vague_word",
+                        message=texts["design_doc.ac_vague_word.detail"].format(word=word, item=item),
                     )
-                    break
+                )
+                break
 
-    if owner == OwnerType.AI.value and not relaxed_design:
+    if owner == OwnerType.AI.value:
         deliverable_items = _deliverable_items(sections.get("deliverables") or "")
         if not deliverable_items:
             violations.append(

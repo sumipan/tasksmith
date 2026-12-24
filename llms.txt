@@ -51,8 +51,8 @@
 
 ## Configuration
 
-- `tasksmith.settings.Settings` — host-injected runtime (`state_dir`, `project_id`, `executor_exists`, optional `executor_kinds` mapping kind names to `tasksmith.execution.ExecutorKind` (`exists`, `executor`, `relaxed_design_doc`), quotas, sections, probes). Use `set_settings` / `settings()`; unset settings raise at call time.
-- `tasksmith.execution.ExecutorKind` — per-kind `exists(name)`, `executor` (`used` / `submit` / `failure`), optional `relaxed_design_doc` (skip acceptance/deliverable gates). Kind `skill` always uses `executor_exists` and the default `executor()`; other kinds come only from `Settings.executor_kinds`.
+- `tasksmith.settings.Settings` — host-injected runtime (`state_dir`, `project_id`, `executor_exists`, optional `executor_kinds` mapping kind names to `tasksmith.execution.ExecutorKind` (`exists`, `executor`, optional `names`), quotas, sections, probes). Use `set_settings` / `settings()`; unset settings raise at call time.
+- `tasksmith.execution.ExecutorKind` — per-kind `exists(name)`, `executor` (`used` / `submit` / `failure`), optional `names`. Kind `skill` always uses `executor_exists` and the default `executor()`; other kinds come only from `Settings.executor_kinds`.
 - Ports: `tasksmith.runtime.set_task_store`, `set_human_channel`, `tasksmith.execution.set_executor`, `set_thinker`.
 - CLI: `--root` (`TASKSMITH_ROOT` is rejected); `tick` and `record-human-reply` need `--route ENGINE[:MODEL]` (repeatable) unless the host already wired execution.
 

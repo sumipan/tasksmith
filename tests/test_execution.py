@@ -4,7 +4,7 @@ import sys
 from types import SimpleNamespace
 import ghdag.quota
 import pytest
-from tasksmith.execution import QuotaSetupError, _engine_available
+from tasksmith.execution import ExecutorKind, QuotaSetupError, _engine_available
 @pytest.mark.parametrize("patch", (lambda m: m.setitem(sys.modules, "ghdag.quota", None), lambda m: m.delattr(ghdag.quota, "QuotaGate", raising=False), lambda m: m.delattr(ghdag.quota.QuotaGate, "snapshot", raising=False)))
 def test_quota_setup_error(monkeypatch, tmp_path, patch):
     patch(monkeypatch)
@@ -19,6 +19,29 @@ def test_engine_state(monkeypatch, tmp_path, caplog, exc, s, ok):
         assert [(x.name, x.levelno) for x in caplog.records] == [("tasksmith.execution", logging.WARNING)] and str(p) in caplog.records[0].getMessage()
     else:
         assert _engine_available("e", tmp_path / "q.json") is ok
+_GATE_MIGRATION = "design-doc gates (acceptance criteria and deliverable location)"
+_EXISTS = lambda _: True
+_EXEC = object()
+
+
+@pytest.mark.parametrize(
+    "factory,expect_error",
+    (
+        (lambda: ExecutorKind(exists=_EXISTS, executor=_EXEC, relaxed_design_doc=True), True),
+        (lambda: ExecutorKind(_EXISTS, _EXEC, True), True),
+        (lambda: ExecutorKind(exists=_EXISTS, executor=_EXEC), False),
+    ),
+    ids=("keyword_relaxed", "positional_bool", "valid"),
+)
+def test_executor_kind_relaxed_design_doc_removed(factory, expect_error):
+    if expect_error:
+        with pytest.raises(TypeError) as exc_info:
+            factory()
+        msg = str(exc_info.value)
+        assert "relaxed_design_doc" in msg
+        assert _GATE_MIGRATION in msg
+    else:
+        factory()
 @pytest.mark.parametrize("perm,e", ((None, "dangerous_full_access"), ("readonly_observe", "readonly_observe"), ("nope", None)))
 def test_ghdag_executor_permission(tmp_path, perm, e):
     from ghdag.core.capabilities import PERMISSIONS; from ghdag.core.command import build_permission_flags; from tasksmith.execution import GhdagExecutor

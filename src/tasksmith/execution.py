@@ -91,8 +91,18 @@ def set_thinker(impl: Thinker | None) -> None:
 class ExecutorKind:
     exists: Callable[[str], bool]
     executor: Executor
-    relaxed_design_doc: bool = False
     names: Callable[[], Sequence[str]] | None = None
+
+    def __new__(cls, *args: object, **kwargs: object) -> ExecutorKind:
+        if "relaxed_design_doc" in kwargs or (
+            len(args) >= 3 and isinstance(args[2], bool)
+        ):
+            raise TypeError(
+                "relaxed_design_doc: the field was removed; write tasks that pass "
+                "the design-doc gates (acceptance criteria and deliverable location) "
+                "instead"
+            )
+        return object.__new__(cls)
 
 
 def parse_executor(raw: str) -> tuple[str, str] | None:
