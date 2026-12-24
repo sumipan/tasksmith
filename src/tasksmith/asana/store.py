@@ -30,6 +30,17 @@ _TASK_OPT_FIELDS = (
 )
 
 
+def _reject_removed_store_kwargs(method_name: str, removed: dict[str, object]) -> None:
+    if "assign_owner" in removed:
+        raise TypeError(
+            f"{method_name}() no longer accepts 'assign_owner'; "
+            "the owner is the 'owner:' line in the control metadata of body"
+        )
+    if removed:
+        name = next(iter(removed))
+        raise TypeError(f"{method_name}() got an unexpected keyword argument '{name}'")
+
+
 class _CountingClient:
     def __init__(self, inner: Any, owner: AsanaTaskStore) -> None:
         self._inner = inner
@@ -222,9 +233,9 @@ class AsanaTaskStore:
         due_on: str | None = None,
         section_gid: str | None = None,
         body: str | None = None,
-        assign_owner: str | None = None,
+        **removed: object,
     ) -> str:
-        del assign_owner
+        _reject_removed_store_kwargs("create_task", removed)
         pid = project_gid or self._project_gid
         fields = _body_fields(body)
         w = self._writer()
@@ -250,9 +261,10 @@ class AsanaTaskStore:
         due_on: str | None = None,
         section_gid: str | None = None,
         body: str | None = None,
-        assign_owner: str | None = None,
+        **removed: object,
     ) -> str:
-        del project_gid, assign_owner
+        _reject_removed_store_kwargs("create_subtask", removed)
+        del project_gid
         fields = _body_fields(body)
         w = self._writer()
         gid = api.create_subtask(

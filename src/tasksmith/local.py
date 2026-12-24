@@ -29,6 +29,17 @@ def _raw_body(raw: dict) -> str:
     return ""
 
 
+def _reject_removed_store_kwargs(method_name: str, removed: dict[str, object]) -> None:
+    if "assign_owner" in removed:
+        raise TypeError(
+            f"{method_name}() no longer accepts 'assign_owner'; "
+            "the owner is the 'owner:' line in the control metadata of body"
+        )
+    if removed:
+        name = next(iter(removed))
+        raise TypeError(f"{method_name}() got an unexpected keyword argument '{name}'")
+
+
 class LocalTaskStore:
     """TaskStore backed by ``<root>/.tasks/`` on disk."""
 
@@ -87,9 +98,9 @@ class LocalTaskStore:
         due_on: str | None = None,
         section_gid: str | None = None,
         body: str | None = None,
-        assign_owner: str | None = None,
+        **removed: object,
     ) -> str:
-        del assign_owner
+        _reject_removed_store_kwargs("create_task", removed)
         return self._create_task_record(
             name,
             parent=None,
@@ -108,9 +119,9 @@ class LocalTaskStore:
         due_on: str | None = None,
         section_gid: str | None = None,
         body: str | None = None,
-        assign_owner: str | None = None,
+        **removed: object,
     ) -> str:
-        del assign_owner
+        _reject_removed_store_kwargs("create_subtask", removed)
         self._require_task_file(parent_gid)
         return self._create_task_record(
             name,

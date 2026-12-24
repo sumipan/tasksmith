@@ -80,12 +80,12 @@ class TaskStore(Protocol):
         due_on: str | None = None,
         section_gid: str | None = None,
         body: str | None = None,
-        assign_owner: str | None = None,
     ) -> str:
         """Create a top-level task and return its id.
 
-        ``assign_owner`` is accepted for API compatibility; implementations may
-        ignore it.
+        The owner of the new task is the ``owner:`` line in the control
+        metadata of ``body``; a store that needs it (for example to set an
+        assignee) reads it from there.
         """
 
     def create_subtask(
@@ -97,12 +97,13 @@ class TaskStore(Protocol):
         due_on: str | None = None,
         section_gid: str | None = None,
         body: str | None = None,
-        assign_owner: str | None = None,
     ) -> str:
         """Create a child task and return its id.
 
-        ``assign_owner`` is accepted for API compatibility; implementations may
-        ignore it. Raises ``TaskNotFoundError`` when ``parent_gid`` is missing.
+        The owner of the new task is the ``owner:`` line in the control
+        metadata of ``body``; a store that needs it (for example to set an
+        assignee) reads it from there. Raises ``TaskNotFoundError`` when
+        ``parent_gid`` is missing.
         """
 
     def update_task(

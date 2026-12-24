@@ -7,7 +7,7 @@ import logging
 import os
 import re
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -658,6 +658,18 @@ def _count_review_requested_today(
     return count
 
 
+
+def _reject_removed_cfg(func_name: str, removed: dict[str, object]) -> None:
+    if "cfg" in removed:
+        raise TypeError(
+            f"{func_name}() no longer accepts 'cfg'; caps, channel and digest time "
+            "come from tasksmith.settings.Settings (install with set_settings)"
+        )
+    if removed:
+        name = next(iter(removed))
+        raise TypeError(f"{func_name}() got an unexpected keyword argument '{name}'")
+
+
 def request_review_batch(
     review_nodes: list[ReconcileNode],
     *,
@@ -667,13 +679,13 @@ def request_review_batch(
     now: datetime | None = None,
     event_sink: EventSink | None = None,
     skip_gids: frozenset[str] | set[str] = frozenset(),
-    cfg: Mapping[str, Any] | None = None,
+    **removed: object,
 ) -> list[str]:
     """request_review from the REVIEW list within the cap. Return a list of strings for messages.
 
     Nodes in skip_gids (e.g. made READY by elaborate in the same tick) are excluded from both the targets and the cap count.
     """
-    del cfg  # legacy callers; caps/channel come from settings()
+    _reject_removed_cfg("request_review_batch", removed)
     messages: list[str] = []
     if max_review < 0:
         raise ValueError("--max-review must be 0 or greater")
@@ -797,10 +809,10 @@ def post_review_digest(
     digest_state_path: Path | None = None,
     now: datetime | None = None,
     inverted_periods: list[ReconcileNode] | None = None,
-    cfg: Mapping[str, Any] | None = None,
+    **removed: object,
 ) -> list[str]:
     """Daily digest of REVIEW / overdue / inverted periods. Posted once per JST date, at or after digest_at."""
-    del cfg  # legacy callers; channel/digest_at come from settings()
+    _reject_removed_cfg("post_review_digest", removed)
     messages: list[str] = []
     now_dt = now or datetime.now(tz())
     today = _jst_today(now_dt)
@@ -1510,10 +1522,7 @@ def record_human_reply(
         sub_notes = build_controlled_notes(
             objective=title, owner=OwnerType.HUMAN, state=PipelineState.REVIEW
         )
-        task_store().create_subtask(
-            task_gid, title, due_on=due_on, body=sub_notes,
-            assign_owner=OwnerType.HUMAN.value,
-        )
+        task_store().create_subtask(task_gid, title, due_on=due_on, body=sub_notes)
 
     detail = audit + f"\ndue_on → {due_on}"
     if cascaded:
