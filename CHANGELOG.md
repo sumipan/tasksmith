@@ -6,6 +6,7 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 
 ### Changed
 
+- The `hint:` line of a usage error with no command now skips the values of the global options `--root`, `--queue-dir`, `--route` and `--timezone`, and falls back to `run 'tasksmith --help'` when the first token is not a command-like word (for example `tasksmith --root /some/dir bogus` hints `run 'tasksmith bogus --help'`). Exit codes are unchanged.
 - BREAKING: sections files with unknown top-level keys or a wrongly typed `version`, `keywords` or `patterns` are now rejected with `SECTIONS_UNKNOWN_KEY` / `SECTIONS_INVALID` (exit `2`, all violations listed in `details.violations`) instead of being accepted or reported as `CLI_USAGE`. Migration: remove unknown keys and make `version` an integer and `keywords` / `patterns` lists in the sections file. New public names `tasksmith.sections.ALLOWED_KEYS` and `ALLOWED_TOP_LEVEL_KEYS`.
 
 ## 0.14.0 - 2026-12-24

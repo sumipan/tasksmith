@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 
 from tasksmith.errors import TasksmithError
@@ -34,15 +35,25 @@ class CliError(Exception):
         self.details = details if details is not None else {}
 
 
+_GLOBAL_VALUE_OPTIONS = frozenset({"--root", "--queue-dir", "--route", "--timezone"})
+_COMMAND_WORD = re.compile(r"^[a-z][a-z0-9-]*$")
+
+
 def command_help_hint(command: str | None = None) -> str:
     if command:
         return f"run 'tasksmith {command} --help'"
     argv = sys.argv[1:]
     idx = 0
-    while idx < len(argv) and argv[idx].startswith("-"):
-        idx += 1
-    if idx < len(argv):
-        return f"run 'tasksmith {argv[idx]} --help'"
+    while idx < len(argv):
+        token = argv[idx]
+        if token in _GLOBAL_VALUE_OPTIONS:
+            idx += 2
+        elif token.startswith("-"):
+            idx += 1
+        else:
+            if _COMMAND_WORD.match(token):
+                return f"run 'tasksmith {token} --help'"
+            break
     return "run 'tasksmith --help'"
 
 

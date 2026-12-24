@@ -32,3 +32,52 @@ def test_cli_reports_asana_api_error(capsys) -> None:
         runtime.set_task_store(None)
     out = capsys.readouterr()
     assert "error[ASANA_API]: server down" in out.err and json.loads(out.out)["error"]["code"] == "ASANA_API"
+
+
+def _value_global_options() -> list[str]:
+    opts = []
+    for action in cli._build_parser()._actions:
+        if action.option_strings and action.nargs != 0 and "--help" not in action.option_strings:
+            opts.extend(o for o in action.option_strings if o.startswith("--"))
+    return opts
+
+
+def test_help_hint_skips_global_option_values(monkeypatch, tmp_path) -> None:
+    from tasksmith.frontend import command_help_hint
+
+    options = _value_global_options()
+    assert options
+    for opt in options:
+        monkeypatch.setattr("sys.argv", ["tasksmith", opt, str(tmp_path), "bogus"])
+        hint = command_help_hint()
+        assert hint == "run 'tasksmith bogus --help'"
+        assert str(tmp_path) not in hint
+
+
+def test_help_hint_falls_back_for_path_like_token(monkeypatch, tmp_path) -> None:
+    from tasksmith.frontend import command_help_hint
+
+    monkeypatch.setattr("sys.argv", ["tasksmith", str(tmp_path)])
+    assert command_help_hint() == "run 'tasksmith --help'"
+
+
+def test_cli_unknown_command_after_root_exits_2(monkeypatch, tmp_path, capsys) -> None:
+    import pytest
+
+    monkeypatch.setattr("sys.argv", ["tasksmith", "--root", str(tmp_path), "bogus"])
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["--root", str(tmp_path), "bogus"])
+    assert exc.value.code == 2
+    err = capsys.readouterr().err
+    assert "hint: run 'tasksmith bogus --help'" in err
+    assert str(tmp_path) not in err
+
+
+def test_cli_unknown_command_without_root_keeps_hint(monkeypatch, capsys) -> None:
+    import pytest
+
+    monkeypatch.setattr("sys.argv", ["tasksmith", "bogus"])
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["bogus"])
+    assert exc.value.code == 2
+    assert "hint: run 'tasksmith bogus --help'" in capsys.readouterr().err
