@@ -11,9 +11,7 @@ _TABLE = [(TaskStoreError, "STORE_ERROR", TasksmithError), (TaskNotFoundError, "
           (AsanaError, "ASANA_ERROR", TaskStoreError), (AsanaConfigError, "ASANA_CONFIG", AsanaError),
           (AsanaAPIError, "ASANA_API", AsanaError), (AsanaRateLimitError, "ASANA_RATE_LIMIT", AsanaAPIError),
           (EngineUnavailable, "ENGINE_UNAVAILABLE", TasksmithError),
-          (EngineFailed, "ENGINE_FAILED", TasksmithError),
-          (QuotaSetupError, "QUOTA_SETUP", TasksmithError),
-          (ExternalInputError, "CLI_USAGE", ValueError),
+          (EngineFailed, "ENGINE_FAILED", TasksmithError), (QuotaSetupError, "QUOTA_SETUP", TasksmithError), (ExternalInputError, "CLI_USAGE", ValueError),
           (InvalidSettingsError, "INVALID_SETTINGS", ValueError)]
 
 
