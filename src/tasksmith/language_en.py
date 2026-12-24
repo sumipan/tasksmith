@@ -239,7 +239,9 @@ _VIOLATIONS = {
     "design_doc.judgment_not_empty": "Open decisions are not empty",
     "design_doc.judgment_not_empty.detail": "Open decisions are not empty; cannot move to READY.",
     "design_doc.judgment_in_objective": "Objective contains an open decisions block",
-    "design_doc.judgment_in_objective.detail": "The objective contains an open decisions block. Move its text to the Open decisions section.",
+    "design_doc.judgment_in_objective.detail": (
+        "The objective contains an open decisions block. Move its text to the Open decisions section."
+    ),
     "design_doc.objective_empty.detail": "Objective is empty.",
     "design_doc.section_default": "Section is set to the default lane",
     "design_doc.section_default.detail": (
