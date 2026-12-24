@@ -19,3 +19,12 @@ def test_engine_state(monkeypatch, tmp_path, caplog, exc, s, ok):
         assert [(x.name, x.levelno) for x in caplog.records] == [("tasksmith.execution", logging.WARNING)] and str(p) in caplog.records[0].getMessage()
     else:
         assert _engine_available("e", tmp_path / "q.json") is ok
+@pytest.mark.parametrize("perm,e", ((None, "dangerous_full_access"), ("readonly_observe", "readonly_observe"), ("nope", None)))
+def test_ghdag_executor_permission(tmp_path, perm, e):
+    from ghdag.core.capabilities import PERMISSIONS; from ghdag.core.command import build_permission_flags; from tasksmith.execution import GhdagExecutor
+    q, kw = tmp_path / "q", dict(state_dir=tmp_path / "s", route=[("claude", "m")], finish_template="echo x"); q.mkdir(); kw["queue_dir"] = q
+    if e is None:
+        with pytest.raises(ValueError, match="nope"): GhdagExecutor(**kw, permission=perm)
+        assert not (q / "exec.jsonl").exists(); return
+    ex = GhdagExecutor(**kw, **({} if perm is None else {"permission": perm})); k = "idk"; ex.submit("t", "p", idempotency_key=k, meta_digest="d")
+    assert " ".join(build_permission_flags("claude", PERMISSIONS[e])) in next(r for r in ex._queue.find_records_by_idempotency_key(k) if (r.get("annotations") or {}).get("step_name") == "llm")["command"]

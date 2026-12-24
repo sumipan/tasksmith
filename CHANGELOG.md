@@ -4,6 +4,7 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 
 ## Unreleased
 
+- `GhdagExecutor` accepts optional `permission=` (a `ghdag.core.capabilities.PERMISSIONS` name) for the `llm` step; default remains `dangerous_full_access`.
 - File locks use advisory `flock` instead of create-exclusive lock files: a process that dies while holding a lock no longer blocks later writers, and lock files remain on disk after release (paths and timeout errors are unchanged).
 - CI runs mypy on `src/tasksmith`; `tasksmith.body.parse_meta_field` accepts any `Mapping[str, str]` for its sections argument.
 - BREAKING: corrupt or non-object `pending.json` now raises `tasksmith.pending.PendingStateError` (`PENDING_STATE`) instead of logging to stderr and treating the map as empty; the file is not overwritten until it is fixed.

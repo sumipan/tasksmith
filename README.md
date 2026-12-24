@@ -242,6 +242,8 @@ Four ports define how tasksmith talks to storage, humans, execution, and LLM int
 | Executor | `tasksmith.execution.Executor` — `used`, `submit`, `failure` | `GhdagExecutor` | `tasksmith.execution.set_executor` |
 | Thinker | `tasksmith.execution.Thinker` — `ask` | `GhdagThinker` | `tasksmith.execution.set_thinker` |
 
+`GhdagExecutor` runs the `llm` step with ghdag permission `dangerous_full_access` by default; pass `permission=` (a name from `ghdag.core.capabilities.PERMISSIONS`) to choose another.
+
 Hosts also call `tasksmith.settings.set_settings(Settings(...))` — including `Settings.probes` for custom EXTERNAL probes (see **External nodes** above) and `Settings.executor_kinds` for non-`skill` executors — and may attach `tasksmith.events.EventSink` listeners. The CLI `--root` wires these four ports plus `Settings` with `LocalTaskStore`, `FileChannel`, and the ghdag-backed executor and thinker.
 
 Task dicts from the store include `completed_at` (ISO 8601 UTC, or `None` when incomplete). `list_tasks` returns completed tasks as well.

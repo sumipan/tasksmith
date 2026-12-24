@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from ghdag.core.capabilities import PERMISSIONS
 from ghdag.pipeline import (
     AuditContext,
     InlineOrderBuilder,
@@ -199,9 +200,16 @@ class GhdagExecutor:
         state_dir: Path,
         route: Sequence[tuple[str, str]],
         finish_template: str,
+        permission: str = "dangerous_full_access",
     ) -> None:
         if not route:
             raise ValueError("route must not be empty")
+        if permission not in PERMISSIONS:
+            raise ValueError(
+                f"unknown permission {permission!r}; "
+                f"allowed: {', '.join(sorted(PERMISSIONS))}"
+            )
+        self._permission = permission
         self._queue_dir = Path(queue_dir)
         self._state_dir = Path(state_dir)
         self._route = tuple(route)
@@ -237,7 +245,7 @@ class GhdagExecutor:
                 template=llm_template,
                 engine=engine,
                 model=model,
-                permission="dangerous_full_access",
+                permission=self._permission,
             ),
             StepConfig(
                 id="finish",
