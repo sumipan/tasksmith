@@ -46,6 +46,7 @@ from tasksmith.language import language
 from tasksmith.model import FlowType, OwnerType, PipelineState
 from tasksmith.reconcile import (
     SECTION_UNRESOLVED_KEY,
+    ReconcileCategory,
     ReconcileNode,
     ReconcileResult,
     body_meta,
@@ -464,6 +465,34 @@ def _design_doc_gate(
         f"design_doc_gate: {node.task_gid} → REVIEW ({len(violations)} violations)"
     )
     return False
+
+
+def _ready_after_auto_ready(
+    nodes: Sequence[ReconcileNode],
+    *,
+    dry_run: bool,
+    now_dt: datetime,
+    messages: list[str],
+) -> list[ReconcileNode]:
+    """Return nodes auto-approved in this tick that pass the READY gates, in input order."""
+    passed: list[ReconcileNode] = []
+    for node in nodes:
+        body = node.body
+        if not dry_run:
+            fetched = task_store().get_task(node.task_gid).get("body")
+            body = fetched if isinstance(fetched, str) else None
+        ready_node = replace(
+            node,
+            pipeline_state=PipelineState.READY.value,
+            category=ReconcileCategory.READY,
+            body=body,
+        )
+        if not _design_doc_gate(ready_node, dry_run=dry_run, messages=messages):
+            continue
+        if not _startable(ready_node, now_dt=now_dt, messages=messages):
+            continue
+        passed.append(ready_node)
+    return passed
 
 
 def _meta_int(sections: dict[str, str], key: str, *, default: int = 0) -> int:
@@ -1231,6 +1260,7 @@ def _tick_body(
     review_remaining = list(result.review)
     auto_ready_count = 0
     auto_ready_gids: set[str] = set()
+    auto_ready_nodes: list[ReconcileNode] = []
     for node in review_remaining:
         if node.flow_type is not FlowType.DAG:
             continue
@@ -1256,6 +1286,7 @@ def _tick_body(
         if dry_run:
             messages.append(f"dry-run auto_ready gid={node.task_gid}")
             auto_ready_gids.add(node.task_gid)
+            auto_ready_nodes.append(node)
             auto_ready_count += 1
             continue
         actual = transition_task(
@@ -1268,11 +1299,15 @@ def _tick_body(
         if actual == PipelineState.READY:
             messages.append(f"auto_ready gid={node.task_gid}")
             auto_ready_gids.add(node.task_gid)
+            auto_ready_nodes.append(node)
             auto_ready_count += 1
     if auto_ready_count:
         counts["auto_ready"] = auto_ready_count
     if auto_ready_gids:
         review_remaining = [n for n in review_remaining if n.task_gid not in auto_ready_gids]
+    gated_ready.extend(
+        _ready_after_auto_ready(auto_ready_nodes, dry_run=dry_run, now_dt=now_dt, messages=messages)
+    )
 
     review_after_elaborate = list(review_remaining)
     if in_quiet:
