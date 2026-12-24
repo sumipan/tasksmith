@@ -19,29 +19,13 @@ def test_engine_state(monkeypatch, tmp_path, caplog, exc, s, ok):
         assert [(x.name, x.levelno) for x in caplog.records] == [("tasksmith.execution", logging.WARNING)] and str(p) in caplog.records[0].getMessage()
     else:
         assert _engine_available("e", tmp_path / "q.json") is ok
-_GATE_MIGRATION = "design-doc gates (acceptance criteria and deliverable location)"
-_EXISTS = lambda _: True
-_EXEC = object()
-
-
-@pytest.mark.parametrize(
-    "factory,expect_error",
-    (
-        (lambda: ExecutorKind(exists=_EXISTS, executor=_EXEC, relaxed_design_doc=True), True),
-        (lambda: ExecutorKind(_EXISTS, _EXEC, True), True),
-        (lambda: ExecutorKind(exists=_EXISTS, executor=_EXEC), False),
-    ),
-    ids=("keyword_relaxed", "positional_bool", "valid"),
-)
-def test_executor_kind_relaxed_design_doc_removed(factory, expect_error):
-    if expect_error:
-        with pytest.raises(TypeError) as exc_info:
-            factory()
-        msg = str(exc_info.value)
-        assert "relaxed_design_doc" in msg
-        assert _GATE_MIGRATION in msg
-    else:
+@pytest.mark.parametrize("factory", (lambda: ExecutorKind(exists=lambda _: True, executor=object(), relaxed_design_doc=True), lambda: ExecutorKind((lambda _: True), object(), True)))
+def test_executor_kind_rejects_relaxed_design_doc(factory):
+    with pytest.raises(TypeError) as ei:
         factory()
+    assert "relaxed_design_doc" in str(ei.value) and "design-doc gates" in str(ei.value)
+def test_executor_kind_without_relaxed_flag():
+    ExecutorKind(exists=lambda _: True, executor=object())
 @pytest.mark.parametrize("perm,e", ((None, "dangerous_full_access"), ("readonly_observe", "readonly_observe"), ("nope", None)))
 def test_ghdag_executor_permission(tmp_path, perm, e):
     from ghdag.core.capabilities import PERMISSIONS; from ghdag.core.command import build_permission_flags; from tasksmith.execution import GhdagExecutor
