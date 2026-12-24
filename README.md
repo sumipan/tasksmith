@@ -358,6 +358,7 @@ Structured errors use a `code` from `CliError` in `tasksmith.frontend` or from t
 | `ASANA_RATE_LIMIT` | `AsanaRateLimitError`: Asana rate limit after retries | `1` |
 | `ENGINE_UNAVAILABLE` | `EngineUnavailable`: no engine is available now; retry later | `1` |
 | `ENGINE_FAILED` | `EngineFailed`: the LLM job failed or returned an empty result | `1` |
+| `INVALID_SETTINGS` | `InvalidSettingsError`: `Settings(...)` got a value of the wrong shape (`details.field`, `details.value`) | `1` |
 | `INTERNAL` | Any exception not mapped to the codes above | `1` |
 
 Without `--json`, stderr gets `error[<CODE>]: <message>` and, when present, a second line `  hint: <hint>`.
@@ -567,14 +568,16 @@ Keys in the **Control metadata** section that the core reads (from `src/tasksmit
 | `executor_exists` | yes | — | Callable checking executor name availability |
 | `executor_kinds` | no | `{}` | Map kind name → `ExecutorKind` |
 | `request_channel_id` | no | `None` | Channel id for human requests |
-| `timezone` | no | `"UTC"` | IANA zone for local timestamps and external scheduling |
+| `timezone` | no | `"UTC"` | IANA zone for local timestamps and external scheduling; a `str` that `zoneinfo.ZoneInfo` loads |
 | `sections` | no | `None` | `SectionsConfig` for `assign_sections` |
-| `remind_after_hours` | no | `24` | First human reminder threshold |
-| `remind_max_count` | no | `3` | Max reminders per wait |
-| `review_daily_cap` | no | `3` | Cap review digest entries per day |
-| `quiet_hours` | no | `None` | `(start, end)` `HH:MM` pair in `timezone` |
-| `digest_at` | no | `None` | Review digest schedule hint |
+| `remind_after_hours` | no | `24` | First human reminder threshold; `int` >= 1 |
+| `remind_max_count` | no | `3` | Max reminders per wait; `int` >= 0 |
+| `review_daily_cap` | no | `3` | Cap review digest entries per day; `int` >= 0 |
+| `quiet_hours` | no | `None` | `(start, end)` `HH:MM` pair in `timezone`; `None` or a tuple / list of exactly two `HH:MM` strings |
+| `digest_at` | no | `None` | Review digest schedule hint; `None` or one `HH:MM` string |
 | `probes` | no | `{}` | Custom external probes |
+
+A value of the wrong shape (including a `bool` for the integer fields, `skill` in `executor_kinds` or a built-in name in `probes`) raises `tasksmith.settings.InvalidSettingsError` when `Settings` is constructed.
 
 ## Time and timezones
 
@@ -619,7 +622,7 @@ Only the modules and names below are public. Names not listed here, and any modu
 | `tasksmith.reconcile` | `ReconcileCategory`, `ReconcileNode`, `ReconcileResult`, `reconcile` |
 | `tasksmith.runtime` | `human_channel`, `human_channel_installed`, `set_human_channel`, `set_task_store`, `task_store` |
 | `tasksmith.sections` | `SectionDef`, `SectionsConfig`, `classify_section`, `evaluate_classification`, `sections_config_from_mapping` |
-| `tasksmith.settings` | `Settings`, `local_today`, `set_settings`, `settings`, `settings_installed` |
+| `tasksmith.settings` | `InvalidSettingsError`, `Settings`, `local_today`, `parse_hhmm`, `set_settings`, `settings`, `settings_installed` |
 | `tasksmith.tags` | `TagGroup`, `parse_tags`, `set_tags`, `summarize` |
 | `tasksmith.tick` | `AdoptResult`, `FinishNodeResult`, `FinishNodeStatus`, `RecoverResult`, `RecoverStatus`, `SectionAssignment`, `SectionOutcome`, `TickResult`, `TickStatus`, `adopt_completions`, `aggregate_metrics`, `assign_sections`, `finish_node`, `format_metrics_text`, `recover`, `section_counts`, `tick` |
 | `tasksmith.transition` | `RollupResult`, `finish_running_task`, `has_pipeline_status_line`, `parse_pipeline_status`, `pipeline_status_comment`, `plan_parent_due`, `rollup_parent_due`, `rollup_parent_of_task`, `transition_task`, `validate_subtask_row` |

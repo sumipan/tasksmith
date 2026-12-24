@@ -2,20 +2,25 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from tasksmith.errors import TasksmithError
 
 if TYPE_CHECKING:
     from tasksmith.execution import ExecutorKind
     from tasksmith.sections import SectionsConfig
 
 __all__ = [
+    "InvalidSettingsError",
     "Settings",
     "local_today",
+    "parse_hhmm",
     "set_settings",
     "settings",
     "settings_installed",
@@ -23,9 +28,50 @@ __all__ = [
 
 _settings: Settings | None = None
 
+_QUIET_HOURS_TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+
+
+class InvalidSettingsError(TasksmithError, ValueError):
+    code = "INVALID_SETTINGS"
+
+
+def parse_hhmm(s: str) -> tuple[int, int]:
+    m = _QUIET_HOURS_TIME_RE.match(s.strip())
+    if not m:
+        raise ValueError(f"Not in HH:MM format: {s!r}")
+    return int(m.group(1)), int(m.group(2))
+
+
+def _invalid(name: str, value: Any, reason: str) -> InvalidSettingsError:
+    return InvalidSettingsError(f"{name}: {reason}", details={"field": name, "value": value})
+
+
+def _is_hhmm(value: Any) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        parse_hhmm(value)
+    except ValueError:
+        return False
+    return True
+
 
 @dataclass(frozen=True, kw_only=True)
 class Settings:
+    """Runtime settings; ``__post_init__`` raises ``InvalidSettingsError`` on a bad value.
+
+    Accepted shapes:
+
+    - ``executor_kinds``: no ``"skill"`` key.
+    - ``timezone``: a ``str`` that ``zoneinfo.ZoneInfo`` loads.
+    - ``remind_after_hours``: ``int`` (not ``bool``) >= 1.
+    - ``remind_max_count``: ``int`` (not ``bool``) >= 0.
+    - ``review_daily_cap``: ``int`` (not ``bool``) >= 0.
+    - ``quiet_hours``: ``None`` or a tuple / list of two ``HH:MM`` strings.
+    - ``digest_at``: ``None`` or one ``HH:MM`` string.
+    - ``probes``: no built-in probe name.
+    """
+
     state_dir: Path
     project_id: str | None
     executor_exists: Callable[[str], bool]
@@ -42,18 +88,39 @@ class Settings:
 
     def __post_init__(self) -> None:
         if "skill" in self.executor_kinds:
-            raise ValueError(
+            raise InvalidSettingsError(
                 "executor_kinds must not contain 'skill': it is built in and cannot be "
-                "replaced; use executor_exists and tasksmith.execution.set_executor()"
+                "replaced; use executor_exists and tasksmith.execution.set_executor()",
+                details={"field": "executor_kinds", "value": "skill"},
             )
+        self._check_timezone()
+        for name, minimum in (("remind_after_hours", 1), ("remind_max_count", 0), ("review_daily_cap", 0)):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+                raise _invalid(name, value, f"must be an int >= {minimum}, got {value!r}")
+        qh = self.quiet_hours
+        if qh is not None and not (isinstance(qh, (tuple, list)) and len(qh) == 2 and all(map(_is_hhmm, qh))):
+            raise _invalid("quiet_hours", qh, f"must be None or two HH:MM strings, got {qh!r}")
+        if self.digest_at is not None and not _is_hhmm(self.digest_at):
+            raise _invalid("digest_at", self.digest_at, f"must be None or an HH:MM string, got {self.digest_at!r}")
         from tasksmith.external import BUILTIN_PROBES
 
         for name in BUILTIN_PROBES:
             if name in self.probes:
-                raise ValueError(
+                raise InvalidSettingsError(
                     f"probes must not contain {name!r}: built-in probes cannot be "
-                    "replaced; register the probe under another name"
+                    "replaced; register the probe under another name",
+                    details={"field": "probes", "value": name},
                 )
+
+    def _check_timezone(self) -> None:
+        value = self.timezone
+        if not isinstance(value, str):
+            raise _invalid("timezone", value, f"must be a time zone name, got {value!r}")
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError, TypeError) as exc:
+            raise _invalid("timezone", value, f"unknown time zone {value!r} ({exc})") from exc
 
 
 def settings() -> Settings:

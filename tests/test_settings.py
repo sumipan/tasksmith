@@ -1,0 +1,27 @@
+from pathlib import Path
+
+import pytest
+
+from tasksmith.settings import InvalidSettingsError, Settings
+
+
+def _build(**kwargs: object) -> Settings:
+    return Settings(state_dir=Path("."), project_id=None, executor_exists=lambda _: True, **kwargs)
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("executor_kinds", {"skill": "x"}), ("timezone", "Mars/Base"), ("remind_after_hours", 0),
+    ("remind_max_count", -1), ("review_daily_cap", -3), ("quiet_hours", ("25:00", "08:00")),
+    ("digest_at", "9am"), ("probes", {"time": object()}),
+])
+def test_invalid_value_raises(field: str, value: object) -> None:
+    with pytest.raises(InvalidSettingsError) as exc_info:
+        _build(**{field: value})
+    assert exc_info.value.details["field"] == field and field in str(exc_info.value)
+
+
+def test_valid_non_default_values_kept() -> None:
+    values = {"timezone": "Asia/Tokyo", "quiet_hours": ("22:00", "08:00"), "digest_at": "09:00",
+              "remind_after_hours": 1, "remind_max_count": 0, "review_daily_cap": 0}
+    s = _build(**values)
+    assert {k: getattr(s, k) for k in values} == values

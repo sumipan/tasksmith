@@ -56,7 +56,7 @@ from tasksmith.reconcile import (
     resolve_project_gid,
 )
 from tasksmith.runtime import task_store
-from tasksmith.settings import settings
+from tasksmith.settings import parse_hhmm, settings
 from tasksmith.transition import finish_running_task, parse_pipeline_status, transition_task
 
 __all__ = [
@@ -80,7 +80,6 @@ __all__ = [
     "append_metrics",
     "emit_event",
     "execution_id",
-    "parse_hhmm",
     "tz",
 ]
 
@@ -351,25 +350,12 @@ def tz() -> ZoneInfo:
     return ZoneInfo(settings().timezone)
 
 
-_QUIET_HOURS_TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
-
-
-def parse_hhmm(s: str) -> tuple[int, int]:
-    m = _QUIET_HOURS_TIME_RE.match(s.strip())
-    if not m:
-        raise ValueError(f"Not in HH:MM format: {s!r}")
-    return int(m.group(1)), int(m.group(2))
-
-
 def _is_quiet_hours(now: datetime, quiet_hours: list[str]) -> bool:
     """Whether the current time is within quiet_hours (start, end), including midnight wrap."""
     if not quiet_hours or len(quiet_hours) != 2:
         return False
-    try:
-        sh, sm = parse_hhmm(quiet_hours[0])
-        eh, em = parse_hhmm(quiet_hours[1])
-    except ValueError:
-        return False
+    sh, sm = parse_hhmm(quiet_hours[0])
+    eh, em = parse_hhmm(quiet_hours[1])
     now_jst = now.astimezone(tz())
     now_min = now_jst.hour * 60 + now_jst.minute
     start_min = sh * 60 + sm

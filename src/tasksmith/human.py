@@ -38,12 +38,11 @@ from tasksmith.reconcile import (
     resolve_project_gid,
 )
 from tasksmith.runtime import human_channel, human_channel_installed, task_store
-from tasksmith.settings import settings
+from tasksmith.settings import parse_hhmm, settings
 from tasksmith.tick import (
     append_metrics,
     emit_event,
     execution_id,
-    parse_hhmm,
     tz,
 )
 from tasksmith.transition import parse_pipeline_status, pipeline_status_comment, transition_task
@@ -637,12 +636,7 @@ def _cap_day_from_now(now: datetime, quiet_hours: list[str] | None = None) -> da
     boundary_hour = 8
     boundary_min = 0
     if quiet_hours and len(quiet_hours) == 2:
-        try:
-            bh, bm = parse_hhmm(quiet_hours[1])
-            boundary_hour = bh
-            boundary_min = bm
-        except ValueError:
-            pass
+        boundary_hour, boundary_min = parse_hhmm(quiet_hours[1])
     cur_min = now_jst.hour * 60 + now_jst.minute
     bnd_min = boundary_hour * 60 + boundary_min
     if cur_min < bnd_min:
@@ -821,16 +815,13 @@ def post_review_digest(
     # when digest_at is set, post only on the first tick at or after the given time
     digest_at = settings().digest_at
     if digest_at:
-        try:
-            dh, dm = parse_hhmm(digest_at)
-            now_jst = now_dt.astimezone(tz())
-            cur_min = now_jst.hour * 60 + now_jst.minute
-            digest_min = dh * 60 + dm
-            if cur_min < digest_min:
-                messages.append(language().messages["digest.skip_before"].format(digest_at=digest_at))
-                return messages
-        except ValueError:
-            pass
+        dh, dm = parse_hhmm(digest_at)
+        now_jst = now_dt.astimezone(tz())
+        cur_min = now_jst.hour * 60 + now_jst.minute
+        digest_min = dh * 60 + dm
+        if cur_min < digest_min:
+            messages.append(language().messages["digest.skip_before"].format(digest_at=digest_at))
+            return messages
 
     channel_id = settings().request_channel_id
     if not (isinstance(channel_id, str) and channel_id.strip()):
