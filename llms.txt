@@ -17,7 +17,7 @@
 - `tasksmith.body` — EDITABLE_SECTIONS, FORMAT_MARKER, FORMAT_VERSION, build_controlled_notes, format_version, is_controlled_notes, new_controlled_notes, parse_meta_field, parse_sections, parse_start_on, parse_state, remove_meta_field, replace_editable_sections, section_items, serialize_sections, set_start_on, update_meta_field
 - `tasksmith.cli` — main
 - `tasksmith.events` — EVENT_KINDS, EventKind, EventSink, NullSink, TasksmithEvent, first_line, safe_emit, utc_now_iso
-- `tasksmith.execution` — EngineFailed, EngineUnavailable, Executor, ExecutorKind, GhdagExecutor, GhdagThinker, Thinker, executor, executor_kind, parse_executor, set_executor, set_thinker, thinker
+- `tasksmith.execution` — EngineFailed, EngineUnavailable, Executor, ExecutorKind, GhdagExecutor, GhdagThinker, QuotaSetupError, Thinker, executor, executor_kind, parse_executor, set_executor, set_thinker, thinker
 - `tasksmith.external` — BUILTIN_PROBES, Probe, ProbeResult, ProbeStatus, external_violations, format_check_at, in_window, new_external_body, next_window_start, parse_check_at, parse_check_params, resolve_probe
 - `tasksmith.gates` — AC_MAX_COUNT, AC_MIN_COUNT, check_design_doc, format_violations_comment
 - `tasksmith.human` — HumanChannel, RequestHumanResult, RequestReviewResult, RecordHumanReplyResult, build_human_request_text, request_human, build_review_request_text, request_review, post_review_digest, collect_human_reply_violations, record_human_reply, remind_waiting_humans, parse_judgment_choices
@@ -60,7 +60,7 @@
 - Base class: `tasksmith.TasksmithError` with class attribute `code` and instance attributes `message`, `hint`, `details`; every library error below subclasses it, and the CLI / MCP report its `code`.
 - Base store errors: `tasksmith.TaskStoreError` (`STORE_ERROR`), `TaskNotFoundError` (`NOT_FOUND`).
 - Asana: `AsanaError` → `AsanaConfigError` / `AsanaAPIError` (`status_code`, `body`) → `AsanaRateLimitError`.
-- Execution: `EngineFailed`, `EngineUnavailable` (retry later).
+- Execution: `EngineFailed`, `EngineUnavailable` (retry later), `QuotaSetupError` (`QUOTA_SETUP`).
 - Settings: `tasksmith.settings.InvalidSettingsError` (`INVALID_SETTINGS`, also a `ValueError`): `Settings(...)` got a value of the wrong shape (`details.field`, `details.value`).
 - CLI: exit `0` success, `1` operational failure, `2` usage / missing required flags (argparse).
 

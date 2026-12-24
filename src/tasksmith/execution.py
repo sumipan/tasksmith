@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -21,6 +22,7 @@ from ghdag.workflow import StepConfig
 from tasksmith.errors import TasksmithError
 
 _EXECUTOR_REF_RE = re.compile(r"^([a-z][a-z0-9_-]*):(\S+)$")
+_log = logging.getLogger(__name__)
 
 __all__ = [
     "EngineFailed",
@@ -29,6 +31,7 @@ __all__ = [
     "ExecutorKind",
     "GhdagExecutor",
     "GhdagThinker",
+    "QuotaSetupError",
     "Thinker",
     "executor",
     "executor_kind",
@@ -52,6 +55,12 @@ class EngineFailed(TasksmithError):
     """LLM job did not succeed or the result body is empty."""
 
     code = "ENGINE_FAILED"
+
+
+class QuotaSetupError(TasksmithError):
+    """ghdag quota gate cannot be imported or used."""
+
+    code = "QUOTA_SETUP"
 
 
 class Thinker(Protocol):
@@ -281,9 +290,25 @@ def _engine_available(engine: str, quota_state_path: Path | None) -> bool:
         return True
     try:
         from ghdag.quota import QuotaGate
-
+    except ImportError as exc:
+        raise QuotaSetupError(
+            "cannot import ghdag.quota.QuotaGate",
+            details={"name": "ghdag.quota.QuotaGate"},
+        ) from exc
+    if not callable(getattr(QuotaGate, "snapshot", None)):
+        raise QuotaSetupError(
+            "ghdag.quota.QuotaGate.snapshot is not available",
+            details={"name": "ghdag.quota.QuotaGate.snapshot"},
+        )
+    try:
         snap = QuotaGate(state_path=quota_state_path).snapshot()
-    except Exception:
+    except (OSError, ValueError) as exc:
+        _log.warning(
+            "failed to read quota state at %s for engine %s: %s",
+            quota_state_path,
+            engine,
+            exc,
+        )
         return True
     eng = snap.engines.get(engine)
     return eng is None or eng.status == "available"
