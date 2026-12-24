@@ -4,6 +4,7 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 
 ## Unreleased
 
+- CI and Release workflows declare top-level `permissions: contents: read`; only the `release` job keeps `contents: write`.
 - BREAKING: `ExecutorKind.relaxed_design_doc` is removed; passing `relaxed_design_doc` to `ExecutorKind(...)` raises `TypeError` naming the field. AI tasks of every executor kind now always get acceptance-criteria and deliverable-location design-doc checks. Migration: write tasks that pass the design-doc gates (acceptance criteria and deliverable location) instead of skipping them per kind.
 - BREAKING: `TASKSMITH_ROOT` is no longer read for the local store root. If it is set, the CLI raises a usage error (exit `2`), and `tasksmith.runtime.task_store()` / `human_channel()` raise `RuntimeError` when no override is installed. Migration: use `--root DIR` instead of `TASKSMITH_ROOT=DIR`, or call `tasksmith.runtime.set_task_store(LocalTaskStore(Path(DIR)))` in library code. New public function: `tasksmith.runtime.reject_root_env`.
 - `GhdagExecutor` accepts optional `permission=` (a `ghdag.core.capabilities.PERMISSIONS` name) for the `llm` step; default remains `dangerous_full_access`.
