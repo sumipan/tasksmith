@@ -6,11 +6,11 @@ from ``HumanChannel.ask`` to loop identifiers while humans respond.
 from __future__ import annotations
 
 import json
-import os
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from ghdag.io import atomic_write_text
 
 from tasksmith.errors import TasksmithError
 from tasksmith.intake import seen_lock
@@ -80,18 +80,7 @@ def _load_map() -> dict[str, Any]:
 def _atomic_write(data: dict[str, Any]) -> None:
     path = pending_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=".pending-", suffix=".json", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
-            f.write("\n")
-        os.replace(tmp_name, path)
-    except Exception:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
+    atomic_write_text(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
 
 
 def _entry_from_raw(raw: Any) -> PendingLoop | None:

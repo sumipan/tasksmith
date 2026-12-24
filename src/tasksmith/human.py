@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
-import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
+
+from ghdag.io import atomic_write_text
 
 from tasksmith.body import (
     build_controlled_notes,
@@ -717,17 +717,7 @@ def _digest_state_path() -> Path:
 
 def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(
-        mode="w",
-        encoding="utf-8",
-        dir=str(path.parent),
-        delete=False,
-        suffix=".tmp",
-    ) as tf:
-        json.dump(payload, tf, ensure_ascii=False, indent=2, sort_keys=True)
-        tf.write("\n")
-        tmp_name = tf.name
-    os.replace(tmp_name, path)
+    atomic_write_text(path, json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
 
 
 def _load_digest_state(path: Path) -> dict[str, Any]:

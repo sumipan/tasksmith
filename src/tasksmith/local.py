@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import contextlib
 import json
-import os
-import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
+
+from ghdag.io import atomic_write_text
 
 from tasksmith._filelock import file_lock
 from tasksmith.events import utc_now_iso
@@ -267,19 +266,7 @@ class LocalTaskStore:
         self._write_text_atomic(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
 
     def _write_text_atomic(self, path: Path, content: str) -> None:
-        fd, tmp = tempfile.mkstemp(dir=str(path.parent), suffix=".tmp")
-        try:
-            os.write(fd, content.encode("utf-8"))
-            os.fsync(fd)
-            os.close(fd)
-            fd = -1
-            os.replace(tmp, str(path))
-        except BaseException:
-            if fd >= 0:
-                os.close(fd)
-            with contextlib.suppress(OSError):
-                os.unlink(tmp)
-            raise
+        atomic_write_text(path, content)
 
     def _append_story_locked(self, task_gid: str, *, story_type: str, text: str) -> None:
         story = {
