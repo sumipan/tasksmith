@@ -401,6 +401,8 @@ Writes: no. Exit: `0`. Text line: `ready=… review=… waiting_human=… blocke
 
 Advance the pipeline (AI runs, human requests, external probes, section assign, adopt, rollup, review transitions).
 
+`READY` tasks that fail `check_design_doc` go to `REVIEW` with the violations as a comment; this includes `design_doc.judgment_in_objective` (an `### Open decisions` block inside the objective).
+
 | Flag | Default | Notes |
 |------|---------|-------|
 | `--project` | — | Project filter |
@@ -562,7 +564,6 @@ Keys in the **Control metadata** section that the core reads (from `src/tasksmit
 | `_review_requested` | Core | Review digest timestamp |
 | `_replan_count` | Core | Human replan generation |
 | `_section_unresolved` | Core | Section assignment failure marker |
-| `_andon_id` | Legacy | Old request id alias (read only) |
 
 ## Settings
 

@@ -105,6 +105,17 @@ def check_design_doc(
             )
         )
 
+    objective_heading_re = re.compile(
+        rf"^###[ \t]*{re.escape(language().headings['judgments'])}[ \t]*$", re.M
+    )
+    if objective_heading_re.search(sections.get("objective") or ""):
+        violations.append(
+            Violation(
+                rule_id="design_doc.judgment_in_objective",
+                message=texts["design_doc.judgment_in_objective.detail"],
+            )
+        )
+
     flow = parse_meta_field(sections, "flow")
     owner = parse_meta_field(sections, "owner")
     is_dag = flow == FLOW_DAG

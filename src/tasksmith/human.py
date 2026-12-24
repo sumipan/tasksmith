@@ -139,18 +139,6 @@ class RecordHumanReplyResult:
 _HUMAN_DECISIONS = ("approve", "done", "revise", "reject", "defer", "unclear", "fill", "replan")
 
 
-def _judgment_heading() -> str:
-    """Escaped heading text of the judgments section (from the language pack)."""
-    return re.escape(language().headings["judgments"])
-
-
-def _judgment_heading_re() -> re.Pattern[str]:
-    return re.compile(
-        rf"^#{{2,3}}[ \t]*{_judgment_heading()}[ \t]*$\n?(.*?)(?=^#{{2,3}}[ \t]|\Z)",
-        re.S | re.M,
-    )
-
-
 def _colon_class() -> str:
     return "".join(re.escape(c) for c in language().word_lists["colons"])
 
@@ -170,14 +158,11 @@ _DIGEST_STATE_NAME = "digest.json"
 
 
 def _meta_request_id(sections: dict[str, str] | None) -> str | None:
-    """Read _request_id, falling back to legacy _andon_id while WAITING_HUMAN tasks remain."""
+    """Read the _request_id control metadata."""
     if not sections:
         return None
     rid = parse_meta_field(sections, "_request_id")
-    if rid:
-        return str(rid)
-    legacy = parse_meta_field(sections, "_andon_id")
-    return str(legacy) if legacy else None
+    return str(rid) if rid else None
 
 
 
@@ -186,32 +171,13 @@ def _objective_text(sections: dict[str, str]) -> str:
 
 
 def _judgment_text(sections: dict[str, str]) -> str:
-    """The judgments section; if empty, the legacy block inside the objective."""
-    if "judgments" in sections:
-        direct = (sections.get("judgments") or "").strip()
-        if direct:
-            return direct
-    return _extract_judgment_block(_objective_text(sections))
+    """The stripped text of the judgments section."""
+    return (sections.get("judgments") or "").strip()
 
 
-def _extract_judgment_block(objective_text: str) -> str:
-    plain = objective_text or ""
-    m = _judgment_heading_re().search(plain)
-    if m:
-        return m.group(1).strip()
-    # fallback when there is no heading line
-    m2 = re.search(rf"###\s*{_judgment_heading()}\s*(.*)", plain, re.S)
-    if m2:
-        return m2.group(1).strip()
-    return ""
-
-
-def parse_judgment_choices(objective_or_judgment_text: str) -> list[str]:
+def parse_judgment_choices(judgment_text: str) -> list[str]:
     """Return the choice labels (A, B, ...) from the judgments text."""
-    block = _extract_judgment_block(objective_or_judgment_text)
-    if not block:
-        # for a standalone section the body itself has no heading
-        block = objective_or_judgment_text.strip()
+    block = judgment_text.strip()
     if not block:
         return []
     # drop "recommend: A" lines first, since a recommendation is not a choice, then collect the labels
@@ -236,9 +202,7 @@ def build_human_request_text(
     deliverables_text = sections.get("deliverables") or ""
     acceptance_text = sections.get("acceptance") or ""
     objective_plain = objective_text.strip()
-    obj_cut = re.split(rf"###\s*{_judgment_heading()}", objective_plain, maxsplit=1)[0].strip()
-    if not obj_cut:
-        obj_cut = _judgment_heading_re().sub("", objective_plain).strip() or objective_plain
+    obj_cut = objective_plain
     deliverables_plain = deliverables_text.strip()
     if deliverables_plain:
         obj_cut = f"{obj_cut}\n\n{deliverables_plain}".strip() if obj_cut else deliverables_plain
@@ -972,22 +936,6 @@ def _build_human_reply_prompt(*, message: str, sections: dict[str, str], choices
     )
 
 
-def _replace_judgment_with_choice(objective_text: str, choice: str | None, note: str | None) -> str:
-    """Replace the judgments block with the decision."""
-    plain = objective_text or ""
-    decision_text = language().messages["judgment_replace.decided"].format(choice=choice) if choice else language().messages["judgment_replace.decided_plain"]
-    if note:
-        decision_text += language().messages["common.note_suffix"].format(note=note)
-    replacement = f"### {language().headings['judgments']}\n{decision_text}"
-    if _judgment_heading_re().search(plain):
-        new_plain = _judgment_heading_re().sub(replacement, plain, count=1)
-    elif re.search(rf"###\s*{_judgment_heading()}", plain):
-        new_plain = re.sub(rf"###\s*{_judgment_heading()}[\s\S]*", replacement, plain, count=1)
-    else:
-        new_plain = plain
-    return new_plain
-
-
 def _append_draft(draft: str, addition: str) -> str:
     addition = (addition or "").strip()
     if not addition:
@@ -1065,6 +1013,20 @@ def record_human_reply(
     if pending_entry is None or pending_entry.loop_id != expected_loop:
         raise ValueError(f"ref does not match task {task_gid}")
 
+    if state == PipelineState.WAITING_HUMAN.value:
+        if parse_meta_field(sections, "_andon_id") and not parse_meta_field(sections, "_request_id"):
+            raise ValueError(
+                f"task {task_gid}: control metadata has _andon_id but no _request_id; "
+                "rename the key to _request_id"
+            )
+        if any(
+            v.rule_id == "design_doc.judgment_in_objective"
+            for v in check_design_doc(sections, body=body)
+        ):
+            raise ValueError(
+                f"task {task_gid}: {language().violations['design_doc.judgment_in_objective.detail']}"
+            )
+
     if dry_run:
         return RecordHumanReplyResult(
             task_gid=task_gid,
@@ -1075,7 +1037,7 @@ def record_human_reply(
             violations=[],
         )
 
-    choices = parse_judgment_choices(_judgment_text(sections) or _objective_text(sections))
+    choices = parse_judgment_choices(_judgment_text(sections))
     prompt = _build_human_reply_prompt(message=message, sections=sections, choices=choices)
 
     try:
@@ -1218,24 +1180,15 @@ def record_human_reply(
         secs = parse_sections(updated)
         assert secs is not None
         draft_cur = secs.get("draft") or ""
-        is_v2_local = "judgments" in secs
         if jchoice:
             # move judgments to draft, empty the section and let it pass the READY gate
             decision_line = language().messages["judgment_replace.decided"].format(choice=jchoice)
             if note:
                 decision_line += language().messages["common.note_suffix"].format(note=note)
             draft_cur = _append_draft(draft_cur, decision_line)
-            if is_v2_local:
-                secs["judgments"] = ""
-                secs["draft"] = draft_cur
-                updated = serialize_sections(secs)
-            else:
-                new_objective = _replace_judgment_with_choice(
-                    _objective_text(secs), jchoice, note
-                )
-                secs["objective"] = new_objective
-                secs["draft"] = draft_cur
-                updated = serialize_sections(secs)
+            secs["judgments"] = ""
+            secs["draft"] = draft_cur
+            updated = serialize_sections(secs)
         elif note:
             draft_cur = _append_draft(draft_cur, note)
             updated = replace_editable_sections(updated, draft=draft_cur)
@@ -1359,9 +1312,7 @@ def record_human_reply(
         )
 
     draft = sections.get("draft") or ""
-    objective_text = _objective_text(sections)
     updated_notes = body
-    is_v2 = "judgments" in sections
 
     if decision in ("approve", "done"):
         draft_add = language().messages["human_reply.decision_draft_line"].format(decision_label=choice or decision)
@@ -1369,13 +1320,8 @@ def record_human_reply(
             draft_add += f" / {note}"
         draft = _append_draft(draft, draft_add)
         secs = dict(sections)
-        if is_v2:
-            secs["judgments"] = ""
-            secs["draft"] = draft
-        else:
-            new_objective = _replace_judgment_with_choice(objective_text, choice, note)
-            secs["objective"] = new_objective
-            secs["draft"] = draft
+        secs["judgments"] = ""
+        secs["draft"] = draft
         updated_notes = serialize_sections(secs)
         task_store().update_task(task_gid, body=updated_notes)
         transition_task(
