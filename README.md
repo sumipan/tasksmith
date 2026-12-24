@@ -2,6 +2,7 @@
 
 tasksmith is a coordinator that moves work forward when humans and AI agents are nodes in the same task DAG. The task body in the fixed `tasksmith/v1` format is the source of truth. State transitions are deterministic (`tick` decides what runs next). AI nodes are handed off to an `Executor`. Human nodes go through a `HumanChannel` that asks and waits for a reply.
 
+To report a security vulnerability, see [SECURITY.md](SECURITY.md).
 ## Install
 
 ```bash
