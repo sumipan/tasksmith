@@ -28,10 +28,32 @@ def test_executor_kind_without_relaxed_flag():
     ExecutorKind(exists=lambda _: True, executor=object())
 @pytest.mark.parametrize("perm,e", ((None, "dangerous_full_access"), ("readonly_observe", "readonly_observe"), ("nope", None)))
 def test_ghdag_executor_permission(tmp_path, perm, e):
-    from ghdag.core.capabilities import PERMISSIONS; from ghdag.core.command import build_permission_flags; from tasksmith.execution import GhdagExecutor
+    from ghdag.llm import PERMISSIONS; from ghdag.core.command import build_permission_flags; from tasksmith.execution import GhdagExecutor
     q, kw = tmp_path / "q", dict(state_dir=tmp_path / "s", route=[("claude", "m")], finish_template="echo x"); q.mkdir(); kw["queue_dir"] = q
     if e is None:
         with pytest.raises(ValueError, match="nope"): GhdagExecutor(**kw, permission=perm)
         assert not (q / "exec.jsonl").exists(); return
     ex = GhdagExecutor(**kw, **({} if perm is None else {"permission": perm})); k = "idk"; ex.submit("t", "p", idempotency_key=k, meta_digest="d")
     assert " ".join(build_permission_flags("claude", PERMISSIONS[e])) in next(r for r in ex._queue.find_records_by_idempotency_key(k) if (r.get("annotations") or {}).get("step_name") == "llm")["command"]
+
+
+def test_enqueued_uuid_returns_uuid():
+    from tasksmith.execution import _enqueued_uuid
+    assert _enqueued_uuid(['{"uuid": "ABC-1"}']) == "abc-1"
+
+
+@pytest.mark.parametrize("lines", ([], ['{"x": 1}'], ["not json"]))
+def test_enqueued_uuid_rejects_reply_without_uuid(lines):
+    from tasksmith.execution import EngineFailed, _enqueued_uuid
+    with pytest.raises(EngineFailed):
+        _enqueued_uuid(lines)
+
+
+def test_ghdag_executor_unknown_permission_message(tmp_path):
+    from ghdag.llm import PERMISSIONS
+    from tasksmith.execution import GhdagExecutor
+    q = tmp_path / "q"
+    q.mkdir()
+    with pytest.raises(ValueError) as ei:
+        GhdagExecutor(queue_dir=q, state_dir=tmp_path / "s", route=[("claude", "m")], finish_template="echo x", permission="nope")
+    assert str(ei.value) == f"unknown permission 'nope'; allowed: {', '.join(sorted(PERMISSIONS))}"

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import re
 from collections.abc import Callable, Mapping, Sequence
@@ -10,7 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-from ghdag.core.capabilities import PERMISSIONS
+from ghdag.io.exec_jsonl import extract_uuid
+from ghdag.llm import PERMISSIONS
 from ghdag.pipeline import (
     AuditContext,
     InlineOrderBuilder,
@@ -56,6 +56,13 @@ class EngineFailed(TasksmithError):
     """LLM job did not succeed or the result body is empty."""
 
     code = "ENGINE_FAILED"
+
+
+def _enqueued_uuid(records_json: Sequence[str]) -> str:
+    uid = extract_uuid(records_json[0]) if records_json else None
+    if uid is None:
+        raise EngineFailed("enqueue reply has no uuid")
+    return uid
 
 
 class QuotaSetupError(TasksmithError):
@@ -278,8 +285,7 @@ class GhdagExecutor:
             metadata={"tasksmith_gid": task_id},
             order_builder=InlineOrderBuilder(),
         )
-        first = json.loads(records_json[0])
-        return str(first["uuid"])
+        return _enqueued_uuid(records_json)
 
     def failure(self, idempotency_key: str) -> str | None:
         records = self._queue.find_records_by_idempotency_key(idempotency_key)
@@ -398,8 +404,7 @@ class GhdagThinker:
             audit_context=AuditContext(source="tasksmith-thinker"),
             order_builder=InlineOrderBuilder(),
         )
-        first = json.loads(records_json[0])
-        uid = str(first["uuid"])
+        uid = _enqueued_uuid(records_json)
         done_dir = self._queue_dir / "done"
         try:
             result = wait_result(

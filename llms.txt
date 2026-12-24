@@ -18,7 +18,7 @@
 - `tasksmith.cli` — main
 - `tasksmith.events` — EVENT_KINDS, EventKind, EventSink, NullSink, TasksmithEvent, first_line, safe_emit, utc_now_iso
 - `tasksmith.execution` — EngineFailed, EngineUnavailable, Executor, ExecutorKind, GhdagExecutor, GhdagThinker, QuotaSetupError, Thinker, executor, executor_kind, parse_executor, set_executor, set_thinker, thinker
-- `GhdagExecutor` — `llm` step uses ghdag permission `dangerous_full_access` by default; pass `permission=` (a name from `ghdag.core.capabilities.PERMISSIONS`) to choose another.
+- `GhdagExecutor` — `llm` step uses ghdag permission `dangerous_full_access` by default; pass `permission=` (a name from `ghdag.llm.PERMISSIONS`) to choose another.
 - `tasksmith.external` — BUILTIN_PROBES, Probe, ProbeResult, ProbeStatus, external_violations, format_check_at, in_window, new_external_body, next_window_start, parse_check_at, parse_check_params, resolve_probe
 - `tasksmith.gates` — AC_MAX_COUNT, AC_MIN_COUNT, check_design_doc, format_violations_comment
 - `tasksmith.human` — HumanChannel, RequestHumanResult, RequestReviewResult, RecordHumanReplyResult, build_human_request_text, request_human, build_review_request_text, request_review, post_review_digest, collect_human_reply_violations, record_human_reply, remind_waiting_humans, parse_judgment_choices
