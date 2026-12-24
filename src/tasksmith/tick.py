@@ -868,7 +868,8 @@ def assign_sections(
             else:
                 # re-fetch so that human edits made after reconcile are not overwritten
                 task = task_store().get_task(node.task_gid)
-                notes = task.get("body") if isinstance(task.get("body"), str) else ""
+                body = task.get("body")
+                notes = body if isinstance(body, str) else ""
             outcome, section_id, write_body, move = _decide_section(
                 node, notes, config=config, decided=decided
             )
@@ -967,7 +968,8 @@ def _assign_sections_step(
         notes = _notes_for_assign(result, node)
         if not notes and not dry_run:
             task = task_store().get_task(a.task_gid)
-            notes = task.get("body") if isinstance(task.get("body"), str) else ""
+            body = task.get("body")
+            notes = body if isinstance(body, str) else ""
         if a.section_id and notes:
             body_by_gid[a.task_gid] = update_meta_field(notes, "section", a.section_id, create=True)
         elif a.outcome is SectionOutcome.UNRESOLVED and notes:
@@ -976,7 +978,8 @@ def _assign_sections_step(
             )
         elif not dry_run:
             task = task_store().get_task(a.task_gid)
-            notes = task.get("body") if isinstance(task.get("body"), str) else ""
+            body = task.get("body")
+            notes = body if isinstance(body, str) else ""
             if isinstance(notes, str) and notes:
                 body_by_gid[a.task_gid] = notes
 
@@ -2090,14 +2093,15 @@ def aggregate_metrics(
         if ts is None:
             continue
         day = ts.astimezone(timezone.utc).strftime("%Y-%m-%d")
-        counts = row.get("counts") if isinstance(row.get("counts"), dict) else {}
+        counts_raw = row.get("counts")
+        counts = counts_raw if isinstance(counts_raw, dict) else {}
         review = counts.get("review", 0)
         try:
             review_n = int(review)
         except (TypeError, ValueError):
             review_n = 0
-        prev = review_daily.get(day)
-        if prev is None or review_n > prev:
+        prev_review = review_daily.get(day)
+        if prev_review is None or review_n > prev_review:
             review_daily[day] = review_n
 
     created_total = 0

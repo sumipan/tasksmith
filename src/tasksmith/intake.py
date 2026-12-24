@@ -281,7 +281,8 @@ def _create_task_from_item(
         for k, v in validated.items()
         if k not in ("name", "parent", "objective", "tags", "owner")
     }
-    item_extra_tags = list(validated.get("tags") or [])
+    tags_raw = validated.get("tags")
+    item_extra_tags = list(tags_raw) if isinstance(tags_raw, list) else []
     body = build_controlled_notes(
         objective=str(objective),
         owner=owner,
@@ -536,7 +537,7 @@ def register_items(
             failed.append({"text": text, "error": "invalid source_id"})
             continue
 
-        if use_seen and sid is not None:
+        if use_seen and isinstance(sid, str):
             if resolved_seen is None:
                 resolved_seen = _resolve_seen_path(seen_path)
             _process_seen_item(

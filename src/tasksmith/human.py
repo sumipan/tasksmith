@@ -1463,7 +1463,7 @@ def record_human_reply(
         if isinstance(old_due_raw, str) and _DATE_RE.match(str(old_due_raw).strip())
         else None
     )
-    delta_days: int | None = None
+    delta_days = None
     if old_due is not None:
         delta_days = (date.fromisoformat(due_on) - date.fromisoformat(old_due)).days
 

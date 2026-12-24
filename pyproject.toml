@@ -17,7 +17,13 @@ dependencies = [
 dev = [
   "pytest>=7.0.0",
   "ruff>=0.4.0",
+  "mypy>=1.10",
 ]
+
+[tool.mypy]
+python_version = "3.14"
+files = ["src/tasksmith"]
+warn_unused_configs = true
 
 [tool.hatch.metadata]
 allow-direct-references = true

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from tasksmith.language import SECTION_IDS, language
@@ -94,7 +94,7 @@ def serialize_sections(sections: dict[str, str]) -> str:
     return "\n\n".join(parts) + "\n"
 
 
-def parse_meta_field(sections: dict[str, str], key: str) -> str | None:
+def parse_meta_field(sections: Mapping[str, str], key: str) -> str | None:
     """Read the value of a ``- key: value`` line in the control metadata."""
     for line in (sections.get("control") or "").splitlines():
         m = _META_LINE_RE.match(line.strip())

@@ -112,7 +112,8 @@ def sync_index_tags(
     current = api.get_task(
         task_gid, opt_fields="tags.name,tags.gid", client=client
     )
-    tags = current.get("tags") if isinstance(current.get("tags"), list) else []
+    raw_tags = current.get("tags")
+    tags = raw_tags if isinstance(raw_tags, list) else []
     current_index = [
         t
         for t in tags
@@ -162,7 +163,8 @@ def sync_user_tags(
     current = api.get_task(
         task_gid, opt_fields="tags.name,tags.gid", client=client
     )
-    tags = current.get("tags") if isinstance(current.get("tags"), list) else []
+    raw_tags = current.get("tags")
+    tags = raw_tags if isinstance(raw_tags, list) else []
     current_user = [
         t
         for t in tags

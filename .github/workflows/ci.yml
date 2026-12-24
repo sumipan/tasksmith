@@ -31,6 +31,9 @@ jobs:
       - name: Lint (ruff)
         run: ruff check src/
 
+      - name: Type check (mypy)
+        run: mypy
+
       - name: Test
         run: pytest || test $? -eq 5
 

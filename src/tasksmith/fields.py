@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import cast
 
 from tasksmith.body import (
     is_controlled_notes,
@@ -417,8 +418,10 @@ def _apply_section(body: str, key: str, value: object) -> str:
             raise ValueError("body is not controlled")
         sections[key] = ""
         return serialize_sections(sections)
-    if key in ("acceptance", "deliverables"):
-        return replace_editable_sections(body, **{key: value})
+    if key == "acceptance":
+        return replace_editable_sections(body, acceptance=cast("str | Sequence[str]", value))
+    if key == "deliverables":
+        return replace_editable_sections(body, deliverables=cast("str | Sequence[str]", value))
     sections = parse_sections(body)
     if sections is None:
         raise ValueError("body is not controlled")

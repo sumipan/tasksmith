@@ -10,6 +10,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
+from typing import NoReturn
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from tasksmith import ops
@@ -85,7 +86,7 @@ def _cli_usage(message: str, *, hint: str | None = None, command: str | None = N
 
 
 class _ArgParser(argparse.ArgumentParser):
-    def error(self, message: str) -> None:
+    def error(self, message: str) -> NoReturn:
         hint = command_help_hint()
         print(f"error[CLI_USAGE]: {message}", file=sys.stderr)
         print(f"  hint: {hint}", file=sys.stderr)
@@ -986,7 +987,7 @@ def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str,
             key, val = spec.split("=", 1)
             params[key] = val
         try:
-            result = ops.external_add(
+            ext_result = ops.external_add(
                 title=args.title,
                 check=args.external_check,
                 at=args.at_iso,
@@ -1005,22 +1006,22 @@ def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str,
             _cli_usage(str(exc), command="external add")
         if args.dry_run:
             if args.json:
-                print(json.dumps(result, ensure_ascii=False))
+                print(json.dumps(ext_result, ensure_ascii=False))
             else:
                 print(f"dry-run: would create external task {args.title}")
             return 0
         if args.json:
-            print(json.dumps(result, ensure_ascii=False))
+            print(json.dumps(ext_result, ensure_ascii=False))
         else:
-            print(result["gid"])
+            print(ext_result["gid"])
         return 0
 
     if command == "reconcile":
-        result = reconcile(args.project_gid)
+        rec_result = reconcile(args.project_gid)
         if args.json:
-            print(json.dumps(result_to_dict(result), ensure_ascii=False, indent=2))
+            print(json.dumps(result_to_dict(rec_result), ensure_ascii=False, indent=2))
         else:
-            print(_format_reconcile_text(result))
+            print(_format_reconcile_text(rec_result))
         return 0
 
     if command == "section":
@@ -1043,7 +1044,7 @@ def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str,
         sec_counts = section_counts(assignments)
         sec_counts["section_unresolved"] = len(rec.section_unresolved)
         if args.json:
-            section_payload = {
+            section_payload: dict[str, object] = {
                 "assignments": [asdict(a) for a in assignments],
                 "counts": sec_counts,
             }
@@ -1086,7 +1087,7 @@ def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str,
             max_external=args.max_external,
         )
         if args.json:
-            tick_payload = {
+            tick_payload: dict[str, object] = {
                 "status": tr.status,
                 "task_gid": tr.task_gid,
                 "name": tr.name,
@@ -1135,7 +1136,7 @@ def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str,
         return 0
 
     if command == "record-human-reply":
-        rr = record_human_reply(
+        reply_result = record_human_reply(
             args.task_gid,
             args.message,
             ref=args.ref,
@@ -1143,7 +1144,7 @@ def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str,
             dry_run=args.dry_run,
         )
         if args.json:
-            payload = asdict(rr)
+            payload = asdict(reply_result)
             if args.dry_run:
                 payload["dry_run"] = True
             print(json.dumps(payload, ensure_ascii=False, indent=2))
@@ -1153,29 +1154,29 @@ def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str,
                 f"wait {args.ref} of task {args.task_gid}"
             )
         else:
-            print(f"{rr.decision} -> {rr.transitioned_to}")
+            print(f"{reply_result.decision} -> {reply_result.transitioned_to}")
         return 0
 
     if command == "recover":
-        rec = recover(
+        recover_result = recover(
             args.task_gid,
             project_gid=args.project_gid,
             dry_run=args.dry_run,
         )
         if args.json:
             payload = {
-                "status": rec.status,
-                "task_gid": rec.task_gid,
-                "message": rec.message,
+                "status": recover_result.status,
+                "task_gid": recover_result.task_gid,
+                "message": recover_result.message,
             }
             if args.dry_run:
                 payload["dry_run"] = True
             print(json.dumps(payload, ensure_ascii=False, indent=2))
-        elif rec.status == "recovered":
-            print(rec.message)
+        elif recover_result.status == "recovered":
+            print(recover_result.message)
         else:
-            print(rec.message, file=sys.stderr)
-        return 0 if rec.status == "recovered" else 1
+            print(recover_result.message, file=sys.stderr)
+        return 0 if recover_result.status == "recovered" else 1
 
     if command == "mcp":
         from tasksmith.mcp import serve

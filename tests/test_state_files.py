@@ -44,5 +44,12 @@ def test_pending_digest_metrics(tmp_path, caplog) -> None:
             assert aggregate_metrics(bad, now=_NOW) == aggregate_metrics(good, now=_NOW)
             aggregate_metrics(good, now=_NOW)
         assert len(caplog.records) == 1 and str(bad) in caplog.records[0].message and "3" in caplog.records[0].message
+        non_dict = tmp_path / "counts.jsonl"
+        non_dict.write_text(
+            '{"kind":"tasksmith_tick","timestamp":"2026-06-14T12:00:00Z","status":"ok","counts":"x"}\n',
+            encoding="utf-8",
+        )
+        summary = aggregate_metrics(non_dict, now=_NOW)
+        assert summary["review_daily_max"].get("2026-06-14") == 0
     finally:
         set_settings(None)

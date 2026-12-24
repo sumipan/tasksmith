@@ -4,6 +4,7 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 
 ## Unreleased
 
+- CI runs mypy on `src/tasksmith`; `tasksmith.body.parse_meta_field` accepts any `Mapping[str, str]` for its sections argument.
 - BREAKING: corrupt or non-object `pending.json` now raises `tasksmith.pending.PendingStateError` (`PENDING_STATE`) instead of logging to stderr and treating the map as empty; the file is not overwritten until it is fixed.
 - Unreadable or malformed `digest.json` and skipped lines in `metrics.jsonl` now emit a single WARNING log each (loggers `tasksmith.human` and `tasksmith.tick`) with the path and counts or reason.
 - `request_channel_id is not set` errors no longer name a deployment config file; `list --executor` help and the MCP `tasksmith_list` `executor` description use `skill:demo` as the example.
