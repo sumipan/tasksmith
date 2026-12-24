@@ -602,7 +602,7 @@ CLI local mode sets `Settings.timezone` from `--timezone` (default `UTC` when `-
 
 ## Language packs
 
-The bundled pack is English (`tasksmith.language_en.EN`). Hosts provide other languages by building a `LanguagePack` and calling `tasksmith.language.set_language(pack)` (`None` resets to English). `set_language` calls `validate_pack` and raises `ValueError` with one line per problem when headings, messages, violations, word_lists keys, or format-string placeholders diverge from `language_en.EN`.
+The bundled pack is English (`tasksmith.language_en.EN`). Hosts provide other languages by building a `LanguagePack` and calling `tasksmith.language.set_language(pack)` (`None` resets to English). `set_language` calls `validate_pack` and raises `ValueError` with one line per problem when headings, messages, violations, word_lists keys, or format-string placeholders diverge from `language_en.EN`. When a pack lacks a renamed key but still has its old name, the diagnostic line names both keys.
 
 A pack controls section headings and the strings tasksmith writes in comments and violation messages.
 

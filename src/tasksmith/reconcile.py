@@ -337,7 +337,7 @@ def reconcile(
     ai_names = task_store().ai_actor_names()
     warnings: list[str] = []
     if not ai_names:
-        warnings.append(language().messages["reconcile.warning.secretary_token_missing"])
+        warnings.append(language().messages["reconcile.warning.ai_actor_unknown"])
 
     # The source of truth for dependencies is body depends_on: (the paid dependency API is not used)
     deps_map: dict[str, list[str]] = {}

@@ -123,7 +123,9 @@ _MESSAGES = {
     "reconcile.unsectioned_no_body": 'Body has no section: line',
     "reconcile.waiting_human": 'PipelineState=WAITING_HUMAN; OwnerType=HUMAN',
     "reconcile.waiting_since": ' / waiting since={since}',
-    "reconcile.warning.secretary_token_missing": 'secretary_token_missing: cannot detect drift',
+    "reconcile.warning.ai_actor_unknown": (
+        'ai_actor_unknown: the task store returned no AI actor name; cannot detect drift'
+    ),
     "recover.error_no_body": 'error: no body',
     "recover.error_not_blocked": 'error: state is not BLOCKED (current: {state})',
     "recover.error_not_fixed_format": 'error: not fixed format',
