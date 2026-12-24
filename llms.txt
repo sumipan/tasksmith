@@ -14,14 +14,14 @@
 ## Public API
 
 - `tasksmith` — LocalTaskStore, TaskNotFoundError, TaskStore, TaskStoreError, TasksmithError, __version__
-- `tasksmith.body` — EDITABLE_SECTIONS, FORMAT_MARKER, FORMAT_VERSION, build_controlled_notes, format_version, is_controlled_notes, new_controlled_notes, parse_meta_field, parse_sections, parse_start_on, parse_state, remove_meta_field, replace_editable_sections, section_items, serialize_sections, set_start_on, update_meta_field
+- `tasksmith.body` — FORMAT_MARKER, FORMAT_VERSION, build_controlled_notes, format_version, is_controlled_notes, new_controlled_notes, parse_meta_field, parse_sections, parse_start_on, remove_meta_field, replace_editable_sections, set_start_on, update_meta_field
 - `tasksmith.cli` — main
 - `tasksmith.events` — EVENT_KINDS, EventKind, EventSink, NullSink, TasksmithEvent, first_line, safe_emit, utc_now_iso
 - `tasksmith.execution` — EngineFailed, EngineUnavailable, Executor, ExecutorKind, GhdagExecutor, GhdagThinker, QuotaSetupError, Thinker, executor, executor_kind, parse_executor, set_executor, set_thinker, thinker
 - `GhdagExecutor` — `llm` step uses ghdag permission `dangerous_full_access` by default; pass `permission=` (a name from `ghdag.llm.PERMISSIONS`) to choose another.
-- `tasksmith.external` — BUILTIN_PROBES, Probe, ProbeResult, ProbeStatus, external_violations, format_check_at, in_window, new_external_body, next_window_start, parse_check_at, parse_check_params, resolve_probe
-- `tasksmith.gates` — AC_MAX_COUNT, AC_MIN_COUNT, check_design_doc, format_violations_comment
-- `tasksmith.human` — HumanChannel, RequestHumanResult, RequestReviewResult, RecordHumanReplyResult, build_human_request_text, request_human, build_review_request_text, request_review, post_review_digest, collect_human_reply_violations, record_human_reply, remind_waiting_humans, parse_judgment_choices
+- `tasksmith.external` — BUILTIN_PROBES, Probe, ProbeResult, ProbeStatus, new_external_body, parse_check_at, parse_check_params, resolve_probe
+- `tasksmith.gates` — check_design_doc
+- `tasksmith.human` — HumanChannel, RequestHumanResult, RecordHumanReplyResult, request_human, record_human_reply
 - `tasksmith.intake` — IntakeResult, mark_seen, parse_due_on, register_items, result_payload, seen_ids, unseen, seen_lock
 - `tasksmith.language` — LanguagePack, SECTION_IDS, language, language_installed, set_language
 - `tasksmith.language_en` — EN
@@ -31,8 +31,8 @@
 - `tasksmith.sections` — ALLOWED_KEYS, ALLOWED_TOP_LEVEL_KEYS, SectionDef, SectionsConfig, classify_section, evaluate_classification, sections_config_from_mapping
 - `tasksmith.settings` — InvalidSettingsError, Settings, local_today, local_tz, parse_hhmm, set_settings, settings, settings_installed
 - `tasksmith.tags` — TagGroup, parse_tags, set_tags, summarize
-- `tasksmith.tick` — AdoptResult, FinishNodeResult, FinishNodeStatus, RecoverResult, RecoverStatus, SectionAssignment, SectionOutcome, TickResult, TickStatus, adopt_completions, aggregate_metrics, assign_sections, finish_node, format_metrics_text, recover, tick
-- `tasksmith.transition` — RollupResult, finish_running_task, has_pipeline_status_line, parse_pipeline_status, pipeline_status_comment, plan_parent_due, rollup_parent_due, rollup_parent_of_task, transition_task, validate_subtask_row
+- `tasksmith.tick` — AdoptResult, FinishNodeResult, FinishNodeStatus, RecoverResult, RecoverStatus, SectionAssignment, SectionOutcome, TickResult, TickStatus, adopt_completions, aggregate_metrics, assign_sections, finish_node, recover, tick
+- `tasksmith.transition` — RollupResult, finish_running_task, pipeline_status_comment, rollup_parent_of_task, transition_task
 - `tasksmith.asana` — AsanaAPIError, AsanaClient, AsanaConfigError, AsanaError, AsanaRateLimitError, AsanaTaskStore
 - `tasksmith.file_channel` — FileChannel
 

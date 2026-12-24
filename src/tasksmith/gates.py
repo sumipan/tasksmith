@@ -19,8 +19,6 @@ from tasksmith.model import FLOW_DAG, OwnerType, Violation
 from tasksmith.settings import settings
 
 __all__ = [
-    "AC_MAX_COUNT",
-    "AC_MIN_COUNT",
     "check_design_doc",
     "format_violations_comment",
 ]

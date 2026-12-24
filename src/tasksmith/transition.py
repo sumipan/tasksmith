@@ -25,7 +25,6 @@ __all__ = [
     "has_pipeline_status_line",
     "parse_pipeline_status",
     "pipeline_status_comment",
-    "plan_parent_due",
     "rollup_parent_due",
     "rollup_parent_of_task",
     "transition_task",

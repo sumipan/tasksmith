@@ -9,7 +9,6 @@ from typing import Any
 from tasksmith.language import SECTION_IDS, language
 
 __all__ = [
-    "EDITABLE_SECTIONS",
     "FORMAT_MARKER",
     "FORMAT_VERSION",
     "build_controlled_notes",
