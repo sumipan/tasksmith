@@ -185,7 +185,7 @@ created=0 skipped=2 failed=0
 **External nodes** wait on an outside condition instead of an executor or a human reply. During `tick`, tasksmith probes nodes that are `flow: dag`, `state: READY`, and `owner: EXTERNAL` once `check_at` has passed.
 
 - **Built-in probes** (`external.BUILTIN_PROBES`): `time` marks the node `DONE` when due; the `check_params` key `text` becomes the announcement body. `file_exists` completes when `check_params.path` exists (`~` is expanded).
-- **Host probes**: `Settings(probes={"name": probe})` where `probe(task: dict, params: dict[str, str]) -> ProbeResult`. `ProbeResult.status` is `done` (complete), `continue` (poll again), or `speak` (announce `report`, then poll again). `ProbeResult.notify` (default `True`) controls whether tasksmith sends the report through the human channel. Names in `Settings.probes` override built-ins with the same name (`external.resolve_probe`).
+- **Host probes**: `Settings(probes={"name": probe})` where `probe(task: dict, params: dict[str, str]) -> ProbeResult`. `ProbeResult.status` is a `ProbeStatus` (strings `done`, `continue`, `speak` are accepted): `done` (complete), `continue` (poll again), or `speak` (announce `report`, then poll again); other values raise `ValueError` at construction. `ProbeResult.notify` (default `True`) controls whether tasksmith sends the report through the human channel. Names in `Settings.probes` override built-ins with the same name (`external.resolve_probe`).
 - **Control metadata** (`external.new_external_body`): `check`, `check_at` (`YYYY-MM-DDTHH:MM`; no offset uses `Settings.timezone`), `check_every` and `check_max` (both required positive integers in the body for design validation; `external add` defaults them to 60 and 5), `check_window` (`HH:MM-HH:MM`, midnight wrap allowed), optional `check_params` (JSON object of strings), optional `report_to`, optional `check_in_quiet` (`yes` to allow probes during `quiet_hours`), and `_checks` (attempt count, written by tasksmith). Invalid values or unknown `check` names are sent to `REVIEW` by the design gate on `tick` (`external.external_violations`; rule ids `design_doc.external_check_unknown` / `design_doc.external_meta_invalid`).
 - **Scheduling**: Outside `check_window`, `check_at` moves to the next window opening. During `Settings.quiet_hours`, probes are skipped unless `check_in_quiet: yes`. Each `tick` runs at most `--max-external` nodes (default 3). Non-`done` outcomes and probe errors count as one check; when `_checks` reaches `check_max`, the node becomes `BLOCKED`.
 - **Notifications**: With `report_to`, `HumanChannel.follow_up(report_to, text)`; otherwise `HumanChannel.announce(text)` (the bundled `FileChannel` appends to `.tasks/announcements.md`). Default completion text is `External task <name> completed`; exhaustion is `External task <name> exhausted after <n> checks` (`language_en`).
@@ -254,7 +254,7 @@ Task dicts from the store include `completed_at` (ISO 8601 UTC, or `None` when i
 | `HumanChannel` | `ask` returns an opaque ref; `follow_up` / `announce` / `link` behave as in `tasksmith.human.HumanChannel` |
 | `Executor` | Idempotent `used` / `submit` / `failure`; custom executors must arrange `finish_node` with standard result markers (`tasksmith.execution.Executor`) |
 | `Thinker` | `ask(prompt, *, weight, timeout) -> str` (core uses `weight="light"`, `timeout=600`) |
-| `Probe` | Callable returning `ProbeResult` (`status`, optional `report`, `notify`) |
+| `Probe` | Callable returning `ProbeResult` (`status` as `ProbeStatus`, optional `report`, `notify`) |
 | `ExecutorKind` | `exists`, `executor`, optional `relaxed_design_doc` registered in `Settings.executor_kinds` |
 | `EventSink` | Accept `TasksmithEvent` records (`tasksmith.events.EventSink`) |
 
@@ -608,15 +608,15 @@ Only the modules and names below are public. Names not listed here, and any modu
 | `tasksmith.cli` | `main` |
 | `tasksmith.events` | `EVENT_KINDS`, `EventKind`, `EventSink`, `NullSink`, `TasksmithEvent`, `first_line`, `safe_emit`, `utc_now_iso` |
 | `tasksmith.execution` | `EngineFailed`, `EngineUnavailable`, `Executor`, `ExecutorKind`, `GhdagExecutor`, `GhdagThinker`, `Thinker`, `executor`, `executor_kind`, `parse_executor`, `set_executor`, `set_thinker`, `thinker` |
-| `tasksmith.external` | `BUILTIN_PROBES`, `Probe`, `ProbeResult`, `external_violations`, `format_check_at`, `in_window`, `new_external_body`, `next_window_start`, `parse_check_at`, `parse_check_params`, `resolve_probe` |
+| `tasksmith.external` | `BUILTIN_PROBES`, `Probe`, `ProbeResult`, `ProbeStatus`, `external_violations`, `format_check_at`, `in_window`, `new_external_body`, `next_window_start`, `parse_check_at`, `parse_check_params`, `resolve_probe` |
 | `tasksmith.file_channel` | `FileChannel` |
 | `tasksmith.gates` | `AC_MAX_COUNT`, `AC_MIN_COUNT`, `check_design_doc`, `format_violations_comment` |
 | `tasksmith.human` | `HumanChannel`, `RequestHumanResult`, `RequestReviewResult`, `RecordHumanReplyResult`, `build_human_request_text`, `request_human`, `build_review_request_text`, `request_review`, `post_review_digest`, `collect_human_reply_violations`, `record_human_reply`, `remind_waiting_humans`, `parse_judgment_choices` |
 | `tasksmith.intake` | `IntakeResult`, `mark_seen`, `parse_due_on`, `register_items`, `result_payload`, `seen_ids`, `unseen`, `seen_lock` |
 | `tasksmith.language` | `LanguagePack`, `SECTION_IDS`, `language`, `language_installed`, `set_language`, `validate_pack` |
 | `tasksmith.language_en` | `EN` |
-| `tasksmith.model` | `FLOW_DAG`, `FLOW_PERSONAL`, `OwnerType`, `PipelineState`, `Violation` |
-| `tasksmith.reconcile` | `ReconcileNode`, `ReconcileResult`, `reconcile` |
+| `tasksmith.model` | `FLOW_DAG`, `FLOW_PERSONAL`, `FlowType`, `OwnerType`, `PipelineState`, `Violation` |
+| `tasksmith.reconcile` | `ReconcileCategory`, `ReconcileNode`, `ReconcileResult`, `reconcile` |
 | `tasksmith.runtime` | `human_channel`, `human_channel_installed`, `set_human_channel`, `set_task_store`, `task_store` |
 | `tasksmith.sections` | `SectionDef`, `SectionsConfig`, `classify_section`, `evaluate_classification`, `sections_config_from_mapping` |
 | `tasksmith.settings` | `Settings`, `local_today`, `set_settings`, `settings`, `settings_installed` |

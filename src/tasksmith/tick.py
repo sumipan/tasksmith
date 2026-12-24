@@ -32,6 +32,7 @@ from tasksmith.body import (
 from tasksmith.events import EventKind, EventSink, NullSink, TasksmithEvent, first_line, safe_emit, utc_now_iso
 from tasksmith.execution import Executor, ExecutorKind, executor_kind, parse_executor
 from tasksmith.external import (
+    ProbeStatus,
     format_check_at,
     in_window,
     next_window_start,
@@ -42,7 +43,7 @@ from tasksmith.external import (
 from tasksmith.gates import check_design_doc, format_violations_comment
 from tasksmith.intake import parse_due_on
 from tasksmith.language import language
-from tasksmith.model import OwnerType, PipelineState
+from tasksmith.model import FlowType, OwnerType, PipelineState
 from tasksmith.reconcile import (
     SECTION_UNRESOLVED_KEY,
     ReconcileNode,
@@ -260,7 +261,7 @@ def _block_failed_running_ai_nodes(
         if parse_meta_field(sections, "owner") != OwnerType.AI.value:
             continue
         flow = parse_meta_field(sections, "flow")
-        if flow != "dag":
+        if FlowType.parse(flow) is not FlowType.DAG:
             continue
         gid = str(task.get("gid") or "")
         if not gid:
@@ -508,7 +509,7 @@ def _run_external_probes(
     messages: list[str],
     counts: dict[str, int],
 ) -> None:
-    waiting = [n for n in result.waiting_external if n.flow_type == "dag"]
+    waiting = [n for n in result.waiting_external if n.flow_type is FlowType.DAG]
     gated: list[ReconcileNode] = []
     for node in waiting:
         if not _design_doc_gate(node, dry_run=dry_run, messages=messages):
@@ -594,10 +595,10 @@ def _run_external_probes(
             if probe is None:
                 raise RuntimeError("probe not found")
             probe_result = probe(task, params)
-            status = (probe_result.status or "").strip().lower()
+            status = ProbeStatus.parse(probe_result.status)
             report = (probe_result.report or "").strip()
 
-            if status == "done":
+            if status is ProbeStatus.DONE:
                 msg = report or texts["external.done"].format(name=node.name)
                 if probe_result.notify:
                     _notify_external(node.name, msg, report_to, messages)
@@ -609,8 +610,8 @@ def _run_external_probes(
                     detail=report or msg,
                 )
                 outcome = "done"
-            elif status in ("speak", "continue"):
-                if status == "speak" and report:
+            elif status in (ProbeStatus.SPEAK, ProbeStatus.CONTINUE):
+                if status is ProbeStatus.SPEAK and report:
                     _notify_external(node.name, report, report_to, messages)
                 checks += 1
                 body = update_meta_field(body, "_checks", str(checks), create=True)
@@ -634,9 +635,7 @@ def _run_external_probes(
                         body, "check_at", format_check_at(next_at), create=True
                     )
                     task_store().update_task(node.task_gid, body=body)
-                    outcome = status
-            else:
-                raise ValueError(f"unexpected probe status: {status!r}")
+                    outcome = status.value
         except Exception as exc:
             err_line = str(exc).splitlines()[0] if str(exc) else type(exc).__name__
             task_store().add_comment(
@@ -727,7 +726,7 @@ def adopt_completions(
             reopened.append(gid)
             continue
         target = (
-            PipelineState.REVIEW if node.flow_type == "dag" else PipelineState.READY
+            PipelineState.REVIEW if node.flow_type is FlowType.DAG else PipelineState.READY
         )
         try:
             task = task_store().get_task(gid)
@@ -1142,7 +1141,7 @@ def _tick_body(
     messages.extend(result.warnings)
 
     # count personal nodes (state sync only, not a reminder target)
-    personal_review = [n for n in result.review if n.flow_type != "dag"]
+    personal_review = [n for n in result.review if n.flow_type is not FlowType.DAG]
     if personal_review:
         counts["personal"] = len(personal_review)
 
@@ -1233,7 +1232,7 @@ def _tick_body(
     auto_ready_count = 0
     auto_ready_gids: set[str] = set()
     for node in review_remaining:
-        if node.flow_type != "dag":
+        if node.flow_type is not FlowType.DAG:
             continue
         if node.owner_type != OwnerType.AI.value:
             continue
@@ -1304,9 +1303,9 @@ def _tick_body(
             )
         )
 
-    human_ready = [n for n in gated_ready if n.owner_type == OwnerType.HUMAN.value and n.flow_type == "dag"]
+    human_ready = [n for n in gated_ready if n.owner_type == OwnerType.HUMAN.value and n.flow_type is FlowType.DAG]
     counts["human_ready"] = len(human_ready)
-    ai_ready = [n for n in gated_ready if n.owner_type == OwnerType.AI.value and n.flow_type == "dag"]
+    ai_ready = [n for n in gated_ready if n.owner_type == OwnerType.AI.value and n.flow_type is FlowType.DAG]
 
     human_result: RequestHumanResult | None = None
     waiting_count = len(result.waiting_human)

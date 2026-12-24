@@ -6,6 +6,7 @@ import re
 import time
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
+from enum import Enum
 from typing import Any
 
 from tasksmith.body import (
@@ -17,13 +18,14 @@ from tasksmith.body import (
     parse_start_on,
 )
 from tasksmith.language import language
-from tasksmith.model import OwnerType, PipelineState
+from tasksmith.model import FlowType, OwnerType, PipelineState
 from tasksmith.runtime import task_store
 from tasksmith.settings import local_today, settings
 from tasksmith.store import TaskNotFoundError, TaskStoreError
 from tasksmith.transition import parse_pipeline_status
 
 __all__ = [
+    "ReconcileCategory",
     "ReconcileNode",
     "ReconcileResult",
     "reconcile",
@@ -51,17 +53,34 @@ SECTION_UNRESOLVED_KEY = "_section_unresolved"
 _NOTES_CHANGE_RE = re.compile(r"changed the description|changed the name of this task", re.I)
 
 
+class ReconcileCategory(str, Enum):
+    READY = "ready"
+    REVIEW = "review"
+    WAITING_HUMAN = "waiting_human"
+    WAITING_EXTERNAL = "waiting_external"
+    BLOCKED = "blocked"
+    DRIFT = "drift"
+    OVERDUE = "overdue"
+    UNMANAGED = "unmanaged"
+    UNSECTIONED = "unsectioned"
+    SECTION_UNRESOLVED = "section_unresolved"
+    ADOPTABLE_COMPLETION = "adoptable_completion"
+    ADOPTABLE_REOPEN = "adoptable_reopen"
+    COMPLETABLE_PARENT = "completable_parent"
+    INVERTED_PERIOD = "inverted_period"
+
+
 @dataclass(frozen=True)
 class ReconcileNode:
     task_gid: str
     name: str
-    category: str  # ready | review | blocked | waiting_human | overdue | drift | unmanaged
+    category: ReconcileCategory
     reason: str
     due_on: str | None
     owner_type: str | None
     pipeline_state: str | None
     permalink_url: str | None
-    flow_type: str | None = None  # "dag" | "personal" | None (None treated as personal)
+    flow_type: FlowType | None = None
     # Parent gid when this is a subtask (used for unsectioned / section_unresolved)
     parent_gid: str | None = None
     # Parent: a non-default lane id in the store. Subtask: the parent body's section:, or else a non-default lane id of the parent
@@ -69,6 +88,10 @@ class ReconcileNode:
     # Body captured by reconcile (for tick's design_doc_gate; not emitted by result_to_dict)
     body: str | None = None
     location: str | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "category", ReconcileCategory(self.category))
+        object.__setattr__(self, "flow_type", FlowType.parse(self.flow_type))
 
 
 @dataclass(frozen=True)
@@ -285,7 +308,7 @@ def _find_completable_parents(rows: list[dict[str, Any]]) -> list[ReconcileNode]
             ReconcileNode(
                 task_gid=parent_gid,
                 name=str(row.get("name") or ""),
-                category="completable_parent",
+                category=ReconcileCategory.COMPLETABLE_PARENT,
                 reason=language().messages["reconcile.completable_parent"].format(count=len(subs)),
                 due_on=str(row["due_on"]) if row.get("due_on") else None,
                 owner_type=p_owner,
@@ -327,7 +350,7 @@ def reconcile(
 
     state_by_gid: dict[str, str | None] = {}
     owner_by_gid: dict[str, str | None] = {}
-    flow_by_gid: dict[str, str | None] = {}
+    flow_by_gid: dict[str, FlowType | None] = {}
     location_by_gid: dict[str, str | None] = {}
     controlled_by_gid: dict[str, bool] = {}
     for gid, task in by_gid.items():
@@ -339,7 +362,11 @@ def reconcile(
         owner_by_gid[gid] = owner
         if notes_s:
             secs_for_flow = parse_sections(notes_s)
-            flow_by_gid[gid] = parse_meta_field(secs_for_flow, "flow") if secs_for_flow else None
+            flow_by_gid[gid] = (
+                FlowType.parse(parse_meta_field(secs_for_flow, "flow"))
+                if secs_for_flow
+                else None
+            )
             location_by_gid[gid] = (
                 parse_meta_field(secs_for_flow, "location") if secs_for_flow else None
             )
@@ -382,7 +409,7 @@ def reconcile(
         controlled = controlled_by_gid.get(gid, False)
         notes_s = task.get("body") if isinstance(task.get("body"), str) else None
 
-        def node(category: str, reason: str) -> ReconcileNode:
+        def node(category: ReconcileCategory, reason: str) -> ReconcileNode:
             return ReconcileNode(
                 task_gid=gid,
                 name=name,
@@ -401,11 +428,11 @@ def reconcile(
         # 1. blocked
         if gid in cycle_nodes:
             categorized["blocked"].append(
-                node("blocked", language().messages["reconcile.dependency_cycle"].format(cycle=', '.join(cycle_list)))
+                node(ReconcileCategory.BLOCKED, language().messages["reconcile.dependency_cycle"].format(cycle=', '.join(cycle_list)))
             )
             continue
         if state == PipelineState.BLOCKED.value:
-            categorized["blocked"].append(node("blocked", "PipelineState=BLOCKED"))
+            categorized["blocked"].append(node(ReconcileCategory.BLOCKED, "PipelineState=BLOCKED"))
             continue
         dep_block_reason = None
         for dep_gid in deps_map.get(gid, []):
@@ -413,7 +440,7 @@ def reconcile(
                 dep_block_reason = language().messages["reconcile.dependency_pending"].format(dep_gid=dep_gid)
                 break
         if dep_block_reason:
-            categorized["blocked"].append(node("blocked", dep_block_reason))
+            categorized["blocked"].append(node(ReconcileCategory.BLOCKED, dep_block_reason))
             continue
 
         # Unmanaged (state:/owner: missing or not in the fixed format) comes before drift / ready
@@ -424,18 +451,18 @@ def reconcile(
                 reason = language().messages["reconcile.unmanaged.not_fixed_format"]
             else:
                 reason = language().messages["reconcile.unmanaged.unset"]
-            categorized["unmanaged"].append(node("unmanaged", reason))
+            categorized["unmanaged"].append(node(ReconcileCategory.UNMANAGED, reason))
             # Even if unmanaged, an overdue task also goes into overdue (duplicates allowed)
             if due_s and due_s < today and not task.get("completed"):
                 categorized["overdue"].append(
-                    node("overdue", language().messages["reconcile.overdue_unmanaged"].format(due_s=due_s))
+                    node(ReconcileCategory.OVERDUE, language().messages["reconcile.overdue_unmanaged"].format(due_s=due_s))
                 )
             continue
 
         # state: DONE but not completed in the store -> adoption candidate for the revert to incomplete (do not drop into overdue)
         if state == PipelineState.DONE.value and not task.get("completed"):
             categorized["adoptable_reopens"].append(
-                node("adoptable_reopen", "completed=false / state=DONE")
+                node(ReconcileCategory.ADOPTABLE_REOPEN, "completed=false / state=DONE")
             )
             continue
 
@@ -447,7 +474,7 @@ def reconcile(
         ):
             categorized["ready"].append(
                 node(
-                    "ready",
+                    ReconcileCategory.READY,
                     language().messages["reconcile.ready"].format(owner=owner),
                 )
             )
@@ -459,7 +486,7 @@ def reconcile(
         ):
             categorized["waiting_external"].append(
                 node(
-                    "waiting_external",
+                    ReconcileCategory.WAITING_EXTERNAL,
                     language().messages["reconcile.waiting_external"],
                 )
             )
@@ -472,7 +499,7 @@ def reconcile(
         ):
             categorized["review"].append(
                 node(
-                    "review",
+                    ReconcileCategory.REVIEW,
                     language().messages["reconcile.review"].format(owner=owner),
                 )
             )
@@ -488,12 +515,12 @@ def reconcile(
             reason = language().messages["reconcile.waiting_human"]
             if since:
                 reason += language().messages["reconcile.waiting_since"].format(since=since)
-            categorized["waiting_human"].append(node("waiting_human", reason))
+            categorized["waiting_human"].append(node(ReconcileCategory.WAITING_HUMAN, reason))
             continue
 
         # 4. overdue
         if due_s and due_s < today and not task.get("completed"):
-            categorized["overdue"].append(node("overdue", language().messages["reconcile.overdue"].format(due_s=due_s)))
+            categorized["overdue"].append(node(ReconcileCategory.OVERDUE, language().messages["reconcile.overdue"].format(due_s=due_s)))
             continue
 
         # 5. drift (only managed nodes get their body changes checked via stories; skipped when the secretary name cannot be resolved)
@@ -501,7 +528,7 @@ def reconcile(
             stories = task_store().get_task_stories(gid)
             drift_reason = _detect_notes_drift(stories, ai_names=ai_names)
             if drift_reason:
-                categorized["drift"].append(node("drift", drift_reason))
+                categorized["drift"].append(node(ReconcileCategory.DRIFT, drift_reason))
                 continue
 
         # Anything else (e.g. RUNNING and within due date, no drift) is out of classification = skipped
@@ -521,13 +548,13 @@ def reconcile(
         ):
             continue
         secs_c = parse_sections(notes_s)
-        flow_c = parse_meta_field(secs_c, "flow") if secs_c else None
+        flow_c = FlowType.parse(parse_meta_field(secs_c, "flow")) if secs_c else None
         if state in _ADOPTABLE_COMPLETION_STATES:
-            category = "adoptable_completion"
+            category = ReconcileCategory.ADOPTABLE_COMPLETION
             bucket = "adoptable_completions"
             reason = f"completed=true / state={state}"
         else:
-            category = "drift"
+            category = ReconcileCategory.DRIFT
             bucket = "drift"
             reason = f"state_completed_mismatch: completed=true / state={state}"
         categorized[bucket].append(
@@ -623,7 +650,7 @@ def reconcile(
             permalink = task.get("permalink_url")
             bucket = "section_unresolved" if unresolved else "unsectioned"
             categorized[bucket].append(ReconcileNode(
-                task_gid=gid, name=str(task.get("name") or ""), category=bucket,
+                task_gid=gid, name=str(task.get("name") or ""), category=ReconcileCategory(bucket),
                 reason=reason,
                 due_on=str(due_on_v) if due_on_v else None,
                 owner_type=owner_by_gid.get(gid), pipeline_state=state_by_gid.get(gid),
@@ -651,7 +678,7 @@ def reconcile(
             ReconcileNode(
                 task_gid=gid,
                 name=name,
-                category="inverted_period",
+                category=ReconcileCategory.INVERTED_PERIOD,
                 reason=f"start_on={start_on} > due_on={due_s}",
                 due_on=due_s,
                 owner_type=owner_by_gid.get(gid),

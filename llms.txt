@@ -18,14 +18,14 @@
 - `tasksmith.cli` — main
 - `tasksmith.events` — EVENT_KINDS, EventKind, EventSink, NullSink, TasksmithEvent, first_line, safe_emit, utc_now_iso
 - `tasksmith.execution` — EngineFailed, EngineUnavailable, Executor, ExecutorKind, GhdagExecutor, GhdagThinker, Thinker, executor, executor_kind, parse_executor, set_executor, set_thinker, thinker
-- `tasksmith.external` — BUILTIN_PROBES, Probe, ProbeResult, external_violations, format_check_at, in_window, new_external_body, next_window_start, parse_check_at, parse_check_params, resolve_probe
+- `tasksmith.external` — BUILTIN_PROBES, Probe, ProbeResult, ProbeStatus, external_violations, format_check_at, in_window, new_external_body, next_window_start, parse_check_at, parse_check_params, resolve_probe
 - `tasksmith.gates` — AC_MAX_COUNT, AC_MIN_COUNT, check_design_doc, format_violations_comment
 - `tasksmith.human` — HumanChannel, RequestHumanResult, RequestReviewResult, RecordHumanReplyResult, build_human_request_text, request_human, build_review_request_text, request_review, post_review_digest, collect_human_reply_violations, record_human_reply, remind_waiting_humans, parse_judgment_choices
 - `tasksmith.intake` — IntakeResult, mark_seen, parse_due_on, register_items, result_payload, seen_ids, unseen, seen_lock
 - `tasksmith.language` — LanguagePack, SECTION_IDS, language, language_installed, set_language
 - `tasksmith.language_en` — EN
-- `tasksmith.model` — FLOW_DAG, FLOW_PERSONAL, OwnerType, PipelineState, Violation
-- `tasksmith.reconcile` — ReconcileNode, ReconcileResult, reconcile
+- `tasksmith.model` — FLOW_DAG, FLOW_PERSONAL, FlowType, OwnerType, PipelineState, Violation
+- `tasksmith.reconcile` — ReconcileCategory, ReconcileNode, ReconcileResult, reconcile
 - `tasksmith.runtime` — human_channel, human_channel_installed, set_human_channel, set_task_store, task_store
 - `tasksmith.sections` — SectionDef, SectionsConfig, classify_section, evaluate_classification, sections_config_from_mapping
 - `tasksmith.settings` — Settings, local_today, set_settings, settings, settings_installed

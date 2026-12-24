@@ -8,10 +8,24 @@ from enum import Enum
 __all__ = [
     "FLOW_DAG",
     "FLOW_PERSONAL",
+    "FlowType",
     "OwnerType",
     "PipelineState",
     "Violation",
 ]
+
+
+class FlowType(str, Enum):
+    DAG = "dag"
+    PERSONAL = "personal"
+
+    @classmethod
+    def parse(cls, raw: str | None) -> FlowType | None:
+        if raw is None:
+            return None
+        if raw == cls.DAG.value:
+            return cls.DAG
+        return cls.PERSONAL
 
 
 class OwnerType(str, Enum):

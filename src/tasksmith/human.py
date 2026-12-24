@@ -29,7 +29,7 @@ from tasksmith.events import EventSink, first_line, utc_now_iso
 from tasksmith.execution import thinker
 from tasksmith.gates import check_design_doc, format_violations_comment
 from tasksmith.language import language
-from tasksmith.model import OwnerType, PipelineState
+from tasksmith.model import FlowType, OwnerType, PipelineState
 from tasksmith.reconcile import (
     ReconcileNode,
     body_depends_on,
@@ -692,7 +692,7 @@ def request_review_batch(
     st = settings()
     quiet_hours = list(st.quiet_hours) if st.quiet_hours else None
     dag_nodes = [
-        n for n in review_nodes if n.flow_type == "dag" and n.task_gid not in skip_gids
+        n for n in review_nodes if n.flow_type is FlowType.DAG and n.task_gid not in skip_gids
     ]
     day = _cap_day_from_now(now_dt, quiet_hours)
     daily_cap = int(st.review_daily_cap)
@@ -807,7 +807,7 @@ def post_review_digest(
     now_dt = now or datetime.now(tz())
     today = _jst_today(now_dt)
     # personal tasks are excluded from the REVIEW digest (inverted periods are not narrowed by flow)
-    dag_review = [n for n in review if n.flow_type == "dag"]
+    dag_review = [n for n in review if n.flow_type is FlowType.DAG]
     inverted = list(inverted_periods or [])
     if not dag_review and not overdue and not inverted:
         return messages

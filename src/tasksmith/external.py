@@ -7,6 +7,7 @@ import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from enum import Enum
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -19,6 +20,7 @@ __all__ = [
     "BUILTIN_PROBES",
     "Probe",
     "ProbeResult",
+    "ProbeStatus",
     "external_violations",
     "format_check_at",
     "in_window",
@@ -35,13 +37,36 @@ _CHECK_AT_RE = re.compile(
 _WINDOW_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]):([0-5]\d)$")
 
 
+class ProbeStatus(str, Enum):
+    DONE = "done"
+    CONTINUE = "continue"
+    SPEAK = "speak"
+
+    @classmethod
+    def parse(cls, value: object) -> ProbeStatus:
+        if isinstance(value, cls):
+            return value
+        if isinstance(value, str):
+            normalized = value.strip().lower()
+            try:
+                return cls(normalized)
+            except ValueError:
+                pass
+        raise ValueError(
+            f"ProbeResult.status must be one of done, continue, speak; got {value!r}"
+        )
+
+
 @dataclass(frozen=True)
 class ProbeResult:
     """Outcome of an external-owner probe invocation."""
 
-    status: str  # done | continue | speak
+    status: ProbeStatus
     report: str = ""
     notify: bool = True
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "status", ProbeStatus.parse(self.status))
 
 
 Probe = Callable[[dict[str, Any], dict[str, str]], ProbeResult]
@@ -119,14 +144,14 @@ def next_window_start(now: datetime, window: str) -> datetime:
 
 
 def _time_probe(_task: dict[str, Any], params: dict[str, str]) -> ProbeResult:
-    return ProbeResult(status="done", report=params.get("text", ""))
+    return ProbeResult(status=ProbeStatus.DONE, report=params.get("text", ""))
 
 
 def _file_exists_probe(_task: dict[str, Any], params: dict[str, str]) -> ProbeResult:
     path = Path(params["path"]).expanduser()
     if path.exists():
-        return ProbeResult(status="done")
-    return ProbeResult(status="continue")
+        return ProbeResult(status=ProbeStatus.DONE)
+    return ProbeResult(status=ProbeStatus.CONTINUE)
 
 
 BUILTIN_PROBES: Mapping[str, Probe] = {
