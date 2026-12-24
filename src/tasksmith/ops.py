@@ -6,16 +6,15 @@ import re
 import uuid
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime, timedelta
-from zoneinfo import ZoneInfo
 
-from tasksmith.body import is_controlled_notes, parse_meta_field, parse_sections
+from tasksmith.body import is_controlled_notes, parse_meta_field, parse_sections, parse_state
 from tasksmith.errors import TasksmithError
 from tasksmith.external import external_violations, new_external_body, parse_check_at
 from tasksmith.fields import apply, read, validate
 from tasksmith.gates import check_design_doc, format_violations_comment
 from tasksmith.model import PipelineState
 from tasksmith.runtime import task_store
-from tasksmith.settings import local_today, settings
+from tasksmith.settings import local_today, local_tz
 from tasksmith.store import TaskStore
 from tasksmith.tags import parse_tags, set_tags
 from tasksmith.transition import has_pipeline_status_line, transition_task
@@ -68,11 +67,7 @@ def _flatten_tasks(rows: list[dict]) -> list[dict]:
 
 
 def task_state(task: dict) -> str | None:
-    body = task.get("body") or ""
-    sections = parse_sections(body)
-    if sections is None:
-        return None
-    return parse_meta_field(sections, "state")
+    return parse_state(task.get("body"))
 
 
 def _days_overdue(due_on: str | None, today: date) -> int | None:
@@ -438,8 +433,7 @@ def external_add(
         raise ExternalInputError("--in must be non-negative")
     if check_max < 1:
         raise ExternalInputError("check_max must be at least 1")
-    st = settings()
-    tz = ZoneInfo(st.timezone)
+    tz = local_tz()
     if in_minutes is not None:
         check_at = datetime.now(tz) + timedelta(minutes=in_minutes)
     else:

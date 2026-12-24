@@ -8,17 +8,13 @@ import os
 import tempfile
 import time
 from contextlib import contextmanager
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
+from tasksmith.events import utc_now_iso
 from tasksmith.store import TaskNotFoundError, TaskStoreError
 
 __all__ = ["LocalTaskStore"]
-
-
-def _utcnow() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _raw_body(raw: dict) -> str:
@@ -150,12 +146,12 @@ class LocalTaskStore:
             if completed is not None:
                 if completed:
                     if not raw.get("completed"):
-                        raw["completed_at"] = _utcnow()
+                        raw["completed_at"] = utc_now_iso()
                     raw["completed"] = True
                 else:
                     raw["completed"] = False
                     raw["completed_at"] = None
-            raw["modified_at"] = _utcnow()
+            raw["modified_at"] = utc_now_iso()
             self._write_raw_task(task_gid, raw)
             if description_changed:
                 self._append_story_locked(
@@ -181,7 +177,7 @@ class LocalTaskStore:
     ) -> str:
         with self._locked():
             task_gid = self._allocate_id_locked()
-            now = _utcnow()
+            now = utc_now_iso()
             record = {
                 "gid": task_gid,
                 "name": name,
@@ -279,7 +275,7 @@ class LocalTaskStore:
             "gid": self._allocate_id_locked(),
             "type": story_type,
             "text": text,
-            "created_at": _utcnow(),
+            "created_at": utc_now_iso(),
             "created_by": {"name": self._actor_name},
         }
         path = self._stories_path(task_gid)

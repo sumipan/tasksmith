@@ -20,6 +20,7 @@ __all__ = [
     "InvalidSettingsError",
     "Settings",
     "local_today",
+    "local_tz",
     "parse_hhmm",
     "set_settings",
     "settings",
@@ -140,5 +141,9 @@ def settings_installed() -> bool:
     return _settings is not None
 
 
+def local_tz() -> ZoneInfo:
+    return ZoneInfo(settings().timezone)
+
+
 def local_today() -> date:
-    return datetime.now(ZoneInfo(settings().timezone)).date()
+    return datetime.now(local_tz()).date()

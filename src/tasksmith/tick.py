@@ -15,7 +15,6 @@ from datetime import date, datetime, timedelta, timezone
 from enum import Enum
 from pathlib import Path
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from ghdag.core.vocabulary import QUEUE_FILE_RE
 from ghdag.pipeline import read_result
@@ -56,6 +55,7 @@ from tasksmith.reconcile import (
     resolve_project_gid,
 )
 from tasksmith.runtime import task_store
+from tasksmith.settings import local_tz as tz
 from tasksmith.settings import parse_hhmm, settings
 from tasksmith.transition import finish_running_task, parse_pipeline_status, transition_task
 
@@ -116,10 +116,6 @@ def append_metrics(record: dict[str, Any], *, metrics_path: Path | None = None) 
             fh.write(json.dumps(record, ensure_ascii=False) + "\n")
     except Exception:
         _log.exception("tasksmith metrics write failed path=%s", path)
-
-
-def _utc_now_iso() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _snapshot_control_meta(sections: dict[str, str]) -> dict[str, str | None]:
@@ -344,10 +340,6 @@ def _reconcile_counts(result: ReconcileResult) -> dict[str, int]:
         "adoptable_reopens": len(result.adoptable_reopens),
         "inverted_periods": len(getattr(result, "inverted_periods", None) or []),
     }
-
-
-def tz() -> ZoneInfo:
-    return ZoneInfo(settings().timezone)
 
 
 def _is_quiet_hours(now: datetime, quiet_hours: list[str]) -> bool:
@@ -1045,7 +1037,7 @@ def tick(
         append_metrics(
             {
                 "kind": "tasksmith_tick",
-                "timestamp": _utc_now_iso(),
+                "timestamp": utc_now_iso(),
                 "status": result.status,
                 "task_gid": result.task_gid,
                 "elapsed_seconds": max(0.0, time.monotonic() - started),
@@ -1082,7 +1074,7 @@ def tick(
             append_metrics(
                 {
                     "kind": "tasksmith_tick",
-                    "timestamp": _utc_now_iso(),
+                    "timestamp": utc_now_iso(),
                     "status": "error",
                     "task_gid": None,
                     "elapsed_seconds": max(0.0, time.monotonic() - started),

@@ -19,6 +19,7 @@ __all__ = [
     "parse_meta_field",
     "parse_sections",
     "parse_start_on",
+    "parse_state",
     "remove_meta_field",
     "replace_editable_sections",
     "section_items",
@@ -287,6 +288,16 @@ def parse_start_on(body: str | None) -> str | None:
     if value is None or not _START_ON_RE.match(value):
         return None
     return value
+
+
+def parse_state(body: str | None) -> str | None:
+    """Read ``state:`` of the control metadata; ``None`` for an empty body or one without sections."""
+    if not body:
+        return None
+    sections = parse_sections(body)
+    if sections is None:
+        return None
+    return parse_meta_field(sections, "state")
 
 
 def set_start_on(body: str, start_on: str | None) -> str:

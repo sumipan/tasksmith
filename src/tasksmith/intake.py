@@ -10,11 +10,12 @@ import time
 from collections.abc import Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Iterator
 
 from tasksmith.body import build_controlled_notes
+from tasksmith.events import utc_now_iso
 from tasksmith.fields import FIELDS, apply, validate
 from tasksmith.model import FLOW_DAG, FLOW_PERSONAL, OwnerType, PipelineState
 from tasksmith.settings import settings
@@ -75,10 +76,6 @@ class IntakeResult:
     skipped: list[dict]
     failed: list[dict]
     _duplicate_gids: dict[str, str] = field(default_factory=dict, repr=False, compare=False)
-
-
-def _utc_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 def _resolve_seen_path(path: Path | None) -> Path:
@@ -171,7 +168,7 @@ def _append_record(seen_path: Path, *, source_id: str, outcome: str, task_gid: s
         "source_id": source_id,
         "outcome": outcome,
         "task_gid": task_gid,
-        "at": _utc_iso(),
+        "at": utc_now_iso(),
     }
     seen_path.parent.mkdir(parents=True, exist_ok=True)
     with seen_path.open("a", encoding="utf-8") as handle:

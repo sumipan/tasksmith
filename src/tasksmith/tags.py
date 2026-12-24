@@ -9,6 +9,7 @@ from tasksmith.body import (
     is_controlled_notes,
     parse_meta_field,
     parse_sections,
+    parse_state,
     remove_meta_field,
     update_meta_field,
 )
@@ -67,13 +68,6 @@ def set_tags(body: str, tags: Sequence[str]) -> str:
     return update_meta_field(body, "tags", joined, create=True)
 
 
-def _task_state(body: str) -> str | None:
-    sections = parse_sections(body)
-    if sections is None:
-        return None
-    return parse_meta_field(sections, "state")
-
-
 @dataclass
 class TagGroup:
     tag: str
@@ -114,7 +108,7 @@ def summarize(tasks: list[dict]) -> list[TagGroup]:
             entry = {
                 "gid": row["gid"],
                 "name": row.get("name", ""),
-                "state": _task_state(body),
+                "state": parse_state(body),
                 "due_on": row.get("due_on"),
                 "owner": owner,
             }

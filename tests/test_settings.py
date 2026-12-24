@@ -1,8 +1,9 @@
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 
-from tasksmith.settings import InvalidSettingsError, Settings
+from tasksmith.settings import InvalidSettingsError, Settings, local_tz, parse_hhmm, set_settings
 
 
 def _build(**kwargs: object) -> Settings:
@@ -25,3 +26,23 @@ def test_valid_non_default_values_kept() -> None:
               "remind_after_hours": 1, "remind_max_count": 0, "review_daily_cap": 0}
     s = _build(**values)
     assert {k: getattr(s, k) for k in values} == values
+
+
+@pytest.mark.parametrize(("value", "expected"), [("00:00", (0, 0)), (" 23:59 ", (23, 59)), ("07:05", (7, 5))])
+def test_parse_hhmm_valid(value: str, expected: tuple[int, int]) -> None:
+    assert parse_hhmm(value) == expected
+
+
+@pytest.mark.parametrize("value", ["7:05", "7:5x", "25:99", "24:00", "07:60", "0700", ""])
+def test_parse_hhmm_invalid(value: str) -> None:
+    with pytest.raises(ValueError):
+        parse_hhmm(value)
+
+
+@pytest.mark.parametrize("zone", ["Asia/Tokyo", "UTC"])
+def test_local_tz_follows_settings(zone: str) -> None:
+    set_settings(_build(timezone=zone))
+    try:
+        assert local_tz() == ZoneInfo(zone)
+    finally:
+        set_settings(None)

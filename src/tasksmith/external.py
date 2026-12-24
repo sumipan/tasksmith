@@ -10,11 +10,10 @@ from datetime import datetime, timedelta
 from enum import Enum
 from pathlib import Path
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from tasksmith.body import build_controlled_notes, parse_meta_field, update_meta_field
 from tasksmith.model import OwnerType, PipelineState, Violation
-from tasksmith.settings import settings
+from tasksmith.settings import local_tz, parse_hhmm, settings
 
 __all__ = [
     "BUILTIN_PROBES",
@@ -34,7 +33,6 @@ __all__ = [
 _CHECK_AT_RE = re.compile(
     r"^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})(?:\:(\d{2}))?(?:Z|[+-]\d{2}:\d{2})?$"
 )
-_WINDOW_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]):([0-5]\d)$")
 
 
 class ProbeStatus(str, Enum):
@@ -73,13 +71,14 @@ Probe = Callable[[dict[str, Any], dict[str, str]], ProbeResult]
 """Callable that inspects a task dict and control meta; must return ``ProbeResult``."""
 
 
-def _tz() -> ZoneInfo:
-    return ZoneInfo(settings().timezone)
-
-
-def _parse_hhmm(pair: str) -> tuple[int, int]:
-    h, m = pair.split(":", 1)
-    return int(h), int(m)
+def _parse_window(window: str) -> tuple[tuple[int, int], tuple[int, int]]:
+    halves = window.strip().split("-")
+    try:
+        if len(halves) != 2 or any(h != h.strip() for h in halves):
+            raise ValueError(f"Not in HH:MM-HH:MM format: {window!r}")
+        return parse_hhmm(halves[0]), parse_hhmm(halves[1])
+    except ValueError as exc:
+        raise ValueError(f"invalid check_window: {window!r}") from exc
 
 
 def parse_check_at(value: str) -> datetime:
@@ -93,7 +92,7 @@ def parse_check_at(value: str) -> datetime:
         if "T" in raw and ("+" in raw[10:] or "-" in raw[10:]):
             dt = datetime.fromisoformat(raw)
             if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=_tz())
+                dt = dt.replace(tzinfo=local_tz())
             return dt
     except ValueError:
         pass
@@ -102,11 +101,11 @@ def parse_check_at(value: str) -> datetime:
         raise ValueError(f"invalid check_at: {value!r}")
     y, mo, d = (int(x) for x in m.group(1).split("-"))
     hh, mm = int(m.group(2)), int(m.group(3))
-    return datetime(y, mo, d, hh, mm, tzinfo=_tz())
+    return datetime(y, mo, d, hh, mm, tzinfo=local_tz())
 
 
 def format_check_at(dt: datetime) -> str:
-    local = dt.astimezone(_tz()).replace(second=0, microsecond=0)
+    local = dt.astimezone(local_tz()).replace(second=0, microsecond=0)
     return local.strftime("%Y-%m-%dT%H:%M")
 
 
@@ -116,12 +115,8 @@ def _minutes_since_midnight(h: int, m: int) -> int:
 
 def in_window(now: datetime, window: str) -> bool:
     """Whether ``now`` falls inside ``HH:MM-HH:MM`` in Settings.timezone."""
-    m = _WINDOW_RE.match(window.strip())
-    if not m:
-        raise ValueError(f"invalid check_window: {window!r}")
-    sh, sm = int(m.group(1)), int(m.group(2))
-    eh, em = int(m.group(3)), int(m.group(4))
-    local = now.astimezone(_tz())
+    (sh, sm), (eh, em) = _parse_window(window)
+    local = now.astimezone(local_tz())
     now_min = _minutes_since_midnight(local.hour, local.minute)
     start = _minutes_since_midnight(sh, sm)
     end = _minutes_since_midnight(eh, em)
@@ -132,11 +127,8 @@ def in_window(now: datetime, window: str) -> bool:
 
 def next_window_start(now: datetime, window: str) -> datetime:
     """Next window opening strictly after ``now`` (minute resolution)."""
-    m = _WINDOW_RE.match(window.strip())
-    if not m:
-        raise ValueError(f"invalid check_window: {window!r}")
-    sh, sm = int(m.group(1)), int(m.group(2))
-    local = now.astimezone(_tz()).replace(second=0, microsecond=0)
+    (sh, sm), _ = _parse_window(window)
+    local = now.astimezone(local_tz()).replace(second=0, microsecond=0)
     candidate = local.replace(hour=sh, minute=sm)
     if candidate <= local or in_window(local, window):
         candidate = candidate + timedelta(days=1)
@@ -229,7 +221,13 @@ def external_violations(sections: dict[str, str]) -> list[Violation]:
                 )
             )
     window = parse_meta_field(sections, "check_window")
-    if window and not _WINDOW_RE.match(window.strip()):
+    window_ok = True
+    if window:
+        try:
+            _parse_window(window)
+        except ValueError:
+            window_ok = False
+    if not window_ok:
         violations.append(
             Violation(
                 rule_id="design_doc.external_meta_invalid",
