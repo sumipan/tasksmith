@@ -4,6 +4,7 @@ from tasksmith import TasksmithError
 from tasksmith.asana.errors import AsanaAPIError, AsanaConfigError, AsanaError, AsanaRateLimitError
 from tasksmith.execution import EngineFailed, EngineUnavailable, QuotaSetupError
 from tasksmith.ops import ExternalInputError
+from tasksmith.pending import PendingStateError
 from tasksmith.settings import InvalidSettingsError
 from tasksmith.store import TaskNotFoundError, TaskStoreError
 
@@ -12,7 +13,8 @@ _TABLE = [(TaskStoreError, "STORE_ERROR", TasksmithError), (TaskNotFoundError, "
           (AsanaAPIError, "ASANA_API", AsanaError), (AsanaRateLimitError, "ASANA_RATE_LIMIT", AsanaAPIError),
           (EngineUnavailable, "ENGINE_UNAVAILABLE", TasksmithError),
           (EngineFailed, "ENGINE_FAILED", TasksmithError), (QuotaSetupError, "QUOTA_SETUP", TasksmithError), (ExternalInputError, "CLI_USAGE", ValueError),
-          (InvalidSettingsError, "INVALID_SETTINGS", ValueError)]
+          (InvalidSettingsError, "INVALID_SETTINGS", ValueError),
+          (PendingStateError, "PENDING_STATE", TasksmithError)]
 
 
 @pytest.mark.parametrize(("cls", "code", "parent"), _TABLE)

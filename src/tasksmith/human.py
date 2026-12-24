@@ -763,10 +763,19 @@ def _load_digest_state(path: Path) -> dict[str, Any]:
     if not path.is_file():
         return {}
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        _log.warning("digest state %s: read failed (%s)", path, e)
         return {}
-    return data if isinstance(data, dict) else {}
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as e:
+        _log.warning("digest state %s: parse failed (%s)", path, e)
+        return {}
+    if not isinstance(data, dict):
+        _log.warning("digest state %s: type invalid (expected object)", path)
+        return {}
+    return data
 
 
 def _review_stale_days(sections: dict[str, str] | None, *, now: datetime) -> int:

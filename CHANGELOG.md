@@ -4,6 +4,8 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 
 ## Unreleased
 
+- BREAKING: corrupt or non-object `pending.json` now raises `tasksmith.pending.PendingStateError` (`PENDING_STATE`) instead of logging to stderr and treating the map as empty; the file is not overwritten until it is fixed.
+- Unreadable or malformed `digest.json` and skipped lines in `metrics.jsonl` now emit a single WARNING log each (loggers `tasksmith.human` and `tasksmith.tick`) with the path and counts or reason.
 - `request_channel_id is not set` errors no longer name a deployment config file; `list --executor` help and the MCP `tasksmith_list` `executor` description use `skill:demo` as the example.
 - BREAKING: the engine quota check now raises `tasksmith.execution.QuotaSetupError` (code `QUOTA_SETUP`) when `ghdag.quota.QuotaGate` cannot be imported or has no `snapshot`, logs a WARNING when the quota state cannot be read, and no longer hides other exceptions.
 - BREAKING: `Settings(...)` now checks `timezone`, `remind_after_hours`, `remind_max_count`, `review_daily_cap`, `quiet_hours` and `digest_at` at construction and raises `InvalidSettingsError` for values it used to accept (unknown zone, integers below their bound or non-integers, `quiet_hours` that is not two `HH:MM` strings, `digest_at` not in `HH:MM`). The `executor_kinds` and `probes` checks raise the same error. The silent fallbacks for a malformed `quiet_hours` (quiet hours off, 08:00 cap-day boundary) and `digest_at` (digest posted at any time) are removed.

@@ -360,6 +360,7 @@ Structured errors use a `code` from `CliError` in `tasksmith.frontend` or from t
 | `ENGINE_FAILED` | `EngineFailed`: the LLM job failed or returned an empty result | `1` |
 | `QUOTA_SETUP` | `QuotaSetupError`: `ghdag.quota.QuotaGate` or its `snapshot` cannot be used | `1` |
 | `INVALID_SETTINGS` | `InvalidSettingsError`: `Settings(...)` got a value of the wrong shape (`details.field`, `details.value`) | `1` |
+| `PENDING_STATE` | `PendingStateError` from `tasksmith.pending`: `pending.json` exists but cannot be read, is not JSON, or is not an object (`details.path`, `details.reason`) | `1` |
 | `INTERNAL` | Any exception not mapped to the codes above | `1` |
 
 Without `--json`, stderr gets `error[<CODE>]: <message>` and, when present, a second line `  hint: <hint>`.

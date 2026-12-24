@@ -62,6 +62,7 @@
 - Asana: `AsanaError` → `AsanaConfigError` / `AsanaAPIError` (`status_code`, `body`) → `AsanaRateLimitError`.
 - Execution: `EngineFailed`, `EngineUnavailable` (retry later), `QuotaSetupError` (`QUOTA_SETUP`).
 - Settings: `tasksmith.settings.InvalidSettingsError` (`INVALID_SETTINGS`, also a `ValueError`): `Settings(...)` got a value of the wrong shape (`details.field`, `details.value`).
+- Pending map: `tasksmith.pending.PendingStateError` (`PENDING_STATE`): `pending.json` exists but cannot be read, is not JSON, or is not an object (`details.path`, `details.reason`).
 - CLI: exit `0` success, `1` operational failure, `2` usage / missing required flags (argparse).
 
 ## CLI

@@ -7,17 +7,27 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from tasksmith.errors import TasksmithError
 from tasksmith.intake import seen_lock
 from tasksmith.settings import settings
 
+_PENDING_HINT = "fix or move the file; a missing file is treated as empty"
+
+
+class PendingStateError(TasksmithError):
+    """Raised when ``pending.json`` exists but cannot be used."""
+
+    code = "PENDING_STATE"
+
+
 __all__ = [
     "PendingLoop",
+    "PendingStateError",
     "clear_question",
     "find_by_loop_id",
     "lookup",
@@ -43,13 +53,27 @@ def _load_map() -> dict[str, Any]:
     if not path.exists():
         return {}
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as e:
-        print(f"[tasksmith_pending] load failed ({path}): {e}", file=sys.stderr)
-        return {}
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        raise PendingStateError(
+            f"cannot read pending map ({path}): {e}",
+            hint=_PENDING_HINT,
+            details={"path": str(path), "reason": "read"},
+        ) from e
+    try:
+        raw = json.loads(text)
+    except json.JSONDecodeError as e:
+        raise PendingStateError(
+            f"cannot parse pending map ({path}): {e}",
+            hint=_PENDING_HINT,
+            details={"path": str(path), "reason": "parse"},
+        ) from e
     if not isinstance(raw, dict):
-        print(f"[tasksmith_pending] invalid type (expected dict): {type(raw)!r}", file=sys.stderr)
-        return {}
+        raise PendingStateError(
+            f"invalid pending map type ({path}): expected dict, got {type(raw)!r}",
+            hint=_PENDING_HINT,
+            details={"path": str(path), "reason": "type"},
+        ) from None
     return raw
 
 

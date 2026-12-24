@@ -8,7 +8,7 @@ import logging
 import math
 import re
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
@@ -2005,6 +2005,7 @@ def aggregate_metrics(
     tick_rows: list[dict[str, Any]] = []
     human_rows: list[dict[str, Any]] = []
     template_rows: list[dict[str, Any]] = []
+    skipped_lines: Counter[str] = Counter()
 
     if path.exists():
         with path.open(encoding="utf-8") as fh:
@@ -2015,11 +2016,14 @@ def aggregate_metrics(
                 try:
                     record = json.loads(line)
                 except json.JSONDecodeError:
+                    skipped_lines["invalid_json"] += 1
                     continue
                 if not isinstance(record, dict):
+                    skipped_lines["not_object"] += 1
                     continue
                 ts = _parse_metrics_timestamp(record.get("timestamp"))
                 if ts is None:
+                    skipped_lines["no_timestamp"] += 1
                     continue
                 if ts.tzinfo is None:
                     ts = ts.replace(tzinfo=timezone.utc)
@@ -2032,6 +2036,11 @@ def aggregate_metrics(
                     human_rows.append(record)
                 elif kind == "tasksmith_template_tick":
                     template_rows.append(record)
+
+    if skipped_lines:
+        total_skipped = sum(skipped_lines.values())
+        parts = ", ".join(f"{reason}={count}" for reason, count in sorted(skipped_lines.items()))
+        _log.warning("skipped %s metrics lines in %s (%s)", total_skipped, path, parts)
 
     tick_rows.sort(
         key=lambda r: _parse_metrics_timestamp(r.get("timestamp")) or datetime.min.replace(tzinfo=timezone.utc)
