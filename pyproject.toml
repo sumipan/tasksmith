@@ -10,7 +10,7 @@ readme = "README.md"
 license = "MIT"
 requires-python = ">=3.14"
 dependencies = [
-  "ghdag>=0.165.2",
+  "ghdag>=0.166.0",
 ]
 
 [project.optional-dependencies]
