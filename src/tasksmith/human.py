@@ -37,7 +37,13 @@ from tasksmith.reconcile import (
     index_all_tasks,
     resolve_project_gid,
 )
-from tasksmith.runtime import human_channel, human_channel_installed, task_store
+from tasksmith.runtime import (
+    NotConfiguredError,
+    RequestChannelNotConfiguredError,
+    human_channel,
+    human_channel_installed,
+    task_store,
+)
 from tasksmith.settings import local_today, parse_hhmm, settings
 from tasksmith.tick import (
     append_metrics,
@@ -47,12 +53,27 @@ from tasksmith.tick import (
 )
 from tasksmith.transition import (
     InvalidTaskStateError,
+    InvalidValueError,
     parse_pipeline_status,
     pipeline_status_comment,
     transition_task,
 )
 
 _log = logging.getLogger(__name__)
+
+_BODY_HINT = "run 'tasksmith show <gid>' to check the body"
+_REQUEST_CHANNEL_HINT = "set Settings.request_channel_id (tasksmith.settings.set_settings)"
+_HUMAN_CHANNEL_HINT = (
+    "call tasksmith.runtime.set_human_channel(...) before requesting a human reply"
+)
+
+
+def _body_error(task_gid: str) -> InvalidValueError:
+    return InvalidValueError(
+        "Body is not in the fixed format",
+        hint=_BODY_HINT.replace("<gid>", task_gid),
+        details={"gid": task_gid},
+    )
 
 _FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.S)
 
@@ -258,10 +279,10 @@ def request_human(
     task = task_store().get_task(task_gid)
     body = task.get("body")
     if not isinstance(body, str) or not is_controlled_notes(body):
-        raise ValueError("Body is not in the fixed format")
+        raise _body_error(task_gid)
     sections = parse_sections(body)
     if sections is None:
-        raise ValueError("Body is not in the fixed format")
+        raise _body_error(task_gid)
     owner = parse_meta_field(sections, "owner")
     if owner != OwnerType.HUMAN.value:
         raise InvalidTaskStateError(f"owner is not HUMAN (current: {owner})", gid=task_gid)
@@ -283,11 +304,14 @@ def request_human(
         )
 
     if not ch:
-        raise ValueError(
-            "request_channel_id is not set (Settings.request_channel_id)"
+        raise RequestChannelNotConfiguredError(
+            "request_channel_id is not set (Settings.request_channel_id)",
+            hint=_REQUEST_CHANNEL_HINT,
         )
     if not human_channel_installed():
-        raise RuntimeError("human channel is not installed")
+        raise NotConfiguredError(
+            "human channel is not installed", hint=_HUMAN_CHANNEL_HINT
+        )
 
     exec_id = execution_id("request-human", task_gid)
     notes_with_since = update_meta_field(body, "_waiting_since", now_iso, create=True)
@@ -478,10 +502,10 @@ def request_review(
     )
     body = task.get("body")
     if not isinstance(body, str) or not is_controlled_notes(body):
-        raise ValueError("Body is not in the fixed format")
+        raise _body_error(task_gid)
     sections = parse_sections(body)
     if sections is None:
-        raise ValueError("Body is not in the fixed format")
+        raise _body_error(task_gid)
     state = parse_meta_field(sections, "state")
     if state != PipelineState.REVIEW.value:
         return RequestReviewResult(
@@ -542,12 +566,15 @@ def request_review(
         )
 
     if not ch:
-        raise ValueError(
-            "request_channel_id is not set (Settings.request_channel_id)"
+        raise RequestChannelNotConfiguredError(
+            "request_channel_id is not set (Settings.request_channel_id)",
+            hint=_REQUEST_CHANNEL_HINT,
         )
 
     if not human_channel_installed():
-        raise RuntimeError("human channel is not installed")
+        raise NotConfiguredError(
+            "human channel is not installed", hint=_HUMAN_CHANNEL_HINT
+        )
 
     notes_with_meta = update_meta_field(
         body, "_review_requested", now_iso, create=True
@@ -657,7 +684,10 @@ def request_review_batch(
     _reject_removed_cfg("request_review_batch", removed)
     messages: list[str] = []
     if max_review < 0:
-        raise ValueError("--max-review must be 0 or greater")
+        raise InvalidValueError(
+            "--max-review must be 0 or greater",
+            hint="pass 0 or a positive integer to --max-review",
+        )
     now_dt = now or datetime.now(tz())
     st = settings()
     quiet_hours = list(st.quiet_hours) if st.quiet_hours else None
@@ -993,10 +1023,10 @@ def record_human_reply(
     )
     body = task.get("body")
     if not isinstance(body, str) or not is_controlled_notes(body):
-        raise ValueError("Body is not in the fixed format")
+        raise _body_error(task_gid)
     sections = parse_sections(body)
     if sections is None:
-        raise ValueError("Body is not in the fixed format")
+        raise _body_error(task_gid)
 
     state = parse_meta_field(sections, "state")
     if state not in (PipelineState.WAITING_HUMAN.value, PipelineState.REVIEW.value):
@@ -1010,16 +1040,18 @@ def record_human_reply(
 
     if state == PipelineState.WAITING_HUMAN.value:
         if parse_meta_field(sections, "_andon_id") and not parse_meta_field(sections, "_request_id"):
-            raise ValueError(
+            raise InvalidValueError(
                 f"task {task_gid}: control metadata has _andon_id but no _request_id; "
-                "rename the key to _request_id"
+                "rename the key to _request_id",
+                hint="rename _andon_id to _request_id in the task body",
             )
         if any(
             v.rule_id == "design_doc.judgment_in_objective"
             for v in check_design_doc(sections, body=body)
         ):
-            raise ValueError(
-                f"task {task_gid}: {language().violations['design_doc.judgment_in_objective.detail']}"
+            raise InvalidValueError(
+                f"task {task_gid}: {language().violations['design_doc.judgment_in_objective.detail']}",
+                hint="move the decisions block from the objective to the Open decisions section",
             )
 
     if dry_run:

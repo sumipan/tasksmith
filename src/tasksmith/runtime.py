@@ -13,6 +13,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "NotConfiguredError",
+    "RequestChannelNotConfiguredError",
     "RemovedEnvError",
     "human_channel",
     "human_channel_installed",
@@ -30,6 +31,10 @@ class RemovedEnvError(TasksmithError, RuntimeError):
 
 class NotConfiguredError(TasksmithError, RuntimeError):
     code = "NOT_CONFIGURED"
+
+
+class RequestChannelNotConfiguredError(NotConfiguredError, ValueError):
+    """No request channel id is set; still a ValueError for older callers."""
 
 
 _override: TaskStore | None = None

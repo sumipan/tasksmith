@@ -11,7 +11,7 @@ from tasksmith.execution import EngineFailed, EngineUnavailable, QuotaSetupError
 from tasksmith.intake import IntakeInputError
 from tasksmith.ops import ExternalInputError
 from tasksmith.pending import PendingStateError
-from tasksmith.runtime import NotConfiguredError, RemovedEnvError
+from tasksmith.runtime import NotConfiguredError, RemovedEnvError, RequestChannelNotConfiguredError
 from tasksmith.settings import InvalidSettingsError
 from tasksmith.store import TaskDataCorruptError, TaskNotFoundError, TaskStoreError
 from tasksmith.transition import InvalidValueError
@@ -28,6 +28,7 @@ _TABLE = [(TaskStoreError, "STORE_ERROR", TasksmithError), (TaskNotFoundError, "
           (InvalidValueError, "INVALID_VALUE", ValueError),
           (RemovedEnvError, "REMOVED_ENV", RuntimeError),
           (NotConfiguredError, "NOT_CONFIGURED", RuntimeError),
+          (RequestChannelNotConfiguredError, "NOT_CONFIGURED", NotConfiguredError),
           (PendingStateError, "PENDING_STATE", TasksmithError),
           (TaskDataCorruptError, "STORE_CORRUPT", TaskStoreError)]
 
@@ -37,6 +38,13 @@ def test_code_and_parents(cls: type, code: str, parent: type) -> None:
     err = cls("boom")
     assert (err.code, err.message, err.hint, err.details) == (code, "boom", None, {})
     assert isinstance(err, TasksmithError) and isinstance(err, parent)
+
+
+def test_request_channel_not_configured_is_value_and_runtime_error() -> None:
+    err = RequestChannelNotConfiguredError("boom")
+    assert isinstance(err, NotConfiguredError)
+    assert isinstance(err, RuntimeError)
+    assert isinstance(err, ValueError)
 
 
 def test_invalid_task_state_error() -> None:

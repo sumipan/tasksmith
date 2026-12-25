@@ -54,11 +54,13 @@ from tasksmith.reconcile import (
     reconcile,
     resolve_project_gid,
 )
-from tasksmith.runtime import task_store
+from tasksmith.errors import TasksmithError
+from tasksmith.runtime import NotConfiguredError, task_store
 from tasksmith.settings import local_tz as tz
 from tasksmith.settings import parse_hhmm, settings
 from tasksmith.transition import (
     InvalidTaskStateError,
+    InvalidValueError,
     finish_running_task,
     parse_pipeline_status,
     transition_task,
@@ -183,6 +185,26 @@ def _control_meta_digest(sections: dict[str, str]) -> str:
     return hashlib.sha256(raw.encode()).hexdigest()[:16]
 
 
+_BODY_HINT = "run 'tasksmith show <gid>' to check the body"
+_RESULT_MISSING_HINT = "check the --result path; the file must exist before finish-node"
+
+
+def _max_hint(option: str) -> str:
+    return f"pass 0 or a positive integer to {option}"
+
+
+def _result_unreadable_hint(result_path: Path) -> str:
+    return f"check that the result file exists and this process can read it: {result_path}"
+
+
+def _body_hint(gid: str) -> str:
+    return _BODY_HINT.replace("<gid>", gid)
+
+
+class _GenerationOverflowError(TasksmithError, RuntimeError):
+    code = "INTERNAL"
+
+
 def _next_generation(gid: str, ex: Executor) -> int:
     gen = 0
     while True:
@@ -191,7 +213,13 @@ def _next_generation(gid: str, ex: Executor) -> int:
             return gen
         gen += 1
         if gen > 10_000:
-            raise RuntimeError(f"idempotency generation overflow for {gid}")
+            raise _GenerationOverflowError(
+                f"idempotency generation overflow for {gid}",
+                hint=(
+                    "the executor holds more than 10000 runs for this task; "
+                    f"inspect its idempotency keys tasksmith:run:{gid}:*"
+                ),
+            )
 
 
 def _latest_used_generation(gid: str, ex: Executor) -> int | None:
@@ -594,7 +622,10 @@ def _run_external_probes(
         outcome = "deferred"
         try:
             if probe is None:
-                raise RuntimeError("probe not found")
+                raise NotConfiguredError(
+                    "probe not found",
+                    hint=f"register a probe for check '{check_name}' in Settings.probes",
+                )
             probe_result = probe(task, params)
             status = ProbeStatus.parse(probe_result.status)
             report = (probe_result.report or "").strip()
@@ -695,7 +726,7 @@ def adopt_completions(
     (max_adopt in total).
     """
     if max_adopt < 0:
-        raise ValueError("--max-adopt must be 0 or greater")
+        raise InvalidValueError("--max-adopt must be 0 or greater", hint=_max_hint("--max-adopt"))
 
     adopted: list[str] = []
     reopened: list[str] = []
@@ -836,7 +867,7 @@ def assign_sections(
     warnings and processing goes on.
     """
     if max_section < 0:
-        raise ValueError("--max-section must be 0 or greater")
+        raise InvalidValueError("--max-section must be 0 or greater", hint=_max_hint("--max-section"))
     if max_section == 0:
         return []
     now_iso = (now or datetime.now(tz())).astimezone(tz()).isoformat(timespec="seconds")
@@ -1112,19 +1143,19 @@ def _tick_body(
     from tasksmith.runtime import human_channel_installed
 
     if max_running < 0:
-        raise ValueError("--max must be 0 or greater")
+        raise InvalidValueError("--max must be 0 or greater", hint=_max_hint("--max"))
     if max_human < 0:
-        raise ValueError("--max-human must be 0 or greater")
+        raise InvalidValueError("--max-human must be 0 or greater", hint=_max_hint("--max-human"))
     if max_review < 0:
-        raise ValueError("--max-review must be 0 or greater")
+        raise InvalidValueError("--max-review must be 0 or greater", hint=_max_hint("--max-review"))
     if max_rollup < 0:
-        raise ValueError("--max-rollup must be 0 or greater")
+        raise InvalidValueError("--max-rollup must be 0 or greater", hint=_max_hint("--max-rollup"))
     if max_adopt < 0:
-        raise ValueError("--max-adopt must be 0 or greater")
+        raise InvalidValueError("--max-adopt must be 0 or greater", hint=_max_hint("--max-adopt"))
     if max_section < 0:
-        raise ValueError("--max-section must be 0 or greater")
+        raise InvalidValueError("--max-section must be 0 or greater", hint=_max_hint("--max-section"))
     if max_external < 0:
-        raise ValueError("--max-external must be 0 or greater")
+        raise InvalidValueError("--max-external must be 0 or greater", hint=_max_hint("--max-external"))
     result = reconcile(project_gid)
     if on_reconcile is not None:
         try:
@@ -1593,8 +1624,9 @@ def _read_run_body(result_path: Path) -> tuple[str, str | None]:
         try:
             return result_path.read_text(encoding="utf-8"), None
         except OSError as exc:
-            raise ValueError(
-                language().messages["finish_node.result_unreadable"].format(error=exc)
+            raise InvalidValueError(
+                language().messages["finish_node.result_unreadable"].format(error=exc),
+                hint=_result_unreadable_hint(result_path),
             ) from exc
 
     uuid = match.group(4)
@@ -1602,7 +1634,10 @@ def _read_run_body(result_path: Path) -> tuple[str, str | None]:
     done_dir = jobs_dir / "done"
     task_result = read_result(done_dir, jobs_dir, uuid)
     if task_result is None:
-        raise ValueError("LLM job completion marker missing")
+        raise InvalidValueError(
+            "LLM job completion marker missing",
+            hint=f"wait until the LLM job finishes; its completion marker is written under {done_dir}",
+        )
 
     if task_result.outcome != "success":
         return "", f"LLM job {task_result.outcome}: {task_result.done}"
@@ -1723,26 +1758,34 @@ def finish_node(
     task_meta.update(task)
     body = task.get("body")
     if not isinstance(body, str):
-        raise ValueError("Task has no body")
+        raise InvalidValueError(
+            "Task has no body", hint=_body_hint(task_gid), details={"gid": task_gid}
+        )
     sections = parse_sections(body)
     if sections is None or not is_controlled_notes(body):
-        raise ValueError("Body is not in the fixed format")
+        raise InvalidValueError(
+            "Body is not in the fixed format",
+            hint=_body_hint(task_gid),
+            details={"gid": task_gid},
+        )
     state_now = parse_meta_field(sections, "state")
     if state_now != PipelineState.RUNNING.value:
         raise InvalidTaskStateError(
             f"task is not RUNNING (current: {state_now})", gid=task_gid
         )
     if not result_path.is_file():
-        raise ValueError(
-            language().messages["finish_node.result_missing"].format(result_path=result_path)
+        raise InvalidValueError(
+            language().messages["finish_node.result_missing"].format(result_path=result_path),
+            hint=_RESULT_MISSING_HINT,
         )
 
     if dry_run:
         try:
             result_path.read_text(encoding="utf-8")
         except OSError as exc:
-            raise ValueError(
-                language().messages["finish_node.result_unreadable"].format(error=exc)
+            raise InvalidValueError(
+                language().messages["finish_node.result_unreadable"].format(error=exc),
+                hint=_result_unreadable_hint(result_path),
             ) from exc
         return FinishNodeResult(
             status=FinishNodeStatus.RUNNING,
@@ -1828,10 +1871,18 @@ def finish_node(
         fresh_task = task_store().get_task(task_gid)
         fresh_notes = fresh_task.get("body")
         if not isinstance(fresh_notes, str):
-            raise ValueError("Re-fetched task has no body")
+            raise InvalidValueError(
+                "Re-fetched task has no body",
+                hint=_body_hint(task_gid),
+                details={"gid": task_gid},
+            )
         fresh_sections = parse_sections(fresh_notes)
         if fresh_sections is None:
-            raise ValueError("Re-fetched body is not in the fixed format")
+            raise InvalidValueError(
+                "Re-fetched body is not in the fixed format",
+                hint=_body_hint(task_gid),
+                details={"gid": task_gid},
+            )
 
         body = fresh_notes
         sections = fresh_sections

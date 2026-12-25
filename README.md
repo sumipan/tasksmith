@@ -293,7 +293,7 @@ The modules and names in the table are the public API. Every other module, and e
 | `tasksmith.language_en` | `EN` |
 | `tasksmith.model` | `FLOW_DAG`, `FLOW_PERSONAL`, `FlowType`, `OwnerType`, `PipelineState`, `Violation` |
 | `tasksmith.reconcile` | `ReconcileCategory`, `ReconcileNode`, `ReconcileResult`, `reconcile` |
-| `tasksmith.runtime` | `NotConfiguredError`, `RemovedEnvError`, `human_channel`, `human_channel_installed`, `reject_root_env`, `set_human_channel`, `set_task_store`, `task_store` |
+| `tasksmith.runtime` | `NotConfiguredError`, `RemovedEnvError`, `RequestChannelNotConfiguredError`, `human_channel`, `human_channel_installed`, `reject_root_env`, `set_human_channel`, `set_task_store`, `task_store` |
 | `tasksmith.sections` | `ALLOWED_KEYS`, `ALLOWED_TOP_LEVEL_KEYS`, `SectionDef`, `SectionsConfig`, `classify_section`, `sections_config_from_mapping` |
 | `tasksmith.settings` | `InvalidSettingsError`, `Settings`, `local_today`, `local_tz`, `parse_hhmm`, `set_settings`, `settings`, `settings_installed` |
 | `tasksmith.tags` | `TagGroup`, `parse_tags`, `set_tags`, `summarize` |
@@ -316,9 +316,9 @@ The modules and names in the table are the public API. Every other module, and e
 | `UNKNOWN_FIELD` | `update --set` names an unknown field or one not allowed on update (`details.fields`) | `1` |  |
 | `NOT_FOUND` | Task id does not exist (`details.gid`) | `1` | `tasksmith.TaskNotFoundError` |
 | `INVALID_STATE` | The command is not valid for the current task state, including a disallowed transition or a task without a state line or fixed-format body (`details.gid`) | `1` | `tasksmith.transition.InvalidTaskStateError` |
-| `INVALID_VALUE` | A field value has the wrong shape, such as a malformed due date, a broken `intake-seen.jsonl` line, a wrong `status` or `sort` for `list`, an `update` without changes, unusable `comment` text or a malformed subtask row | `1` | `tasksmith.intake.IntakeInputError`, `tasksmith.transition.InvalidValueError`, `tasksmith.external.ExternalValueError`, `tasksmith.fields.FieldValueError` |
+| `INVALID_VALUE` | A field value has the wrong shape, such as a malformed due date, a broken `intake-seen.jsonl` line, a wrong `status` or `sort` for `list`, an `update` without changes, unusable `comment` text, a malformed subtask row, a negative `--max*` limit, a missing or unreadable result file or a missing LLM job completion marker | `1` | `tasksmith.intake.IntakeInputError`, `tasksmith.transition.InvalidValueError`, `tasksmith.external.ExternalValueError`, `tasksmith.fields.FieldValueError` |
 | `REMOVED_ENV` | `TASKSMITH_ROOT` is set; unset it and pass `--root DIR` | `2` | `tasksmith.runtime.RemovedEnvError` |
-| `NOT_CONFIGURED` | No task store or human channel is installed | `1` | `tasksmith.runtime.NotConfiguredError` |
+| `NOT_CONFIGURED` | No task store or human channel is installed, `Settings.request_channel_id` is not set, or an external check has no registered probe | `1` | `tasksmith.runtime.NotConfiguredError`, `tasksmith.runtime.RequestChannelNotConfiguredError` |
 | `STORE_ERROR` | A store failure that is not an Asana error | `1` | `tasksmith.TaskStoreError` |
 | `STORE_CORRUPT` | A local task file or its comment file exists but is not valid JSON or UTF-8; a comment file error also names the damaged line (`details.gid`, `details.path`, and `details.line` for a comment line) | `1` |  |
 | `ASANA_ERROR` | Generic error from the Asana store | `1` | `tasksmith.asana.AsanaError` |

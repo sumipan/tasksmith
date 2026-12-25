@@ -10,6 +10,7 @@ import tasksmith
 from tasksmith import LocalTaskStore, cli, mcp, runtime
 from tasksmith.external import ExternalValueError
 from tasksmith.fields import FieldValueError
+from tasksmith.body import new_controlled_notes, update_meta_field
 from tasksmith.settings import Settings, set_settings
 
 _SRC = Path(tasksmith.__file__).parent
@@ -28,7 +29,7 @@ def _store(tmp_path):
         runtime.set_human_channel(None)
 
 
-@pytest.mark.parametrize("name", ["fields.py", "external.py"])
+@pytest.mark.parametrize("name", ["fields.py", "external.py", "tick.py", "human.py"])
 def test_no_bare_value_or_runtime_error_raises(name):
     tree = ast.parse((_SRC / name).read_text(encoding="utf-8"))
     bare = []
@@ -113,3 +114,115 @@ def test_new_errors_are_value_errors_with_hint():
         err = cls("boom", hint="h")
         assert isinstance(err, ValueError)
         assert (err.code, err.hint) == ("INVALID_VALUE", "h")
+
+
+_GENERIC_HINT = "see 'tasksmith fields' for value formats"
+
+
+def _running_task(root) -> str:
+    body = update_meta_field(new_controlled_notes(objective="o"), "state", "RUNNING")
+    return str(LocalTaskStore(root).create_task("t", body=body))
+
+
+def test_request_human_unformatted_body_hint(tmp_path, capsys):
+    gid = str(LocalTaskStore(tmp_path).create_task("t", body="plain text"))
+    code, err = _cli_error(
+        capsys, ["--root", str(tmp_path), "request-human", gid, "--dry-run", "--json"]
+    )
+    assert code == 1
+    assert err["code"] == "INVALID_VALUE"
+    assert err["message"] == "Body is not in the fixed format"
+    assert "tasksmith show" in err["hint"] and err["hint"] != _GENERIC_HINT
+
+
+def test_finish_node_missing_result_hint(tmp_path, capsys):
+    gid = _running_task(tmp_path)
+    code, err = _cli_error(
+        capsys,
+        ["--root", str(tmp_path), "finish-node", gid, "--result", str(tmp_path / "none.txt"),
+         "--meta-digest", "d", "--json"],
+    )
+    assert code == 1
+    assert err["code"] == "INVALID_VALUE"
+    assert err["message"].startswith("Result file missing:")
+    assert "--result" in err["hint"] and err["hint"] != _GENERIC_HINT
+
+
+def test_finish_node_missing_completion_marker_hint(tmp_path, capsys):
+    gid = _running_task(tmp_path)
+    result = tmp_path / "20260101000000-job-result-12345678-1234-1234-1234-123456789012.md"
+    result.write_text("x", encoding="utf-8")
+    code, err = _cli_error(
+        capsys,
+        ["--root", str(tmp_path), "finish-node", gid, "--result", str(result),
+         "--meta-digest", "d", "--json"],
+    )
+    assert code == 1
+    assert err["code"] == "INVALID_VALUE"
+    assert err["message"] == "LLM job completion marker missing"
+    assert "done" in err["hint"] and err["hint"] != _GENERIC_HINT
+
+
+def test_tick_negative_max_review_hint(tmp_path, capsys):
+    code, err = _cli_error(
+        capsys,
+        ["--root", str(tmp_path), "--route", "claude:x", "tick", "--dry-run",
+         "--max-review", "-1", "--json"],
+    )
+    assert code == 1
+    assert err["code"] == "INVALID_VALUE"
+    assert err["message"] == "--max-review must be 0 or greater"
+    assert "--max-review" in err["hint"] and err["hint"] != _GENERIC_HINT
+
+
+def _waiting_task(root) -> str:
+    body = update_meta_field(new_controlled_notes(objective="o"), "state", "READY")
+    body = update_meta_field(body, "owner", "HUMAN")
+    return str(LocalTaskStore(root).create_task("t", body=body))
+
+
+def test_request_human_missing_request_channel_id(tmp_path):
+    from tasksmith.human import request_human
+
+    runtime.set_task_store(LocalTaskStore(tmp_path))
+    gid = _waiting_task(tmp_path)
+    with pytest.raises(ValueError) as info:
+        request_human(gid)
+    err = info.value
+    assert err.code == "NOT_CONFIGURED"
+    assert str(err) == "request_channel_id is not set (Settings.request_channel_id)"
+    assert "request_channel_id" in err.hint
+
+
+def test_request_human_missing_human_channel(tmp_path):
+    from tasksmith.human import request_human
+
+    set_settings(
+        Settings(
+            state_dir=tmp_path,
+            project_id=None,
+            executor_exists=lambda _: True,
+            request_channel_id="C1",
+        )
+    )
+    runtime.set_task_store(LocalTaskStore(tmp_path))
+    gid = _waiting_task(tmp_path)
+    with pytest.raises(RuntimeError) as info:
+        request_human(gid)
+    err = info.value
+    assert err.code == "NOT_CONFIGURED"
+    assert str(err) == "human channel is not installed"
+    assert "set_human_channel" in err.hint
+
+
+def test_next_generation_overflow():
+    from tasksmith.tick import _next_generation
+
+    class _Always:
+        def used(self, key):
+            return True
+
+    with pytest.raises(RuntimeError) as info:
+        _next_generation("42", _Always())
+    assert str(info.value) == "idempotency generation overflow for 42"
+    assert info.value.hint
