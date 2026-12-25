@@ -4,6 +4,8 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 
 ## Unreleased
 
+## 0.15.0 - 2026-12-25
+
 ### Changed
 
 - The digest state, pending state, task, and counter files are written with `ghdag.io.atomic_write_text`. The file contents do not change. Temporary files are now named `.<name>.*.tmp`. Digest and pending writes now also call `fsync`.
