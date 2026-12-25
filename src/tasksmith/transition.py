@@ -14,12 +14,14 @@ from tasksmith.body import (
     parse_sections,
     update_meta_field,
 )
+from tasksmith.errors import TasksmithError
 from tasksmith.gates import check_design_doc, format_violations_comment
 from tasksmith.language import language
 from tasksmith.model import PipelineState
 from tasksmith.runtime import task_store
 
 __all__ = [
+    "InvalidTaskStateError",
     "RollupResult",
     "finish_running_task",
     "has_pipeline_status_line",
@@ -32,6 +34,26 @@ __all__ = [
 ]
 
 _log = logging.getLogger(__name__)
+
+
+class InvalidTaskStateError(TasksmithError, ValueError):
+    """The operation is not valid for the task's current state."""
+
+    code = "INVALID_STATE"
+
+    def __init__(
+        self,
+        message: str = "",
+        *,
+        gid: str,
+        hint: str | None = None,
+        details: dict | None = None,
+    ) -> None:
+        super().__init__(
+            message,
+            hint=hint if hint is not None else f"run 'tasksmith show {gid}' to check the current state",
+            details=details if details is not None else {"gid": str(gid)},
+        )
 
 _PIPELINE_STATUS_RE = re.compile(r"^PIPELINE_STATUS:(.*)$", re.M)
 

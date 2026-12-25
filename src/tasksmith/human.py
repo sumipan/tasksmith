@@ -45,7 +45,12 @@ from tasksmith.tick import (
     execution_id,
     tz,
 )
-from tasksmith.transition import parse_pipeline_status, pipeline_status_comment, transition_task
+from tasksmith.transition import (
+    InvalidTaskStateError,
+    parse_pipeline_status,
+    pipeline_status_comment,
+    transition_task,
+)
 
 _log = logging.getLogger(__name__)
 
@@ -259,10 +264,10 @@ def request_human(
         raise ValueError("Body is not in the fixed format")
     owner = parse_meta_field(sections, "owner")
     if owner != OwnerType.HUMAN.value:
-        raise ValueError(f"owner is not HUMAN (current: {owner})")
+        raise InvalidTaskStateError(f"owner is not HUMAN (current: {owner})", gid=task_gid)
     state = parse_meta_field(sections, "state")
     if state != PipelineState.READY.value:
-        raise ValueError(f"task is not READY (current: {state})")
+        raise InvalidTaskStateError(f"task is not READY (current: {state})", gid=task_gid)
 
     task_name = str(task.get("name") or task_gid)
     request_text = build_human_request_text(task_name=task_name, sections=sections)
@@ -995,13 +1000,13 @@ def record_human_reply(
 
     state = parse_meta_field(sections, "state")
     if state not in (PipelineState.WAITING_HUMAN.value, PipelineState.REVIEW.value):
-        raise ValueError(
-            f"task is not WAITING_HUMAN or REVIEW (current: {state})"
+        raise InvalidTaskStateError(
+            f"task is not WAITING_HUMAN or REVIEW (current: {state})", gid=task_gid
         )
     pending_entry = loops_pending.lookup(ref)
     expected_loop = f"tasksmith:{task_gid}"
     if pending_entry is None or pending_entry.loop_id != expected_loop:
-        raise ValueError(f"ref does not match task {task_gid}")
+        raise InvalidTaskStateError(f"ref does not match task {task_gid}", gid=task_gid)
 
     if state == PipelineState.WAITING_HUMAN.value:
         if parse_meta_field(sections, "_andon_id") and not parse_meta_field(sections, "_request_id"):

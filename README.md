@@ -354,7 +354,7 @@ Structured errors use a `code` from `CliError` in `tasksmith.frontend` or from t
 | `SECTIONS_INVALID` | `--sections-file` content fails validation, such as a wrongly typed `version`, `keywords` or `patterns` (`details.path`, `details.violations`) | `2` |
 | `UNKNOWN_FIELD` | `update --set` names an unknown field or a field that is not allowed on update (`details.fields` lists names) | `1` |
 | `NOT_FOUND` | Task id does not exist (`details.gid`) | `1` |
-| `INVALID_STATE` | `done` / `cancel` / `reopen` / `recover` is not valid for the current task state (`details.gid`) | `1` |
+| `INVALID_STATE` | `done` / `cancel` / `reopen` / `recover` / `finish-node` / `request-human` / `record-human-reply` is not valid for the current task state (`details.gid`) | `1` |
 | `INVALID_VALUE` | A field value has the wrong shape | `1` |
 | `STORE_ERROR` | `TaskStoreError` from the store that is not an Asana error | `1` |
 | `STORE_CORRUPT` | `TaskDataCorruptError` from `tasksmith.store`: a local task file exists but is not valid JSON (`details.gid`, `details.path`) | `1` |
@@ -634,5 +634,5 @@ Only the modules and names below are public. Names not listed here, and any modu
 | `tasksmith.settings` | `InvalidSettingsError`, `Settings`, `local_today`, `local_tz`, `parse_hhmm`, `set_settings`, `settings`, `settings_installed` |
 | `tasksmith.tags` | `TagGroup`, `parse_tags`, `set_tags`, `summarize` |
 | `tasksmith.tick` | `AdoptResult`, `FinishNodeResult`, `FinishNodeStatus`, `RecoverResult`, `RecoverStatus`, `SectionAssignment`, `SectionOutcome`, `TickResult`, `TickStatus`, `adopt_completions`, `aggregate_metrics`, `assign_sections`, `finish_node`, `recover`, `tick` |
-| `tasksmith.transition` | `RollupResult`, `finish_running_task`, `pipeline_status_comment`, `rollup_parent_of_task`, `transition_task` |
+| `tasksmith.transition` | `InvalidTaskStateError`, `RollupResult`, `finish_running_task`, `pipeline_status_comment`, `rollup_parent_of_task`, `transition_task` |
 

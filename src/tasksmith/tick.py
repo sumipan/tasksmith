@@ -57,7 +57,12 @@ from tasksmith.reconcile import (
 from tasksmith.runtime import task_store
 from tasksmith.settings import local_tz as tz
 from tasksmith.settings import parse_hhmm, settings
-from tasksmith.transition import finish_running_task, parse_pipeline_status, transition_task
+from tasksmith.transition import (
+    InvalidTaskStateError,
+    finish_running_task,
+    parse_pipeline_status,
+    transition_task,
+)
 
 __all__ = [
     "AdoptResult",
@@ -1718,8 +1723,9 @@ def finish_node(
     """Apply an LLM job result (DONE / BLOCKED / REVIEW).
 
     Pre-checks (missing task, not RUNNING, unreadable result) raise
-    ``TaskStoreError`` / ``ValueError`` without mutating the task. After that,
-    nothing in this function raises.
+    ``TaskStoreError`` / ``ValueError`` without mutating the task; a task that is
+    not RUNNING raises ``InvalidTaskStateError``. After that, nothing in this
+    function raises.
     """
     exec_id = execution_id("finish", task_gid)
     task_meta: dict[str, Any] = {}
@@ -1734,7 +1740,9 @@ def finish_node(
         raise ValueError("Body is not in the fixed format")
     state_now = parse_meta_field(sections, "state")
     if state_now != PipelineState.RUNNING.value:
-        raise ValueError(f"task is not RUNNING (current: {state_now})")
+        raise InvalidTaskStateError(
+            f"task is not RUNNING (current: {state_now})", gid=task_gid
+        )
     if not result_path.is_file():
         raise ValueError(
             language().messages["finish_node.result_missing"].format(result_path=result_path)

@@ -25,6 +25,15 @@ def test_code_and_parents(cls: type, code: str, parent: type) -> None:
     assert isinstance(err, TasksmithError) and isinstance(err, parent)
 
 
+def test_invalid_task_state_error() -> None:
+    from tasksmith.transition import InvalidTaskStateError
+
+    err = InvalidTaskStateError("boom", gid="7")
+    assert isinstance(err, TasksmithError) and isinstance(err, ValueError)
+    assert (err.code, err.message, err.details) == ("INVALID_STATE", "boom", {"gid": "7"})
+    assert err.hint is not None and "tasksmith show" in err.hint
+
+
 def test_task_data_corrupt_is_value_error() -> None:
     assert issubclass(TaskDataCorruptError, ValueError)
     assert issubclass(TaskDataCorruptError, TasksmithError)

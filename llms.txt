@@ -32,7 +32,7 @@
 - `tasksmith.settings` — InvalidSettingsError, Settings, local_today, local_tz, parse_hhmm, set_settings, settings, settings_installed
 - `tasksmith.tags` — TagGroup, parse_tags, set_tags, summarize
 - `tasksmith.tick` — AdoptResult, FinishNodeResult, FinishNodeStatus, RecoverResult, RecoverStatus, SectionAssignment, SectionOutcome, TickResult, TickStatus, adopt_completions, aggregate_metrics, assign_sections, finish_node, recover, tick
-- `tasksmith.transition` — RollupResult, finish_running_task, pipeline_status_comment, rollup_parent_of_task, transition_task
+- `tasksmith.transition` — InvalidTaskStateError, RollupResult, finish_running_task, pipeline_status_comment, rollup_parent_of_task, transition_task
 - `tasksmith.asana` — AsanaAPIError, AsanaClient, AsanaConfigError, AsanaError, AsanaRateLimitError, AsanaTaskStore
 - `tasksmith.file_channel` — FileChannel
 
