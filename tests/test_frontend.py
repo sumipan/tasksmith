@@ -5,6 +5,7 @@ from tasksmith.asana.errors import AsanaAPIError
 from tasksmith.frontend import error_from_exception
 from tasksmith.ops import ExternalInputError
 from tasksmith.store import TaskNotFoundError
+from tasksmith.transition import InvalidTaskStateError
 
 
 def _map(exc: Exception, command: str = "show") -> tuple:
@@ -16,7 +17,15 @@ def test_maps_by_exception() -> None:
     assert _map(TasksmithError("m", hint="h", details={"k": 1})) == ("INTERNAL", "m", "h", {"k": 1})
     assert _map(TaskNotFoundError("7")) == ("NOT_FOUND", "task not found: 7", "run 'tasksmith list' to find task ids", {"gid": "7"})
     assert _map(ExternalInputError("bad"), "external-add")[2] == "run 'tasksmith external-add --help'"
-    assert (_map(ValueError("v"), "done")[0], _map(KeyError("k"))[0]) == ("INVALID_STATE", "INTERNAL")
+    assert _map(KeyError("k"))[0] == "INTERNAL"
+    for command in ("done", "cancel", "reopen", "approve", "update", "list"):
+        assert _map(ValueError("v"), command)[0] == "INVALID_VALUE"
+    assert _map(InvalidTaskStateError("m", gid="7"), "approve") == (
+        "INVALID_STATE",
+        "m",
+        "run 'tasksmith show <gid>' to check the current state",
+        {"gid": "7"},
+    )
 
 
 class _FailingStore:

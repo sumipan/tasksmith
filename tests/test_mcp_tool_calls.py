@@ -179,14 +179,36 @@ def test_reopen_moves_closed_task_to_ready(closer):
 def test_cancel_on_done_task_is_invalid_state():
     gid = _create("already done")
     _ok("tasksmith_done", {"gid": gid})
-    assert _error("tasksmith_cancel", {"gid": gid})["code"] == "INVALID_STATE"
+    error = _error("tasksmith_cancel", {"gid": gid})
+    assert error["code"] == "INVALID_STATE"
+    assert error["details"]["gid"] == gid
     assert _state(gid) == "DONE"
 
 
 def test_reopen_on_review_task_is_invalid_state():
     gid = _create("in review")
-    assert _error("tasksmith_reopen", {"gid": gid})["code"] == "INVALID_STATE"
+    error = _error("tasksmith_reopen", {"gid": gid})
+    assert error["code"] == "INVALID_STATE"
+    assert error["details"]["gid"] == gid
     assert _state(gid) == "REVIEW"
+
+
+def test_approve_on_done_task_is_invalid_state():
+    gid = _create("already done")
+    _ok("tasksmith_done", {"gid": gid})
+    error = _error("tasksmith_approve", {"gid": gid})
+    assert error["code"] == "INVALID_STATE"
+    assert error["details"]["gid"] == gid
+    assert _state(gid) == "DONE"
+
+
+def test_done_on_cancelled_task_is_invalid_state():
+    gid = _create("cancelled")
+    _ok("tasksmith_cancel", {"gid": gid})
+    error = _error("tasksmith_done", {"gid": gid})
+    assert error["code"] == "INVALID_STATE"
+    assert error["details"]["gid"] == gid
+    assert _state(gid) == "CANCELLED"
 
 
 # 5. approve

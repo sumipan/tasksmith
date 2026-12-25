@@ -17,7 +17,11 @@ from tasksmith.runtime import task_store
 from tasksmith.settings import local_today, local_tz
 from tasksmith.store import TaskStore
 from tasksmith.tags import parse_tags, set_tags
-from tasksmith.transition import has_pipeline_status_line, transition_task
+from tasksmith.transition import (
+    InvalidTaskStateError,
+    has_pipeline_status_line,
+    transition_task,
+)
 
 __all__ = [
     "ExternalInputError",
@@ -300,8 +304,19 @@ def _current_state(task_gid: str) -> PipelineState:
     task = task_store().get_task(task_gid)
     raw = task_state(task)
     if raw is None:
-        raise ValueError("task has no pipeline state")
-    return PipelineState(raw)
+        raise InvalidTaskStateError("task has no pipeline state", gid=task_gid)
+    try:
+        return PipelineState(raw)
+    except ValueError as exc:
+        raise InvalidTaskStateError(str(exc), gid=task_gid) from exc
+
+
+def _require_fixed_format(task_gid: str) -> None:
+    body = task_store().get_task(task_gid).get("body")
+    if not isinstance(body, str) or parse_sections(body) is None or not is_controlled_notes(body):
+        raise InvalidTaskStateError(
+            "Task body is not in the fixed Control Plane format.", gid=task_gid
+        )
 
 
 def done(task_gid: str, *, note: str = "") -> dict:
@@ -309,8 +324,9 @@ def done(task_gid: str, *, note: str = "") -> dict:
     if state == PipelineState.DONE:
         return show(task_gid)
     if state == PipelineState.RUNNING:
-        raise ValueError(
-            "cannot mark RUNNING task done; wait for execution or use finish-node"
+        raise InvalidTaskStateError(
+            "cannot mark RUNNING task done; wait for execution or use finish-node",
+            gid=task_gid,
         )
     if state not in (
         PipelineState.READY,
@@ -318,7 +334,8 @@ def done(task_gid: str, *, note: str = "") -> dict:
         PipelineState.WAITING_HUMAN,
         PipelineState.BLOCKED,
     ):
-        raise ValueError(f"cannot mark {state.value} task done")
+        raise InvalidTaskStateError(f"cannot mark {state.value} task done", gid=task_gid)
+    _require_fixed_format(task_gid)
     transition_task(
         task_gid,
         state=PipelineState.DONE,
@@ -332,7 +349,8 @@ def done(task_gid: str, *, note: str = "") -> dict:
 def cancel(task_gid: str, *, note: str = "") -> dict:
     state = _current_state(task_gid)
     if state in (PipelineState.DONE, PipelineState.RUNNING, PipelineState.CANCELLED):
-        raise ValueError(f"cannot cancel {state.value} task")
+        raise InvalidTaskStateError(f"cannot cancel {state.value} task", gid=task_gid)
+    _require_fixed_format(task_gid)
     detail = "cancelled"
     if note.strip():
         detail = f"{detail}\n{note.strip()}"
@@ -350,7 +368,8 @@ def reopen(task_gid: str) -> dict:
     store = task_store()
     state = _current_state(task_gid)
     if state not in (PipelineState.DONE, PipelineState.BLOCKED, PipelineState.CANCELLED):
-        raise ValueError(f"cannot reopen {state.value} task")
+        raise InvalidTaskStateError(f"cannot reopen {state.value} task", gid=task_gid)
+    _require_fixed_format(task_gid)
     if state in (PipelineState.DONE, PipelineState.CANCELLED):
         store.update_task(task_gid, completed=False)
     transition_task(
@@ -367,23 +386,27 @@ def approve(task_gid: str, *, note: str = "") -> dict:
     if state == PipelineState.READY:
         return show(task_gid)
     if state != PipelineState.REVIEW:
-        raise ValueError(
-            f"cannot approve {state.value} task; only REVIEW tasks can be approved"
+        raise InvalidTaskStateError(
+            f"cannot approve {state.value} task; only REVIEW tasks can be approved",
+            gid=task_gid,
         )
     current = task_store().get_task(task_gid)
     body = current.get("body")
     if not isinstance(body, str):
-        raise ValueError("Task has no body.")
+        raise InvalidTaskStateError("Task has no body.", gid=task_gid)
     sections = parse_sections(body)
     if sections is None or not is_controlled_notes(body):
-        raise ValueError("Task body is not in the fixed Control Plane format.")
+        raise InvalidTaskStateError(
+            "Task body is not in the fixed Control Plane format.", gid=task_gid
+        )
     parent = current.get("parent")
     is_subtask = isinstance(parent, dict) and bool(parent.get("gid"))
     violations = check_design_doc(sections, body=body, is_subtask=is_subtask)
     if violations:
-        raise ValueError(
+        raise InvalidTaskStateError(
             "cannot approve: design doc violations\n"
-            + format_violations_comment(violations)
+            + format_violations_comment(violations),
+            gid=task_gid,
         )
     transition_task(
         task_gid,

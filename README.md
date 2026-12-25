@@ -354,7 +354,7 @@ Structured errors use a `code` from `CliError` in `tasksmith.frontend` or from t
 | `SECTIONS_INVALID` | `--sections-file` content fails validation, such as a wrongly typed `version`, `keywords` or `patterns` (`details.path`, `details.violations`) | `2` |
 | `UNKNOWN_FIELD` | `update --set` names an unknown field or a field that is not allowed on update (`details.fields` lists names) | `1` |
 | `NOT_FOUND` | Task id does not exist (`details.gid`) | `1` |
-| `INVALID_STATE` | `done` / `cancel` / `reopen` / `recover` / `finish-node` / `request-human` / `record-human-reply` is not valid for the current task state (`details.gid`) | `1` |
+| `INVALID_STATE` | `done` / `cancel` / `reopen` / `approve` / `recover` / `finish-node` / `request-human` / `record-human-reply` is not valid for the current task state (`details.gid`) | `1` |
 | `INVALID_VALUE` | A field value has the wrong shape; `tasksmith.intake.IntakeInputError`: a malformed due date, a broken `intake-seen.jsonl` line, or bad `mark_seen` / `register_items` arguments (the hint names the expected form or the ledger file and line) | `1` |
 | `REMOVED_ENV` | `tasksmith.runtime.RemovedEnvError`: `TASKSMITH_ROOT` is set (the hint says to unset it and pass `--root DIR`) | `2` |
 | `NOT_CONFIGURED` | `tasksmith.runtime.NotConfiguredError`: no task store or human channel is installed | `1` |

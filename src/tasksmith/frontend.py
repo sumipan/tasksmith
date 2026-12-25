@@ -166,13 +166,6 @@ def error_from_exception(
         )
     if isinstance(exc, ValueError):
         g = gid or "?"
-        if command in ("done", "cancel", "reopen", "approve"):
-            return CliError(
-                "INVALID_STATE",
-                str(exc),
-                hint="run 'tasksmith show <gid>' to check the current state",
-                details={"gid": str(g)},
-            )
         if command == "comment":
             return CliError(
                 "INVALID_VALUE",
