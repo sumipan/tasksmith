@@ -97,13 +97,9 @@ Keys in the **Control metadata** section that the core reads (from `src/tasksmit
 | `start_on` | Operators | `YYYY-MM-DD` earliest start date; tick holds AI nodes until this date in `Settings.timezone` |
 | `not_before` | Operators (`update --set`) | `YYYY-MM-DDTHH:MM`, optional offset; tick holds the node until then |
 | `location` | Operators | Parent location hint for reconcile |
-| `check` | EXTERNAL setup | Probe name: a built-in probe or a name in `Settings.probes` |
-| `check_at` | EXTERNAL setup | `YYYY-MM-DDTHH:MM` time of the next probe; without an offset it uses `Settings.timezone` |
-| `check_every` / `check_max` | EXTERNAL setup | Required positive integers (`external add` defaults: 60 and 5); `check_every` is the retry interval and `check_max` the attempt limit before `BLOCKED` |
+| `check` / `check_at` | EXTERNAL setup | `check`: probe name, a built-in probe or a name in `Settings.probes`; `check_at`: `YYYY-MM-DDTHH:MM` time of the next probe (without an offset it uses `Settings.timezone`) |
 | `check_window` | EXTERNAL setup | Optional `HH:MM-HH:MM` window for probes; midnight wrap allowed |
-| `check_params` | EXTERNAL setup | Optional JSON object of strings passed to the probe |
-| `report_to` | EXTERNAL setup | Optional target for `HumanChannel.follow_up` |
-| `check_in_quiet` | EXTERNAL setup | Optional; `yes` allows probes during `quiet_hours` |
+| `check_window` / `check_params` / `report_to` / `check_in_quiet` | EXTERNAL setup | All optional: `HH:MM-HH:MM` probe window (midnight wrap allowed); JSON object of strings passed to the probe; target for `HumanChannel.follow_up`; `yes` allows probes during `quiet_hours` |
 | `_checks` | Core | External probe attempt count |
 | `_remind` | Operators | `off` disables reminders |
 | `_waiting_since` | Core | ISO timestamp when human wait started |
