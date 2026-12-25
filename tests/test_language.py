@@ -43,3 +43,7 @@ def test_both_keys_is_valid() -> None:
 
 def test_neither_key() -> None:
     assert validate_pack(_pack(drop=[NEW])) == [f"missing messages.{NEW}"]
+
+
+def test_extra_unused_prefix_key_is_ignored() -> None:
+    assert validate_pack(_pack(add={"decompose.done_detail": "x"})) == []
