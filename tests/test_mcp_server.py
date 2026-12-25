@@ -40,10 +40,17 @@ def test_initialize_reports_name_version_and_instructions():
     assert result["instructions"] == mcp._INSTRUCTIONS
 
 
-def test_successful_call_text_matches_structured_content():
-    result = _tool("tasksmith_fields", {})["result"]
+def test_successful_object_result_text_matches_structured_content():
+    result = _tool("tasksmith_intake_seen", {})["result"]
     assert result["isError"] is False
     assert json.loads(result["content"][0]["text"]) == result["structuredContent"]
+
+
+def test_successful_array_result_has_text_only():
+    result = _tool("tasksmith_fields", {})["result"]
+    assert result["isError"] is False
+    assert isinstance(json.loads(result["content"][0]["text"]), list)
+    assert "structuredContent" not in result
 
 
 def test_failing_call_reports_error_in_structured_content():
