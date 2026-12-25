@@ -111,3 +111,34 @@ def test_cli_known_command_argument_error_keeps_command_hint(monkeypatch, tmp_pa
     err = capsys.readouterr().err
     assert "error[CLI_USAGE]" in err
     assert "hint: run 'tasksmith add --help'" in err
+
+
+def test_comment_has_no_special_case_in_error_from_exception() -> None:
+    assert _map(ValueError("v"), "comment") == _map(ValueError("v"), "show")
+
+
+def test_cli_comment_empty_text_hint(tmp_path, capsys) -> None:
+    from tasksmith.body import new_controlled_notes
+    from tasksmith.local import LocalTaskStore
+
+    gid = str(LocalTaskStore(tmp_path).create_task("t", body=new_controlled_notes(objective="o")))
+    runtime.set_task_store(None)
+    try:
+        assert cli.main(["--root", str(tmp_path), "comment", gid, "--text", " "]) == 1
+    finally:
+        runtime.set_task_store(None)
+    lines = capsys.readouterr().err.splitlines()
+    assert lines[0].startswith("error[INVALID_VALUE]: comment text must not be empty")
+    assert "PIPELINE_STATUS:" in lines[1] and "tasksmith fields" not in lines[1]
+
+
+def test_cli_list_overdue_with_done_hint(tmp_path, capsys) -> None:
+    runtime.set_task_store(None)
+    try:
+        code = cli.main(["--root", str(tmp_path), "list", "--status", "done", "--overdue"])
+    finally:
+        runtime.set_task_store(None)
+    err = capsys.readouterr().err
+    assert code == 1
+    assert "error[INVALID_VALUE]: overdue requires status='open'" in err
+    assert "--status open" in err and "tasksmith fields" not in err

@@ -298,7 +298,7 @@ The modules and names in the table are the public API. Every other module, and e
 | `tasksmith.settings` | `InvalidSettingsError`, `Settings`, `local_today`, `local_tz`, `parse_hhmm`, `set_settings`, `settings`, `settings_installed` |
 | `tasksmith.tags` | `TagGroup`, `parse_tags`, `set_tags`, `summarize` |
 | `tasksmith.tick` | `AdoptResult`, `FinishNodeResult`, `FinishNodeStatus`, `RecoverResult`, `RecoverStatus`, `SectionAssignment`, `SectionOutcome`, `TickResult`, `TickStatus`, `adopt_completions`, `aggregate_metrics`, `assign_sections`, `finish_node`, `recover`, `tick` |
-| `tasksmith.transition` | `InvalidTaskStateError`, `RollupResult`, `finish_running_task`, `pipeline_status_comment`, `rollup_parent_of_task`, `transition_task` |
+| `tasksmith.transition` | `InvalidTaskStateError`, `InvalidValueError`, `RollupResult`, `finish_running_task`, `pipeline_status_comment`, `rollup_parent_of_task`, `transition_task` |
 
 ## Errors and exit codes
 
@@ -315,8 +315,8 @@ The modules and names in the table are the public API. Every other module, and e
 | `SECTIONS_INVALID` | `--sections-file` content fails validation, such as a wrongly typed `version`, `project_gid`, `id`, `gid`, `name`, `default`, `keywords` (or one of its items) or `patterns` (`details.path`, `details.violations`) | `2` |  |
 | `UNKNOWN_FIELD` | `update --set` names an unknown field or one not allowed on update (`details.fields`) | `1` |  |
 | `NOT_FOUND` | Task id does not exist (`details.gid`) | `1` | `tasksmith.TaskNotFoundError` |
-| `INVALID_STATE` | The command is not valid for the current task state (`details.gid`) | `1` | `tasksmith.transition.InvalidTaskStateError` |
-| `INVALID_VALUE` | A field value has the wrong shape, such as a malformed due date or a broken `intake-seen.jsonl` line | `1` | `tasksmith.intake.IntakeInputError`, `tasksmith.external.ExternalValueError`, `tasksmith.fields.FieldValueError` |
+| `INVALID_STATE` | The command is not valid for the current task state, including a disallowed transition or a task without a state line or fixed-format body (`details.gid`) | `1` | `tasksmith.transition.InvalidTaskStateError` |
+| `INVALID_VALUE` | A field value has the wrong shape, such as a malformed due date, a broken `intake-seen.jsonl` line, a wrong `status` or `sort` for `list`, an `update` without changes, unusable `comment` text or a malformed subtask row | `1` | `tasksmith.intake.IntakeInputError`, `tasksmith.transition.InvalidValueError`, `tasksmith.external.ExternalValueError`, `tasksmith.fields.FieldValueError` |
 | `REMOVED_ENV` | `TASKSMITH_ROOT` is set; unset it and pass `--root DIR` | `2` | `tasksmith.runtime.RemovedEnvError` |
 | `NOT_CONFIGURED` | No task store or human channel is installed | `1` | `tasksmith.runtime.NotConfiguredError` |
 | `STORE_ERROR` | A store failure that is not an Asana error | `1` | `tasksmith.TaskStoreError` |

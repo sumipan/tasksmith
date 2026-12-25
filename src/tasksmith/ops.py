@@ -19,6 +19,7 @@ from tasksmith.store import TaskStore
 from tasksmith.tags import parse_tags, set_tags
 from tasksmith.transition import (
     InvalidTaskStateError,
+    InvalidValueError,
     has_pipeline_status_line,
     transition_task,
 )
@@ -155,11 +156,20 @@ def list_tasks(
     executor: str | None = None,
 ) -> list[dict]:
     if overdue and status != "open":
-        raise ValueError("overdue requires status='open'")
+        raise InvalidValueError(
+            "overdue requires status='open'",
+            hint="pass status='open' (CLI --status open) with overdue",
+        )
     if status not in ("open", "done", "all"):
-        raise ValueError(f"invalid status: {status!r}")
+        raise InvalidValueError(
+            f"invalid status: {status!r}",
+            hint="status must be one of: open, done, all",
+        )
     if sort not in ("due", "id"):
-        raise ValueError(f"invalid sort: {sort!r}")
+        raise InvalidValueError(
+            f"invalid sort: {sort!r}",
+            hint="sort must be one of: due, id",
+        )
     store = task_store()
     today = local_today()
     today_s = today.isoformat()
@@ -227,7 +237,10 @@ def _plan_update(
     normalized = validate(dict(changes), for_create=False, store=store)
     body = before.get("body") or ""
     if not body:
-        raise ValueError("task has no body")
+        raise InvalidValueError(
+            "task has no body",
+            hint=f"run 'tasksmith show {before.get('gid') or '<gid>'}' to check the task body",
+        )
     new_body, store_args = apply(body, normalized)
     if add_tags or remove_tags:
         current = parse_tags(new_body)
@@ -258,7 +271,10 @@ def preview_update(
     remove_tags: Sequence[str] = (),
 ) -> dict:
     if not changes and not add_tags and not remove_tags:
-        raise ValueError("no changes specified")
+        raise InvalidValueError(
+            "no changes specified",
+            hint="pass at least one field change or a tag to add or remove",
+        )
     store = task_store()
     before = store.get_task(task_gid)
     _, hypothetical = _plan_update(
@@ -279,7 +295,10 @@ def update(
     remove_tags: Sequence[str] = (),
 ) -> dict:
     if not changes and not add_tags and not remove_tags:
-        raise ValueError("no changes specified")
+        raise InvalidValueError(
+            "no changes specified",
+            hint="pass at least one field change or a tag to add or remove",
+        )
     store = task_store()
     before = store.get_task(task_gid)
     patch, hypothetical = _plan_update(
@@ -421,12 +440,21 @@ def approve(task_gid: str, *, note: str = "") -> dict:
     return show(task_gid)
 
 
+_COMMENT_HINT = (
+    "pass non-empty text without lines starting with 'PIPELINE_STATUS:'; "
+    "change the state with done, cancel or reopen"
+)
+
+
 def comment(task_gid: str, text: str) -> None:
     if not text or not text.strip():
-        raise ValueError("comment text must not be empty")
+        raise InvalidValueError("comment text must not be empty", hint=_COMMENT_HINT)
     body = text.strip()
     if has_pipeline_status_line(body):
-        raise ValueError("comment text must not contain a line starting with 'PIPELINE_STATUS:'")
+        raise InvalidValueError(
+            "comment text must not contain a line starting with 'PIPELINE_STATUS:'",
+            hint=_COMMENT_HINT,
+        )
     task_store().add_comment(task_gid, body)
 
 

@@ -6,11 +6,13 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 
 ### Added
 
+- New public name `tasksmith.transition.InvalidValueError` (code `INVALID_VALUE`, subclass of `TasksmithError` and `ValueError`), raised by `tasksmith.ops` for a wrong `list` status or sort, an `update` without changes, a task without a body and unusable `comment` text, and by `validate_subtask_row`. Each case carries its own hint; the `comment` hint no longer depends on the command name in the CLI and MCP layer.
 - New public names `tasksmith.fields.FieldValueError` and `tasksmith.external.ExternalValueError` (code `INVALID_VALUE`, subclasses of `TasksmithError` and `ValueError`), raised for wrong field and external-task values.
 - New public name `tasksmith.intake.IntakeInputError` (code `INVALID_VALUE`, subclass of `TasksmithError` and `ValueError`), raised for a malformed due date, a broken `intake-seen.jsonl` line, and bad `mark_seen` / `register_items` arguments.
 
 ### Changed
 
+- BREAKING: `transition_task` and `finish_running_task` now raise `InvalidTaskStateError` (`INVALID_STATE`, `details.gid`, `tasksmith show` hint) for a disallowed transition, a missing `state:` line, a task without a body and a body not in the fixed Control Plane format, instead of a plain `ValueError` reported as `INVALID_VALUE`. Migration: CLI and MCP callers that matched `INVALID_VALUE` for these cases match `INVALID_STATE`. Messages and exit codes are unchanged.
 - Wrong field values (`owner`, `not_before`, `depends_on`, `location`, `executor`, `tags`, sections, `check_at`, `check_window` and the rest) now carry a hint that names what the field expects, instead of the generic value-format hint; `external add` keeps that hint for a wrong `--at`. Error codes, messages and exit codes are unchanged.
 - BREAKING: a damaged comment file (`<id>.stories.jsonl`, a line that is not a JSON object, or a file that is not UTF-8) now raises `TaskDataCorruptError` (`STORE_CORRUPT`) from `get_task_stories`, with `details.gid`, `details.path` and `details.line` (not for bad UTF-8), instead of a plain `ValueError` reported as `INVALID_VALUE`. Migration: callers that matched `INVALID_VALUE` for this case match `STORE_CORRUPT`; exit codes are unchanged.
 - BREAKING: a sections file with a wrongly typed `default`, `id`, `gid`, `name`, `project_gid` or `keywords` item is now reported as `sections.type_error` (`SECTIONS_INVALID`, exit `2`), instead of being converted with `bool()` / `str()`. Migration: write `default` as a boolean and the other values as strings.

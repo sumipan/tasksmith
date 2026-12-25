@@ -165,16 +165,6 @@ def error_from_exception(
             details=exc.details,
         )
     if isinstance(exc, ValueError):
-        if command == "comment":
-            return CliError(
-                "INVALID_VALUE",
-                str(exc),
-                hint=(
-                    "pass non-empty text without lines starting with 'PIPELINE_STATUS:'; "
-                    "change the state with done, cancel or reopen"
-                ),
-                details={},
-            )
         return CliError(
             "INVALID_VALUE",
             str(exc),

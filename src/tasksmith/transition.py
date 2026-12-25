@@ -22,6 +22,7 @@ from tasksmith.runtime import task_store
 
 __all__ = [
     "InvalidTaskStateError",
+    "InvalidValueError",
     "RollupResult",
     "finish_running_task",
     "has_pipeline_status_line",
@@ -53,6 +54,13 @@ class InvalidTaskStateError(TasksmithError, ValueError):
             hint=hint if hint is not None else "run 'tasksmith show <gid>' to check the current state",
             details={"gid": str(gid)} if gid is not None else {},
         )
+
+
+class InvalidValueError(TasksmithError, ValueError):
+    """A value passed to an operation is not valid."""
+
+    code = "INVALID_VALUE"
+
 
 _PIPELINE_STATUS_RE = re.compile(r"^PIPELINE_STATUS:(.*)$", re.M)
 
@@ -153,9 +161,10 @@ def pipeline_status_comment(
         body += "\n\n"
     return f"{body}PIPELINE_STATUS: {state.value}\nACTOR: {actor}\nEXECUTION_ID: {execution_id}"
 
-def _transition_not_allowed(task_gid: str, from_label: str, to_state: PipelineState) -> ValueError:
-    return ValueError(
-        f"task {task_gid}: transition {from_label} -> {to_state.value} is not allowed"
+def _transition_not_allowed(task_gid: str, from_label: str, to_state: PipelineState) -> InvalidTaskStateError:
+    return InvalidTaskStateError(
+        f"task {task_gid}: transition {from_label} -> {to_state.value} is not allowed",
+        gid=task_gid,
     )
 
 
@@ -164,7 +173,7 @@ def _parse_current_pipeline_state(
 ) -> PipelineState:
     old_state_raw = parse_meta_field(sections, "state")
     if not old_state_raw:
-        raise ValueError("Control metadata has no state: line.")
+        raise InvalidTaskStateError("Control metadata has no state: line.", gid=task_gid)
     try:
         return PipelineState(old_state_raw)
     except ValueError as exc:
@@ -201,10 +210,12 @@ def _apply_task_transition(
     )
     body = current.get("body")
     if not isinstance(body, str):
-        raise ValueError("Task has no body.")
+        raise InvalidTaskStateError("Task has no body.", gid=task_gid)
     sections = parse_sections(body)
     if sections is None or not is_controlled_notes(body):
-        raise ValueError("Task body is not in the fixed Control Plane format.")
+        raise InvalidTaskStateError(
+            "Task body is not in the fixed Control Plane format.", gid=task_gid
+        )
     current_state = _parse_current_pipeline_state(task_gid, sections, requested=state)
     _assert_transition_allowed(
         task_gid, current_state, state, allow_run_end=allow_run_end
@@ -298,17 +309,29 @@ def validate_subtask_row(row: Mapping[str, Any], idx: int) -> tuple[str, bool, s
     """Row check shared by the subtask reorder plan and parent due-date rollup. Return (gid, completed, due_str)."""
     gid = row.get("gid")
     if not isinstance(gid, str) or not gid:
-        raise ValueError(f"Row {idx} gid is empty or not a string: {gid!r}")
+        raise InvalidValueError(
+            f"Row {idx} gid is empty or not a string: {gid!r}",
+            hint="gid must be a non-empty string",
+        )
 
     completed = row.get("completed")
     if not isinstance(completed, bool):
-        raise ValueError(f"gid={gid!r} completed is not a bool: {completed!r}")
+        raise InvalidValueError(
+            f"gid={gid!r} completed is not a bool: {completed!r}",
+            hint="completed must be true or false",
+        )
 
     due_on = row.get("due_on")
     if due_on is not None and due_on != "" and not isinstance(due_on, str):
-        raise ValueError(f"gid={gid!r} due_on is invalid: {due_on!r}")
+        raise InvalidValueError(
+            f"gid={gid!r} due_on is invalid: {due_on!r}",
+            hint="due_on must be a YYYY-MM-DD string or empty",
+        )
     if isinstance(due_on, str) and due_on and not _DATE_RE.match(due_on):
-        raise ValueError(f"gid={gid!r} due_on is not in YYYY-MM-DD format: {due_on!r}")
+        raise InvalidValueError(
+            f"gid={gid!r} due_on is not in YYYY-MM-DD format: {due_on!r}",
+            hint="due_on must be a YYYY-MM-DD string or empty",
+        )
 
     due_str = due_on if isinstance(due_on, str) and due_on else ""
     return gid, completed, due_str
