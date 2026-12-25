@@ -1039,7 +1039,7 @@ def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str,
                 dry_run=args.dry_run,
             )
         except ops.ExternalInputError as exc:
-            _cli_usage(str(exc), command="external add")
+            _cli_usage(str(exc), hint=exc.hint, command="external add")
         if args.dry_run:
             if args.json:
                 print(json.dumps(ext_result, ensure_ascii=False))

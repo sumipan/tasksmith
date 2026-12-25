@@ -284,7 +284,7 @@ The modules and names in the table are the public API. Every other module, and e
 | `tasksmith.cli` | `main` |
 | `tasksmith.events` | `EVENT_KINDS`, `EventKind`, `EventSink`, `NullSink`, `TasksmithEvent`, `first_line`, `safe_emit`, `utc_now_iso` |
 | `tasksmith.execution` | `EngineFailed`, `EngineUnavailable`, `Executor`, `ExecutorKind`, `GhdagExecutor`, `GhdagThinker`, `QuotaSetupError`, `Thinker`, `executor`, `executor_kind`, `parse_executor`, `set_executor`, `set_thinker`, `thinker` |
-| `tasksmith.external` | `BUILTIN_PROBES`, `Probe`, `ProbeResult`, `ProbeStatus`, `new_external_body`, `parse_check_at`, `parse_check_params`, `resolve_probe` |
+| `tasksmith.external` | `BUILTIN_PROBES`, `ExternalValueError`, `Probe`, `ProbeResult`, `ProbeStatus`, `new_external_body`, `parse_check_at`, `parse_check_params`, `resolve_probe` |
 | `tasksmith.file_channel` | `FileChannel` |
 | `tasksmith.gates` | `check_design_doc` |
 | `tasksmith.human` | `HumanChannel`, `RequestHumanResult`, `RecordHumanReplyResult`, `request_human`, `record_human_reply` |
@@ -316,7 +316,7 @@ The modules and names in the table are the public API. Every other module, and e
 | `UNKNOWN_FIELD` | `update --set` names an unknown field or one not allowed on update (`details.fields`) | `1` |  |
 | `NOT_FOUND` | Task id does not exist (`details.gid`) | `1` | `tasksmith.TaskNotFoundError` |
 | `INVALID_STATE` | The command is not valid for the current task state (`details.gid`) | `1` | `tasksmith.transition.InvalidTaskStateError` |
-| `INVALID_VALUE` | A field value has the wrong shape, such as a malformed due date or a broken `intake-seen.jsonl` line | `1` | `tasksmith.intake.IntakeInputError` |
+| `INVALID_VALUE` | A field value has the wrong shape, such as a malformed due date or a broken `intake-seen.jsonl` line | `1` | `tasksmith.intake.IntakeInputError`, `tasksmith.external.ExternalValueError`, `tasksmith.fields.FieldValueError` |
 | `REMOVED_ENV` | `TASKSMITH_ROOT` is set; unset it and pass `--root DIR` | `2` | `tasksmith.runtime.RemovedEnvError` |
 | `NOT_CONFIGURED` | No task store or human channel is installed | `1` | `tasksmith.runtime.NotConfiguredError` |
 | `STORE_ERROR` | A store failure that is not an Asana error | `1` | `tasksmith.TaskStoreError` |

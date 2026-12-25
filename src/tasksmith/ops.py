@@ -463,7 +463,7 @@ def external_add(
         try:
             check_at = parse_check_at(at or "")
         except ValueError as exc:
-            raise ExternalInputError(str(exc)) from exc
+            raise ExternalInputError(str(exc), hint=getattr(exc, "hint", None)) from exc
     body = new_external_body(
         objective=title,
         check=check,

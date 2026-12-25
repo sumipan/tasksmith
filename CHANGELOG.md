@@ -6,10 +6,12 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 
 ### Added
 
+- New public names `tasksmith.fields.FieldValueError` and `tasksmith.external.ExternalValueError` (code `INVALID_VALUE`, subclasses of `TasksmithError` and `ValueError`), raised for wrong field and external-task values.
 - New public name `tasksmith.intake.IntakeInputError` (code `INVALID_VALUE`, subclass of `TasksmithError` and `ValueError`), raised for a malformed due date, a broken `intake-seen.jsonl` line, and bad `mark_seen` / `register_items` arguments.
 
 ### Changed
 
+- Wrong field values (`owner`, `not_before`, `depends_on`, `location`, `executor`, `tags`, sections, `check_at`, `check_window` and the rest) now carry a hint that names what the field expects, instead of the generic value-format hint; `external add` keeps that hint for a wrong `--at`. Error codes, messages and exit codes are unchanged.
 - BREAKING: a damaged comment file (`<id>.stories.jsonl`, a line that is not a JSON object, or a file that is not UTF-8) now raises `TaskDataCorruptError` (`STORE_CORRUPT`) from `get_task_stories`, with `details.gid`, `details.path` and `details.line` (not for bad UTF-8), instead of a plain `ValueError` reported as `INVALID_VALUE`. Migration: callers that matched `INVALID_VALUE` for this case match `STORE_CORRUPT`; exit codes are unchanged.
 - BREAKING: a sections file with a wrongly typed `default`, `id`, `gid`, `name`, `project_gid` or `keywords` item is now reported as `sections.type_error` (`SECTIONS_INVALID`, exit `2`), instead of being converted with `bool()` / `str()`. Migration: write `default` as a boolean and the other values as strings.
 - BREAKING: `tasksmith.pending.lookup` and `find_by_loop_id` now raise `PendingStateError` (`PENDING_STATE`, `details.path`, `details.key`, `details.reason`) for a damaged entry in `pending.json` instead of returning `None` or skipping it; `lookup` still returns `None` for an absent key. Migration: fix or remove the named entry (`unregister` removes it).

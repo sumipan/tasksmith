@@ -16,6 +16,7 @@ from tasksmith.body import (
     set_start_on,
     update_meta_field,
 )
+from tasksmith.errors import TasksmithError
 from tasksmith.execution import parse_executor
 from tasksmith.external import parse_check_at
 from tasksmith.model import FLOW_DAG, FLOW_PERSONAL, OwnerType
@@ -23,7 +24,37 @@ from tasksmith.reconcile import body_depends_on
 from tasksmith.store import TaskNotFoundError, TaskStore
 from tasksmith.tags import parse_tags, set_tags
 
-__all__ = ["FIELDS", "Field", "apply", "read", "validate"]
+__all__ = ["FIELDS", "Field", "FieldValueError", "apply", "read", "validate"]
+
+
+class FieldValueError(TasksmithError, ValueError):
+    """A wrong task field value."""
+
+    code = "INVALID_VALUE"
+
+
+_OWNER_HINT = f"pass owner={OwnerType.AI.value} or owner={OwnerType.HUMAN.value}"
+_NOT_BEFORE_HINT = (
+    "pass not_before as a local time in YYYY-MM-DDTHH:MM form, such as 2026-01-31T09:00, "
+    "optionally with Z or +HH:MM; pass an empty value to clear it"
+)
+_DEPENDS_ON_HINT = "pass depends_on as a comma-separated list of task ids"
+_TASK_ID_HINT = "run 'tasksmith list' to find task ids"
+_LOCATION_HINT = "pass location as one line of text"
+_EXECUTOR_HINT = (
+    "pass executor as <kind>:<name>, such as skill:review; "
+    "see 'tasksmith fields' for the kinds"
+)
+_TAGS_HINT = "pass tags as a list of names without commas or line breaks"
+_BODY_HINT = (
+    "the task body is not in the tasksmith format; run 'tasksmith show <gid>' to inspect it"
+)
+_EXTERNAL_OWNER_HINT = "EXTERNAL tasks keep their owner; cancel the task and add a new one instead"
+_META_FIELD_HINT = "see 'tasksmith fields'"
+_NAME_HINT = "pass name as non-empty text"
+_SECTION_HINT = "pass section as non-empty text"
+_DUE_ON_EMPTY_HINT = "pass due_on as non-empty text"
+_PARENT_HINT = "pass parent as a task id"
 
 _SECTION_FIELDS = frozenset(
     {"objective", "deliverables", "procedure", "acceptance", "judgments", "references"}
@@ -42,21 +73,23 @@ def _norm_depends_on(value: object, store: TaskStore) -> list[str]:
     elif isinstance(value, Sequence) and not isinstance(value, str):
         parts = [str(p).strip() for p in value if str(p).strip()]
     else:
-        raise ValueError(f"invalid depends_on: {value!r}")
+        raise FieldValueError(f"invalid depends_on: {value!r}", hint=_DEPENDS_ON_HINT)
     for gid in parts:
         try:
             store.get_task(gid)
         except TaskNotFoundError as exc:
-            raise ValueError(f"depends_on task not found: {gid}") from exc
+            raise FieldValueError(
+                f"depends_on task not found: {gid}", hint=_TASK_ID_HINT
+            ) from exc
     return parts
 
 
 def _norm_owner(value: object) -> str:
     if not isinstance(value, str):
-        raise ValueError(f"invalid owner: {value!r}")
+        raise FieldValueError(f"invalid owner: {value!r}", hint=_OWNER_HINT)
     text = value.strip()
     if text not in (OwnerType.HUMAN.value, OwnerType.AI.value):
-        raise ValueError(f"invalid owner: {value!r}")
+        raise FieldValueError(f"invalid owner: {value!r}", hint=_OWNER_HINT)
     return text
 
 
@@ -64,23 +97,25 @@ def _norm_not_before(value: object) -> str | None:
     if value is None or value == "":
         return None
     if not isinstance(value, str):
-        raise ValueError(f"invalid not_before: {value!r}")
+        raise FieldValueError(f"invalid not_before: {value!r}", hint=_NOT_BEFORE_HINT)
     try:
         return parse_check_at(value).isoformat()
     except ValueError:
-        raise ValueError(f"invalid not_before: {value!r}") from None
+        raise FieldValueError(
+            f"invalid not_before: {value!r}", hint=_NOT_BEFORE_HINT
+        ) from None
 
 
 def _norm_location(value: object) -> str | None:
     if value is None or value == "":
         return None
     if not isinstance(value, str):
-        raise ValueError(f"invalid location: {value!r}")
+        raise FieldValueError(f"invalid location: {value!r}", hint=_LOCATION_HINT)
     text = value.strip()
     if not text:
         return None
     if "\n" in text or "\r" in text:
-        raise ValueError(f"invalid location: {value!r}")
+        raise FieldValueError(f"invalid location: {value!r}", hint=_LOCATION_HINT)
     return text
 
 
@@ -88,12 +123,12 @@ def _norm_executor(value: object) -> str | None:
     if value is None or value == "":
         return None
     if not isinstance(value, str):
-        raise ValueError(f"invalid executor: {value!r}")
+        raise FieldValueError(f"invalid executor: {value!r}", hint=_EXECUTOR_HINT)
     text = value.strip()
     if not text:
         return None
     if parse_executor(text) is None:
-        raise ValueError(f"invalid executor: {value!r}")
+        raise FieldValueError(f"invalid executor: {value!r}", hint=_EXECUTOR_HINT)
     return text
 
 
@@ -101,19 +136,19 @@ def _norm_tags(value: object) -> list[str]:
     if value is None:
         return []
     if isinstance(value, str):
-        raise ValueError(f"invalid tags: {value!r}")
+        raise FieldValueError(f"invalid tags: {value!r}", hint=_TAGS_HINT)
     if not isinstance(value, Sequence):
-        raise ValueError(f"invalid tags: {value!r}")
+        raise FieldValueError(f"invalid tags: {value!r}", hint=_TAGS_HINT)
     out: list[str] = []
     seen: set[str] = set()
     for raw in value:
         if not isinstance(raw, str):
-            raise ValueError(f"invalid tag name: {raw!r}")
+            raise FieldValueError(f"invalid tag name: {raw!r}", hint=_TAGS_HINT)
         name = raw.strip()
         if not name:
-            raise ValueError("tag name must not be empty")
+            raise FieldValueError("tag name must not be empty", hint=_TAGS_HINT)
         if "," in name or "\n" in name or "\r" in name:
-            raise ValueError(f"invalid tag name: {raw!r}")
+            raise FieldValueError(f"invalid tag name: {raw!r}", hint=_TAGS_HINT)
         if name not in seen:
             seen.add(name)
             out.append(name)
@@ -127,7 +162,8 @@ def _norm_section_text(value: object, field: str) -> str | list[str]:
         return value
     if field in ("acceptance", "deliverables") and isinstance(value, Sequence):
         return [str(x) for x in value]
-    raise ValueError(f"invalid {field}: {value!r}")
+    shape = "text or a list of strings" if field in ("acceptance", "deliverables") else "text"
+    raise FieldValueError(f"invalid {field}: {value!r}", hint=f"pass {field} as {shape}")
 
 
 @dataclass(frozen=True)
@@ -308,6 +344,14 @@ _CREATE_NAMES = {f.name for f in FIELDS if f.on_create}
 _UPDATE_NAMES = {f.name for f in FIELDS if f.on_update}
 
 
+def _names_hint(for_create: bool) -> str:
+    if for_create:
+        names = ", ".join(f.name for f in FIELDS if f.on_create)
+        return f"creatable fields: {names}; see 'tasksmith fields'"
+    names = ", ".join(f.name for f in FIELDS if f.on_update)
+    return f"updatable fields: {names}; see 'tasksmith fields'"
+
+
 def validate(
     values: Mapping[str, object],
     *,
@@ -317,29 +361,31 @@ def validate(
     allowed = _CREATE_NAMES if for_create else _UPDATE_NAMES
     unknown = sorted(k for k in values if k not in _FIELD_BY_NAME)
     if unknown:
-        raise ValueError(f"unknown fields: {', '.join(unknown)}")
+        raise FieldValueError(f"unknown fields: {', '.join(unknown)}", hint=_names_hint(for_create))
     disallowed = sorted(k for k in values if k not in allowed)
     if disallowed:
         mode = "create" if for_create else "update"
-        raise ValueError(f"fields not allowed on {mode}: {', '.join(disallowed)}")
+        raise FieldValueError(
+            f"fields not allowed on {mode}: {', '.join(disallowed)}", hint=_names_hint(for_create)
+        )
 
     out: dict[str, object] = {}
     for key, raw in values.items():
         if key == "name":
             if not isinstance(raw, str) or not raw.strip():
-                raise ValueError("name must be a non-empty string")
+                raise FieldValueError("name must be a non-empty string", hint=_NAME_HINT)
             out["name"] = raw.strip()
         elif key == "due_on":
             if raw is None or raw == "":
                 if for_create:
                     continue
-                raise ValueError("due_on must not be empty")
+                raise FieldValueError("due_on must not be empty", hint=_DUE_ON_EMPTY_HINT)
             from tasksmith.intake import parse_due_on
 
             out["due_on"] = parse_due_on(raw)
         elif key == "section":
             if not isinstance(raw, str) or not raw.strip():
-                raise ValueError("section must be a non-empty string")
+                raise FieldValueError("section must be a non-empty string", hint=_SECTION_HINT)
             out["section"] = raw.strip()
         elif key == "owner":
             out["owner"] = _norm_owner(raw)
@@ -362,17 +408,19 @@ def validate(
             out["tags"] = _norm_tags(raw)
         elif key == "parent":
             if not isinstance(raw, str) or not raw.strip():
-                raise ValueError(f"invalid parent: {raw!r}")
+                raise FieldValueError(f"invalid parent: {raw!r}", hint=_PARENT_HINT)
             parent_gid = raw.strip()
             try:
                 store.get_task(parent_gid)
             except TaskNotFoundError as exc:
-                raise ValueError(f"parent task not found: {parent_gid}") from exc
+                raise FieldValueError(
+                    f"parent task not found: {parent_gid}", hint=_TASK_ID_HINT
+                ) from exc
             out["parent"] = parent_gid
         elif key in _SECTION_FIELDS:
             out[key] = _norm_section_text(raw, key)
         else:
-            raise ValueError(f"unknown field: {key}")
+            raise FieldValueError(f"unknown field: {key}", hint=_names_hint(for_create))
     return out
 
 
@@ -381,10 +429,12 @@ def _apply_meta(body: str, key: str, value: object) -> str:
         assert isinstance(value, str)
         sections = parse_sections(body)
         if sections is None:
-            raise ValueError("body is not controlled")
+            raise FieldValueError("body is not controlled", hint=_BODY_HINT)
         current = parse_meta_field(sections, "owner")
         if current == OwnerType.EXTERNAL.value and value != OwnerType.EXTERNAL.value:
-            raise ValueError("cannot change owner on EXTERNAL tasks")
+            raise FieldValueError(
+                "cannot change owner on EXTERNAL tasks", hint=_EXTERNAL_OWNER_HINT
+            )
         body = update_meta_field(body, "owner", value)
         flow = FLOW_PERSONAL if value == OwnerType.HUMAN.value else FLOW_DAG
         return update_meta_field(body, "flow", flow)
@@ -408,14 +458,14 @@ def _apply_meta(body: str, key: str, value: object) -> str:
     if key == "tags":
         assert isinstance(value, list)
         return set_tags(body, value)
-    raise ValueError(f"not a meta field: {key}")
+    raise FieldValueError(f"not a meta field: {key}", hint=_META_FIELD_HINT)
 
 
 def _apply_section(body: str, key: str, value: object) -> str:
     if value is None or value == "":
         sections = parse_sections(body)
         if sections is None:
-            raise ValueError("body is not controlled")
+            raise FieldValueError("body is not controlled", hint=_BODY_HINT)
         sections[key] = ""
         return serialize_sections(sections)
     if key == "acceptance":
@@ -424,14 +474,14 @@ def _apply_section(body: str, key: str, value: object) -> str:
         return replace_editable_sections(body, deliverables=cast("str | Sequence[str]", value))
     sections = parse_sections(body)
     if sections is None:
-        raise ValueError("body is not controlled")
+        raise FieldValueError("body is not controlled", hint=_BODY_HINT)
     sections[key] = str(value).strip() if isinstance(value, str) else str(value)
     return serialize_sections(sections)
 
 
 def apply(body: str, values: Mapping[str, object]) -> tuple[str, dict[str, object]]:
     if not is_controlled_notes(body):
-        raise ValueError("body is not controlled")
+        raise FieldValueError("body is not controlled", hint=_BODY_HINT)
     store_args: dict[str, object] = {}
     updated = body
     for key, value in values.items():

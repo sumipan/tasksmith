@@ -12,11 +12,13 @@ from pathlib import Path
 from typing import Any
 
 from tasksmith.body import build_controlled_notes, parse_meta_field, update_meta_field
+from tasksmith.errors import TasksmithError
 from tasksmith.model import OwnerType, PipelineState, Violation
 from tasksmith.settings import local_tz, parse_hhmm, settings
 
 __all__ = [
     "BUILTIN_PROBES",
+    "ExternalValueError",
     "Probe",
     "ProbeResult",
     "ProbeStatus",
@@ -35,6 +37,20 @@ _CHECK_AT_RE = re.compile(
 )
 
 
+class ExternalValueError(TasksmithError, ValueError):
+    """A wrong external-task value such as check_at, check_window or probe status."""
+
+    code = "INVALID_VALUE"
+
+
+_CHECK_AT_HINT = (
+    "pass a local time in YYYY-MM-DDTHH:MM form, such as 2026-01-31T09:00, "
+    "optionally with Z or +HH:MM"
+)
+_CHECK_WINDOW_HINT = "pass check_window as HH:MM-HH:MM, such as 09:00-18:00"
+_PROBE_STATUS_HINT = "return ProbeResult with status done, continue or speak"
+
+
 class ProbeStatus(str, Enum):
     DONE = "done"
     CONTINUE = "continue"
@@ -50,8 +66,9 @@ class ProbeStatus(str, Enum):
                 return cls(normalized)
             except ValueError:
                 pass
-        raise ValueError(
-            f"ProbeResult.status must be one of done, continue, speak; got {value!r}"
+        raise ExternalValueError(
+            f"ProbeResult.status must be one of done, continue, speak; got {value!r}",
+            hint=_PROBE_STATUS_HINT,
         )
 
 
@@ -75,17 +92,21 @@ def _parse_window(window: str) -> tuple[tuple[int, int], tuple[int, int]]:
     halves = window.strip().split("-")
     try:
         if len(halves) != 2 or any(h != h.strip() for h in halves):
-            raise ValueError(f"Not in HH:MM-HH:MM format: {window!r}")
+            raise ExternalValueError(
+                f"Not in HH:MM-HH:MM format: {window!r}", hint=_CHECK_WINDOW_HINT
+            )
         return parse_hhmm(halves[0]), parse_hhmm(halves[1])
     except ValueError as exc:
-        raise ValueError(f"invalid check_window: {window!r}") from exc
+        raise ExternalValueError(
+            f"invalid check_window: {window!r}", hint=_CHECK_WINDOW_HINT
+        ) from exc
 
 
 def parse_check_at(value: str) -> datetime:
     """Parse check_at into an aware datetime (Settings.timezone when no offset)."""
     raw = (value or "").strip()
     if not raw:
-        raise ValueError("empty check_at")
+        raise ExternalValueError("empty check_at", hint=_CHECK_AT_HINT)
     if raw.endswith("Z"):
         raw = raw[:-1] + "+00:00"
     try:
@@ -98,7 +119,7 @@ def parse_check_at(value: str) -> datetime:
         pass
     m = _CHECK_AT_RE.match(raw)
     if not m:
-        raise ValueError(f"invalid check_at: {value!r}")
+        raise ExternalValueError(f"invalid check_at: {value!r}", hint=_CHECK_AT_HINT)
     y, mo, d = (int(x) for x in m.group(1).split("-"))
     hh, mm = int(m.group(2)), int(m.group(3))
     return datetime(y, mo, d, hh, mm, tzinfo=local_tz())
