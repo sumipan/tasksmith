@@ -11,6 +11,7 @@ __all__ = [
     "TaskNotFoundError",
     "TaskStore",
     "TaskStoreError",
+    "reject_removed_store_kwargs",
 ]
 
 
@@ -139,3 +140,14 @@ class TaskStore(Protocol):
 
     def ai_actor_names(self) -> frozenset[str]:
         """Names treated as automation when reading story authors."""
+
+
+def reject_removed_store_kwargs(method_name: str, removed: dict[str, object]) -> None:
+    if "assign_owner" in removed:
+        raise TypeError(
+            f"{method_name}() no longer accepts 'assign_owner'; "
+            "the owner is the 'owner:' line in the control metadata of body"
+        )
+    if removed:
+        name = next(iter(removed))
+        raise TypeError(f"{method_name}() got an unexpected keyword argument '{name}'")

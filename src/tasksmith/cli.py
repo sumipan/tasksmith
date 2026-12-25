@@ -449,13 +449,13 @@ def _cli_args_finish_node(p: argparse.ArgumentParser) -> None:
     p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
 
 
-def _cli_args_recover(p: argparse.ArgumentParser) -> None:
+def _cli_args_task_note_json(p: argparse.ArgumentParser) -> None:
     p.add_argument("task_gid", help="Task GID.")
-    p.add_argument("--project", dest="project_gid", default=None, help="Project GID filter.")
+    p.add_argument("--note", default="", help="Note text.")
     p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
 
 
-def _cli_args_request_human(p: argparse.ArgumentParser) -> None:
+def _cli_args_task_project_json(p: argparse.ArgumentParser) -> None:
     p.add_argument("task_gid", help="Task GID.")
     p.add_argument("--project", dest="project_gid", default=None, help="Project GID filter.")
     p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
@@ -588,26 +588,8 @@ def _cli_args_update(p: argparse.ArgumentParser) -> None:
     p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
 
 
-def _cli_args_done(p: argparse.ArgumentParser) -> None:
-    p.add_argument("task_gid", help="Task GID.")
-    p.add_argument("--note", default="", help="Note text.")
-    p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
-
-
-def _cli_args_cancel(p: argparse.ArgumentParser) -> None:
-    p.add_argument("task_gid", help="Task GID.")
-    p.add_argument("--note", default="", help="Note text.")
-    p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
-
-
 def _cli_args_reopen(p: argparse.ArgumentParser) -> None:
     p.add_argument("task_gid", help="Task GID.")
-    p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
-
-
-def _cli_args_approve(p: argparse.ArgumentParser) -> None:
-    p.add_argument("task_gid", help="Task GID.")
-    p.add_argument("--note", default="", help="Note text.")
     p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
 
 
@@ -631,18 +613,18 @@ _CLI_ARGUMENTS: dict[str, Callable[[argparse.ArgumentParser], None]] = {
     "intake-seen": _cli_args_intake_seen,
     "external-add": _cli_args_external_add,
     "update": _cli_args_update,
-    "done": _cli_args_done,
-    "cancel": _cli_args_cancel,
+    "done": _cli_args_task_note_json,
+    "cancel": _cli_args_task_note_json,
     "reopen": _cli_args_reopen,
-    "approve": _cli_args_approve,
+    "approve": _cli_args_task_note_json,
     "comment": _cli_args_comment,
     "reconcile": _cli_args_reconcile,
     "tick": _cli_args_tick,
     "section": _cli_args_section,
     "adopt": _cli_args_adopt,
     "finish-node": _cli_args_finish_node,
-    "recover": _cli_args_recover,
-    "request-human": _cli_args_request_human,
+    "recover": _cli_args_task_project_json,
+    "request-human": _cli_args_task_project_json,
     "record-human-reply": _cli_args_record_human_reply,
     "metrics": _cli_args_metrics,
     "mcp": _cli_args_mcp,

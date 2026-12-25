@@ -11,7 +11,12 @@ from ghdag.io import atomic_write_text
 
 from tasksmith._filelock import file_lock
 from tasksmith.events import utc_now_iso
-from tasksmith.store import TaskDataCorruptError, TaskNotFoundError, TaskStoreError
+from tasksmith.store import (
+    TaskDataCorruptError,
+    TaskNotFoundError,
+    TaskStoreError,
+    reject_removed_store_kwargs,
+)
 
 __all__ = ["LocalTaskStore"]
 
@@ -26,17 +31,6 @@ def _raw_body(raw: dict) -> str:
     if isinstance(notes, str) and notes:
         return notes
     return ""
-
-
-def _reject_removed_store_kwargs(method_name: str, removed: dict[str, object]) -> None:
-    if "assign_owner" in removed:
-        raise TypeError(
-            f"{method_name}() no longer accepts 'assign_owner'; "
-            "the owner is the 'owner:' line in the control metadata of body"
-        )
-    if removed:
-        name = next(iter(removed))
-        raise TypeError(f"{method_name}() got an unexpected keyword argument '{name}'")
 
 
 def _load_task_json(path: Path, task_gid: str) -> dict:
@@ -110,7 +104,7 @@ class LocalTaskStore:
         body: str | None = None,
         **removed: object,
     ) -> str:
-        _reject_removed_store_kwargs("create_task", removed)
+        reject_removed_store_kwargs("create_task", removed)
         return self._create_task_record(
             name,
             parent=None,
@@ -131,7 +125,7 @@ class LocalTaskStore:
         body: str | None = None,
         **removed: object,
     ) -> str:
-        _reject_removed_store_kwargs("create_subtask", removed)
+        reject_removed_store_kwargs("create_subtask", removed)
         self._require_task_file(parent_gid)
         return self._create_task_record(
             name,
