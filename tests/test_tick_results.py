@@ -64,3 +64,47 @@ def test_finish_node_dry_run_prints_running(capsys, tmp_path) -> None:
     assert code == 0 and out.startswith("RUNNING: ")
     code, out, _ = _run(capsys, body, [*argv, "--json"])
     assert code == 0 and json.loads(out)["status"] == "RUNNING"
+
+
+def _make_task(tmp_path, state):
+    from tasksmith.local import LocalTaskStore
+
+    body = update_meta_field(new_controlled_notes(objective="o"), "state", state)
+    return str(LocalTaskStore(tmp_path).create_task("t", body=body))
+
+
+def test_recover_not_blocked_reports_invalid_state(capsys, tmp_path) -> None:
+    gid = _make_task(tmp_path, "REVIEW")
+    code = cli.main(["--root", str(tmp_path), "recover", gid])
+    captured = capsys.readouterr()
+    lines = captured.err.splitlines()
+    assert code == 1
+    assert lines[0].startswith("error[INVALID_STATE]:")
+    assert "hint:" in lines[1] and "tasksmith show" in lines[1]
+    assert "error: error" not in captured.err and "]: error:" not in captured.err
+    assert captured.out == ""
+
+
+def test_recover_not_blocked_json_keeps_result_object(capsys, tmp_path) -> None:
+    gid = _make_task(tmp_path, "REVIEW")
+    code = cli.main(["--root", str(tmp_path), "recover", gid, "--json"])
+    payload = json.loads(capsys.readouterr().out)
+    assert code == 1
+    assert set(payload) == {"status", "task_gid", "message"}
+    assert payload["status"] == "error"
+    assert not payload["message"].startswith("error:")
+
+
+def test_recover_unknown_id_reports_not_found(capsys, tmp_path) -> None:
+    code = cli.main(["--root", str(tmp_path), "recover", "999"])
+    assert code == 1
+    assert "error[NOT_FOUND]" in capsys.readouterr().err
+
+
+def test_recover_blocked_prints_recovered_unchanged(capsys, tmp_path) -> None:
+    gid = _make_task(tmp_path, "BLOCKED")
+    code = cli.main(["--root", str(tmp_path), "recover", gid])
+    captured = capsys.readouterr()
+    assert code == 0
+    assert captured.out == f"recovered: {gid} BLOCKED → READY\n"
+    assert captured.err == ""

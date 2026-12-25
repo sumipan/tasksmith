@@ -354,7 +354,7 @@ Structured errors use a `code` from `CliError` in `tasksmith.frontend` or from t
 | `SECTIONS_INVALID` | `--sections-file` content fails validation, such as a wrongly typed `version`, `keywords` or `patterns` (`details.path`, `details.violations`) | `2` |
 | `UNKNOWN_FIELD` | `update --set` names an unknown field or a field that is not allowed on update (`details.fields` lists names) | `1` |
 | `NOT_FOUND` | Task id does not exist (`details.gid`) | `1` |
-| `INVALID_STATE` | `done` / `cancel` / `reopen` is not valid for the current task state (`details.gid`) | `1` |
+| `INVALID_STATE` | `done` / `cancel` / `reopen` / `recover` is not valid for the current task state (`details.gid`) | `1` |
 | `INVALID_VALUE` | A field value has the wrong shape | `1` |
 | `STORE_ERROR` | `TaskStoreError` from the store that is not an Asana error | `1` |
 | `STORE_CORRUPT` | `TaskDataCorruptError` from `tasksmith.store`: a local task file exists but is not valid JSON (`details.gid`, `details.path`) | `1` |
@@ -451,7 +451,7 @@ Positional: `task_gid`. Requires `--result` and `--meta-digest`. Optional `--jso
 
 ### recover
 
-Retry a stuck AI node. Positional: `task_gid`. Optional `--project`, `--json`, `--dry-run`. Writes: yes (unless `--dry-run`). Exit: `0` when recovered, `1` otherwise.
+Retry a stuck AI node. Positional: `task_gid`. Optional `--project`, `--json`, `--dry-run`. Writes: yes (unless `--dry-run`). Exit: `0` when recovered, `1` otherwise. When the task cannot be recovered, stderr gets `error[INVALID_STATE]: <message>` and a hint line, and with `--json` stdout still gets the result object (`status`, `task_gid`, `message`), not the `{"error": ...}` object.
 
 ### request-human
 

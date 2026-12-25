@@ -126,9 +126,9 @@ _MESSAGES = {
     "reconcile.warning.ai_actor_unknown": (
         'ai_actor_unknown: the task store returned no AI actor name; cannot detect drift'
     ),
-    "recover.error_no_body": 'error: no body',
-    "recover.error_not_blocked": 'error: state is not BLOCKED (current: {state})',
-    "recover.error_not_fixed_format": 'error: not fixed format',
+    "recover.error_no_body": 'no body',
+    "recover.error_not_blocked": 'state is not BLOCKED (current: {state})',
+    "recover.error_not_fixed_format": 'not fixed format',
     "reflow.detail": 'reflow: HUMAN with empty open decisions → READY',
     "reflow.entry_gate_violation": '- {task_gid} {name!r}: {owner} → personal (gate violation; staying REVIEW)',
     "reflow.entry_ready_candidate": '- {task_gid} {name!r}: {owner} → personal (READY restore candidate)',

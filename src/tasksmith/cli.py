@@ -1213,11 +1213,19 @@ def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str,
             if args.dry_run:
                 payload["dry_run"] = True
             print(json.dumps(payload, ensure_ascii=False, indent=2))
-        elif recover_result.status == "recovered":
-            print(recover_result.message)
-        else:
-            print(recover_result.message, file=sys.stderr)
-        return 0 if recover_result.status == "recovered" else 1
+        if recover_result.status == "recovered":
+            if not args.json:
+                print(recover_result.message)
+            return 0
+        return _emit_error(
+            CliError(
+                "INVALID_STATE",
+                recover_result.message,
+                hint=f"run 'tasksmith show {args.task_gid}' to check the current state",
+                details={"gid": str(args.task_gid)},
+            ),
+            json_out=False,
+        )
 
     if command == "mcp":
         from tasksmith.mcp import serve
