@@ -8,7 +8,12 @@ from pathlib import Path
 import pytest
 
 from tasksmith import runtime
-from tasksmith.body import build_controlled_notes, parse_meta_field, parse_sections
+from tasksmith.body import (
+    build_controlled_notes,
+    parse_meta_field,
+    parse_sections,
+    update_meta_field,
+)
 from tasksmith.external import ProbeResult, ProbeStatus, new_external_body
 from tasksmith.file_channel import FileChannel
 from tasksmith.local import LocalTaskStore
@@ -255,6 +260,23 @@ def test_unknown_probe_name_is_rejected_by_design_gate(env: Env) -> None:
     assert env.calls == []
     assert env.state(gid) == PipelineState.REVIEW.value
     assert env.meta(gid, "_checks") == "0"
+
+
+def test_probe_unresolvable_at_probe_time_comments_and_counts(env: Env) -> None:
+    # The design-doc gate checks the reconcile snapshot, while the probe loop
+    # re-reads the body from the store. Rewriting `check` after reconcile reaches
+    # the in-loop "probe not found" branch.
+    gid = env.external("a")
+
+    def rewrite(_result) -> None:  # noqa: ANN001
+        body = env.store.get_task(gid)["body"]
+        env.store.update_task(gid, body=update_meta_field(body, "check", "no_such_probe"))
+
+    env.tick(on_reconcile=rewrite)
+    assert env.calls == []
+    assert env.meta(gid, "_checks") == "1"
+    comments = [s["text"] for s in env.store.get_task_stories(gid) if "probe not found" in s["text"]]
+    assert comments
 
 
 def test_builtin_time_probe_resolves(env: Env) -> None:
