@@ -178,214 +178,99 @@ Ids are decimal strings allocated from `counter` under an exclusive `flock` lock
 python -m tasksmith [--root DIR] [--queue-dir DIR] [--route ENGINE[:MODEL]]... [--timezone TZ] COMMAND ...
 ```
 
-Global options (before the command):
-
 | Flag | Meaning |
 |------|---------|
-| `--root` | Local store root |
+| `--root` | Local store root (the directory must exist) |
 | `--queue-dir` | Ghdag queue directory (default `<root>/jobs` when `--root` is set) |
-| `--route` | Engine[:model] route (repeatable). Required for `tick` and `record-human-reply` when using `--root` without a host-injected executor/thinker |
-| `--timezone` | IANA timezone for `Settings.timezone` when using `--root` (default `UTC`) |
+| `--route` | Engine[:model] route (repeatable). Required for `tick` and `record-human-reply` with `--root` and no host-injected executor/thinker |
+| `--timezone` | IANA timezone for `Settings.timezone` with `--root` (default `UTC`) |
 
-`--timezone` and per-command `--sections-file` require `--root`. Most store-mutating commands exit `2` when `--root` is missing.
+`--timezone` and `--sections-file` require `--root`; `fields` does not. Every command except `mcp` accepts `--json`. `--dry-run` is accepted by the commands that write the store. `--project PROJECT_GID` is accepted by `list`, `tags`, `intake`, `add`, `external add`, `reconcile`, `tick`, `section`, `adopt`, `recover`, `request-human` and `record-human-reply`.
 
-### fields
+| Command | Arguments (required flags) | What it does | Writes |
+|---------|----------------------------|--------------|--------|
+| `fields` | | List task field definitions | no |
+| `list` | | List tasks with filters | no |
+| `show` | `task_gid`; `--history N` (default `5`) | Show one task and its latest stories | no |
+| `tags` | `--finished-since`, `--finished-until` (ISO instants; `--finished-until` is exclusive) | Summarize tasks by tag | no |
+| `intake` | `--items`, `--tag` | Register tasks from a JSON array of items | yes |
+| `add` | `--name`, `--tag`; `--set field=value` (repeatable), `--due YYYY-MM-DD`, `--reference` | Register one task | yes |
+| `intake-seen` | `--unseen ID` (repeatable) | Query the intake seen ledger | no |
+| `external add` | `--title`, `--check`, `--at` / `--in` | Create an EXTERNAL task | yes |
+| `update` | `task_gid`; `--set field=value` (repeatable), `--add-tag`, `--remove-tag`, `--due YYYY-MM-DD` | Patch task fields and tags | yes |
+| `done` / `cancel` / `approve` | `task_gid`; `--note` | Mark done; cancel (`DONE`, `RUNNING` and `CANCELLED` tasks cannot be cancelled); move a `REVIEW` task to `READY` | yes |
+| `reopen` | `task_gid` | Move a `DONE`, `BLOCKED` or `CANCELLED` task back to `READY` | yes |
+| `comment` | `task_gid`; `--text` | Append a comment | yes |
+| `reconcile` | | Classify incomplete tasks | no |
+| `tick` | | Advance the pipeline | yes |
+| `section` | `--max-section N` (default `200`, `>=0`); `--sections-file` (required with `--root` unless sections are installed) | Assign section metadata | yes |
+| `adopt` | `--max-adopt N` (default `10`) | Adopt store completion flags into pipeline state | yes |
+| `finish-node` | `task_gid`; `--result`, `--meta-digest` | Apply a ghdag job result to a task | yes |
+| `recover` | `task_gid` | Retry a stuck AI node (exit `1` when it cannot be recovered) | yes |
+| `request-human` | `task_gid` | Send a human request | yes |
+| `record-human-reply` | `task_gid`; `--message`, `--ref` | Record and interpret a human reply (needs `--route` or a host thinker) | yes |
+| `metrics` | `--days N` (default `7`, `>=1`) | Rolling metrics from `state/metrics.jsonl` | no |
+| `mcp` | | Start the MCP server (see MCP server) | no |
 
-List task field definitions (`tasksmith.fields.FIELDS`). One text line per field, or with `--json` an array of objects with keys `name`, `kind`, `choices` (only when `kind` is `choice`), `on_create`, `on_update`, and `description` (`tasksmith.frontend.field_rows`).
-
-Writes: no. `--root` is not required (`main` handles `fields` before store setup).
-
-Exit: `0`.
-
-### JSON task ids
-
-`reconcile --json` lists nodes with `gid`. `show` and `list --json` also use `gid` (`ops.py`).
-
-### reconcile
-
-Classify incomplete tasks.
-
-| Flag | Notes |
-|------|-------|
-| `--project` | Project filter |
-| `--json` | Reconcile buckets as JSON (lists of nodes; bodies stripped) |
-
-Writes: no. Exit: `0`. Text line: `ready=… review=… waiting_human=… blocked=… drift=…` plus `ready:` lines.
-
-### tick
-
-Advance the pipeline (AI runs, human requests, external probes, section assign, adopt, rollup, review transitions).
-
-`READY` tasks that fail `check_design_doc` go to `REVIEW` with the violations as a comment; this includes `design_doc.judgment_in_objective` (an `### Open decisions` block inside the objective).
-
-| Flag | Default | Notes |
-|------|---------|-------|
-| `--project` | — | Project filter |
-| `--json` | off | `status`, `task_gid`, `name`, `message`, `request_text`, `reminded_gids`, `counts`, `warnings`, optional `dry_run` |
-| `--dry-run` | off | No writes |
-| `--max` | `1` when unset | Max concurrent AI runs (>=1) |
-| `--max-human` | `3` | Max human requests per tick |
-| `--max-review` | `1` | Max review transitions |
-| `--max-rollup` | `5` | Max rollup actions |
-| `--max-adopt` | `10` | Max adoption actions inside tick |
-| `--max-section` | `5` | Max section assignments per tick |
-| `--max-external` | `3` | Max external probes per tick |
-| `--sections-file` | — | Section rules JSON (with `--root`, merged into Settings) |
-
-Writes: yes (unless `--dry-run`). Exit: `0`, or `2` when `--route` is required but missing.
-
-### section
-
-Assign section metadata from `Settings.sections` / `--sections-file`.
-
-| Flag | Default | Notes |
-|------|---------|-------|
-| `--project`, `--json`, `--dry-run` | | |
-| `--max-section` | `200` | Max assignments (>=0) |
-| `--sections-file` | — | Required with `--root` when sections are not pre-installed |
-
-Writes: yes (unless `--dry-run`). Exit: `0`, or `2` when sections file missing with `--root`.
-
-### adopt
-
-Adopt store completion flags into pipeline state.
-
-| Flag | Default |
-|------|---------|
-| `--max-adopt` | `10` |
-| `--project`, `--json`, `--dry-run` | |
-
-Writes: yes (unless `--dry-run`). Exit: `0`, or `1` when adoption errors occur.
-
-### finish-node
-
-Apply a ghdag job result file to a task.
-
-Positional: `task_gid`. Requires `--result` and `--meta-digest`. Optional `--json`, `--dry-run`. Writes: yes (unless `--dry-run`). Exit: `0`.
-
-### recover
-
-Retry a stuck AI node. Positional: `task_gid`. Optional `--project`, `--json`, `--dry-run`. Writes: yes (unless `--dry-run`). Exit: `0` when recovered, `1` otherwise. When the task cannot be recovered, stderr gets `error[INVALID_STATE]: <message>` and a hint line, and with `--json` stdout still gets the result object (`status`, `task_gid`, `message`), not the `{"error": ...}` object.
-
-### request-human
-
-Send a human request for a task. Positional: `task_gid`. Optional `--project`, `--json`, `--dry-run`. Writes: yes (unless `--dry-run`). Exit: `0`.
-
-### record-human-reply
-
-Record and interpret a human reply. Positional: `task_gid`. Requires `--message` and `--ref`. Optional `--project`, `--json`, `--dry-run`. Needs `--route` (or host thinker). Writes: yes (unless `--dry-run`). Exit: `0`.
-
-### metrics
-
-Rolling metrics from `state/metrics.jsonl`.
-
-| Flag | Default |
-|------|---------|
-| `--days` | `7` (>=1) |
-| `--json` | off |
-
-Writes: no. Exit: `0`.
-
-### intake
-
-Register tasks from a JSON array (`--items` file, repeatable `--tag`, optional `--reference`, `--project`, `--json`, `--dry-run`).
-
-### intake-seen
-
-Query intake seen ledger. Exit: `0`.
-
-### tags
-
-Summarize tasks by tag. Optional `--project`, `--json`. `--finished-since` / `--finished-until` filter finished groups by `finished_at` (timezone-less instants parsed as UTC; `--finished-until` is exclusive: groups with `finished_at >= until` are dropped). Exit: `0`, or `2` on bad instants.
-
-### external add
-
-Create an EXTERNAL task. Requires `--title`, `--check`, and exactly one of `--at YYYY-MM-DDTHH:MM` or `--in MINUTES`. Optional `--every` (default 60), `--check-max` (default 5), `--window`, `--param key=value` (repeatable), `--report-to`, `--depends-on`, `--tag`, `--project`, `--json`, `--dry-run`. Writes: yes (unless `--dry-run`). Exit: `0` / `2`.
-
-### show
-
-Show one task. Positional: `task_gid`. `--history` (default 5). `--json` emits the ops view dict. Exit: `0`, `1` when not found.
-
-### list
-
-List tasks with filters (`--project`, `--status`, `--owner`, `--tag`, `--due-before`, `--sort`); `--json` for JSON. Exit: `0`.
-
-### update
-
-Patch task fields. Positional: `task_gid`. `--set field=value` (repeatable), `--add-tag`, `--remove-tag`, `--due`, `--json`, `--dry-run`. Exit: `0` / `1` / `2`.
-
-### done / cancel / reopen / comment
-
-Lifecycle and comments. `done` / `cancel` accept optional `--note`. `comment` requires `--text`. All support `--json` and `--dry-run` where applicable. Exit: `0` (or `1` on store errors).
-
-`cancel` sets the task state to `CANCELLED` and marks it completed, so it leaves the open task list. `DONE`, `RUNNING`, and `CANCELLED` tasks cannot be cancelled (`INVALID_STATE`). `reopen` moves a `DONE`, `BLOCKED`, or `CANCELLED` task back to `READY` and clears the completed mark.
+| Flag | Default | Meaning |
+|------|---------|---------|
+| `tick --max` | `1` when unset | Max concurrent AI runs (`>=0`) |
+| `tick --max-human` / `--max-review` / `--max-rollup` | `3` / `1` / `5` | Max human requests, review transitions, rollup actions |
+| `tick --max-adopt` / `--max-section` / `--max-external` | `10` / `5` / `3` | Max adoptions, section assignments, external probes. `--sections-file` takes section rules JSON |
+| `list --status` / `--sort` | `open` / `due` | `open`, `done` or `all`; `due` or `id` |
+| `list --owner` / `--tag` / `--due-before` | none | Filter by owner, tag, due date before `YYYY-MM-DD` |
+| `list --executor` / `--overdue` | none / off | Exact-match executor such as `skill:demo`; only open tasks due before today in the configured timezone |
+| `external add --every` / `--check-max` | `60` / `5` | Check interval in minutes; max check attempts |
+| `external add --at` / `--in` | none | Exactly one: `YYYY-MM-DDTHH:MM` or minutes from now |
+| `external add --window` / `--report-to` / `--param` / `--depends-on` / `--tag` | none | Check window `HH:MM-HH:MM`; report destination; repeatable probe `key=value`, dependency gid, tag |
+| `intake --tag` / `--reference` | none | Required repeatable tag; reference text stored in `References` |
 
 ### Intake items
 
-`tasksmith.intake.register_items` and the CLI `intake` command accept a JSON array of items. Each item is a JSON object.
+`--items` is a JSON file holding an array of objects.
 
 | Key | Role |
 |-----|------|
 | `text` | Required task title / objective source |
 | `owner` | `HUMAN` or `AI` (default `HUMAN`) |
-| `register` | `true` / `false` (default `true`) — skip creation when `false` |
+| `register` | `true` / `false` (default `true`); `false` skips creation |
 | `reason` | Text recorded when `register` is `false` |
 | `source_id` | Optional stable id for the intake-seen ledger |
-| `name`, `due_on`, `section`, `executor`, `depends_on`, `start_on`, `tags`, `objective`, `deliverables`, `procedure`, `acceptance`, `judgments`, `references`, `parent` | Same fields as `update --set` / create (see **Operator workflows**) |
+| `name`, `due_on`, `section`, `executor`, `depends_on`, `start_on`, `not_before`, `location`, `tags`, `objective`, `deliverables`, `procedure`, `acceptance`, `judgments`, `references`, `parent` | Same fields as `update --set` (list them with `fields`) |
 
-Created tasks use `state: REVIEW`; `HUMAN` gets `flow: personal`, `AI` gets `flow: dag`. All specified tags are attached; `--reference` text goes in the `References` section.
+Created tasks use `state: REVIEW`; `HUMAN` gets `flow: personal`, `AI` gets `flow: dag`. Duplicate suppression: among parentless tasks in the same project (including completed ones), no task is created when one with the same `text` already carries one of the given tags; a repeated `text` within one call is skipped too (reason `already registered`). `intake` exits `0` when `failed` is empty, `1` otherwise, and `2` when `--items` or `--tag` is missing or the items file is invalid. Each failed item is printed on stderr as `failed: <text> <reason>`.
 
-Duplicate suppression: among parentless tasks in the same project (including completed ones), if any task with the same `text` already carries one of the given tags, no new task is created. The second item with the same `text` in one call is also skipped (reason `already registered`).
+### JSON output
 
-CLI: `intake --items <file> [--project <id>] --tag <name> [--tag ...] [--reference <text>]`. With `--json`, stdout is `{"created", "skipped", "failed"}` (indented). Exit `0` when `failed` is empty, `1` otherwise, `2` when `--items` or any `--tag` is missing or the items file is invalid (including a file that is not UTF-8). Without `--json`, after the count line on stdout, each failed item is printed on stderr as `failed: <text> <reason>` (`(no text)` when the item has no text).
-
-`intake-seen` reads `state/intake-seen.jsonl`. With `--unseen ID` (repeatable), stdout lists source IDs from the arguments that are not yet in the ledger. Without `--unseen`, stdout is the count of recorded source IDs (or JSON `{"count": n}`).
-
-### Operator workflows
-
-These commands operate on the task store without advancing the DAG (except where noted). Field keys match `tasksmith.fields.FIELDS` (`fields` is not public API).
-
-| Goal | Command |
-|------|---------|
-| Register from JSON | `intake --items … --tag …` |
-| Query intake ledger | `intake-seen` / `intake-seen --unseen …` |
-| Inspect one task | `show <gid> [--history N]` |
-| List tasks | `list [--status open|done|all] [--owner …] [--tag …] [--due-before …] [--sort due|id]` |
-| Patch fields | `update <gid> --set field=value … [--add-tag …] [--remove-tag …] [--due YYYY-MM-DD]` |
-| Complete / cancel / reopen | `done` / `cancel` / `reopen` |
-| Comment | `comment <gid> --text …` |
+With `--json`, `reconcile`, `show` and `list` identify tasks by `gid`; `tick` and `recover` use `task_gid`. `intake` and `add` print `{"created", "skipped", "failed"}`, `external add` prints `{"gid": ...}`, and `intake-seen` prints `{"count": n}` or, with `--unseen`, a list. Failures print the error object described in [Errors and exit codes](#errors-and-exit-codes).
 
 ## MCP server
 
-Start with `python -m tasksmith [--root DIR] [--queue-dir DIR] [--route ENGINE[:MODEL]]... [--timezone TZ] mcp`. Global options match other commands (`--root`, and so on). The process speaks newline-delimited JSON-RPC 2.0 on stdio. Supported `protocolVersion` is `2025-06-18`. Methods: `initialize`, `ping`, `tools/list`, `tools/call`. Notifications get no response.
+Start with `python -m tasksmith --root DIR mcp`; the global options from [CLI](#cli) apply. The server speaks newline-delimited JSON-RPC 2.0 on stdio with `protocolVersion` `2025-06-18`. Methods: `initialize`, `ping`, `tools/list`, `tools/call`; notifications get no response.
 
-The only supported entry point is the CLI `mcp` subcommand. `tasksmith.mcp.__all__` lists `serve` for in-package use only; `tasksmith.mcp.serve` is not public API.
+| Tool | CLI command | `readOnlyHint` | `destructiveHint` |
+|------|-------------|----------------|-------------------|
+| `tasksmith_fields` | `fields` | true | false |
+| `tasksmith_list` | `list` | true | false |
+| `tasksmith_show` | `show` | true | false |
+| `tasksmith_tags` | `tags` | true | false |
+| `tasksmith_intake_seen` | `intake-seen` | true | false |
+| `tasksmith_create` | `intake` | false | false |
+| `tasksmith_external_add` | `external add` | false | false |
+| `tasksmith_update` | `update` | false | false |
+| `tasksmith_comment` | `comment` | false | false |
+| `tasksmith_reopen` | `reopen` | false | false |
+| `tasksmith_done` | `done` | false | true |
+| `tasksmith_cancel` | `cancel` | false | true |
+| `tasksmith_approve` | `approve` | false | true |
 
-| Tool | Role | Writes store | `annotations` |
-|------|------|--------------|-----------------|
-| `tasksmith_list` | List tasks with filters | no | `readOnlyHint: true` |
-| `tasksmith_show` | Show one task | no | `readOnlyHint: true` |
-| `tasksmith_tags` | Summarize by tag | no | `readOnlyHint: true` |
-| `tasksmith_fields` | Field definitions | no | `readOnlyHint: true` |
-| `tasksmith_create` | Register intake items | yes | `readOnlyHint: false`, `destructiveHint: false` |
-| `tasksmith_update` | Patch fields / tags | yes | `readOnlyHint: false`, `destructiveHint: false` |
-| `tasksmith_comment` | Append a comment | yes | `readOnlyHint: false`, `destructiveHint: false` |
-| `tasksmith_reopen` | Reopen a task | yes | `readOnlyHint: false`, `destructiveHint: false` |
-| `tasksmith_done` | Mark done | yes | `readOnlyHint: false`, `destructiveHint: true` |
-| `tasksmith_cancel` | Cancel | yes | `readOnlyHint: false`, `destructiveHint: true` |
+Every write tool accepts `dry_run`. The `tasksmith_create` and `tasksmith_update` argument schemas are built from `FIELDS`, so a new field definition extends them.
 
-Every write tool accepts `dry_run`.
+On success, `content[0].text` holds the payload as JSON and `isError` is `false`; `structuredContent` is set only when the payload is an object. A tool failure returns `isError: true` with `error[<code>]: <message>` as text. `tasksmith_create` with failed items returns `isError: true` and the full payload. An unknown tool or non-object `arguments` gives a JSON-RPC error `-32602`.
 
-`tasksmith_create` `items[]` and `tasksmith_update` `changes` schemas are built from `FIELDS` (`on_create` / `on_update`, `kind` → JSON Schema). Adding a field definition extends those tool arguments automatically.
+Commands without a tool: `add` (pass one item to `tasksmith_create`), `mcp`, `reconcile`, `tick`, `section`, `adopt`, `finish-node`, `recover`, `request-human`, `record-human-reply` and `metrics`.
 
-On success, `content[0].text` always holds the payload as JSON and `isError` is `false`. `structuredContent` is set on success only when the payload is a JSON object. `tasksmith_list`, `tasksmith_tags`, `tasksmith_fields`, and `tasksmith_intake_seen` with `unseen` return a JSON array, so their success results have no `structuredContent`; clients read those results from `content[0].text`. Tool-level failures return `result.isError: true` and put the same `{"error": {...}}` object as CLI `--json` in `structuredContent`; `content[0].text` is `error[<code>]: <message>` (plus a `hint: <hint>` line when set). A `tasksmith_create` call with failed items returns `isError: true`, the full created / skipped / failed payload in `structuredContent`, and `error[INTAKE_FAILED]: <n> item(s) failed` as text. Unknown tool names or non-object `arguments` yield a JSON-RPC `error` with code `-32602`.
-
-Example client permissions (Claude Code, server name `tasksmith`, tool ids `mcp__tasksmith__<tool>`):
-
-- `allow` (no prompt): `tasksmith_list`, `tasksmith_show`, `tasksmith_tags`, `tasksmith_fields`, `tasksmith_create`, `tasksmith_comment`
-- `ask` (confirm): `tasksmith_update`, `tasksmith_done`, `tasksmith_cancel`, `tasksmith_reopen`
-
-Not exposed as MCP tools (use the CLI or Python API): `tick`, `reconcile`, `section`, `adopt`, `finish-node`, `recover`, `request-human`, `record-human-reply`, `intake-seen`, `external add`, `metrics`, and the rest of the coordinator surface.
+Example client permissions (Claude Code, tool ids `mcp__tasksmith__<tool>`): `allow` the read-only tools plus `tasksmith_create`, `tasksmith_comment` and `tasksmith_external_add`; `ask` for `tasksmith_update`, `tasksmith_reopen`, `tasksmith_done`, `tasksmith_cancel` and `tasksmith_approve`.
 
 ## Public API
 
