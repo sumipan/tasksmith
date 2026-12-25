@@ -15,7 +15,6 @@ MAX_HTML_CHARS = 60000
 _BODY_RE = re.compile(r"^\s*<body>(.*)</body>\s*$", re.S)
 _FORMAT_RE = re.compile(r"format:\s*(tasksmith/v\d+)")
 _P_TAG_RE = re.compile(r"</?p\b", re.I)
-_META_LI_RE = re.compile(r"<li>\s*([^<:]+):\s*([^<]*?)\s*</li>", re.I)
 _LIST_SECTIONS = ("deliverables", "acceptance")
 
 # ---------------------------------------------------------------------------
@@ -51,7 +50,7 @@ def _trim_url(url: str) -> str:
 def linkify_text(text: str) -> str:
     """Escape plain text and wrap URLs in ``<a href>``.
 
-    Round-trip via :func:`section_plain_text` (anchors become URL strings, then unescape).
+    The anchors can be turned back into URL strings (see ``_unwrap_anchor``).
     """
     src = text or ""
     out: list[str] = []
@@ -80,14 +79,6 @@ def _unwrap_anchor(m: re.Match[str]) -> str:
     return href
 
 
-def section_plain_text(fragment: str | None) -> str:
-    """Convert a section HTML fragment to plain text (``<a>`` -> URL string, then unescape).
-
-    Tags other than ``<a>`` (``<ul>`` / ``<li>``, etc.) are left as in ``html.unescape``.
-    """
-    return html.unescape(_ANCHOR_RE.sub(_unwrap_anchor, fragment or ""))
-
-
 # ---------------------------------------------------------------------------
 # Legacy format (v1/v2/v3) and tasksmith/v1 HTML section read/write
 # ---------------------------------------------------------------------------
@@ -99,18 +90,6 @@ def _h2_section_re() -> re.Pattern[str]:
     return re.compile(
         r"<h2>(" + "|".join(re.escape(headings[sid]) for sid in SECTION_IDS) + r")</h2>",
     )
-
-
-def serialize_html_sections(sections: dict[str, str]) -> str:
-    headings = language().headings
-    parts = ["<body>"]
-    for sid in SECTION_IDS:
-        parts.append(f"<h2>{headings[sid]}</h2>")
-        fragment = sections.get(sid, "")
-        if fragment:
-            parts.append(fragment)
-    parts.append("</body>")
-    return "".join(parts)
 
 
 def _split_by_heading_re(
@@ -171,16 +150,6 @@ def html_format_version(html_notes: str | None) -> str | None:
     if sections is None:
         return None
     return html_format_version_from_sections(sections)
-
-
-def parse_html_meta_field(sections: dict[str, str], key: str) -> str | None:
-    """Extract value from control metadata ``<li>key: value</li>`` entries."""
-    meta = sections.get("control") or ""
-    for m in _META_LI_RE.finditer(meta):
-        if m.group(1).strip() == key:
-            return m.group(2).strip() or None
-    return None
-
 
 
 # ---------------------------------------------------------------------------

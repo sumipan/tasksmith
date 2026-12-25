@@ -28,7 +28,7 @@ from tasksmith.body import (
     section_items,
     update_meta_field,
 )
-from tasksmith.events import EventKind, EventSink, NullSink, TasksmithEvent, first_line, safe_emit, utc_now_iso
+from tasksmith.events import EventKind, EventSink, TasksmithEvent, first_line, safe_emit, utc_now_iso
 from tasksmith.execution import Executor, ExecutorKind, executor_kind, parse_executor
 from tasksmith.external import (
     ProbeStatus,
@@ -127,12 +127,6 @@ def _snapshot_control_meta(sections: dict[str, str]) -> dict[str, str | None]:
     return {key: parse_meta_field(sections, key) for key in _CONTROL_META_KEYS}
 
 
-def _control_meta_changed(
-    before: dict[str, str | None], after: dict[str, str | None]
-) -> list[str]:
-    return [key for key in _CONTROL_META_KEYS if before.get(key) != after.get(key)]
-
-
 
 def execution_id(prefix: str, gid: str) -> str:
     return f"{prefix}-{gid}-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
@@ -165,11 +159,6 @@ def emit_event(
             ts=utc_now_iso(),
         ),
     )
-
-
-def _resolve_event_sink(*, dry_run: bool = False) -> EventSink:
-    """CLI default sink (NullSink); host.build_event_sink for production."""
-    return NullSink()
 
 
 def _count_running_from_project(

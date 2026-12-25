@@ -29,7 +29,6 @@ __all__ = [
 
 FORMAT_VERSION = "tasksmith/v1"
 FORMAT_MARKER = f"format: {FORMAT_VERSION}"
-EDITABLE_SECTIONS = ("draft", "acceptance")
 
 _NOT_CONTROLLED = "Body is not in the fixed tasksmith format."
 _HEADING_LINE_RE = re.compile(r"^## (.+?)\s*$")

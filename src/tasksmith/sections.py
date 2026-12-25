@@ -61,9 +61,6 @@ class SectionsConfig:
                 return s.id
         return None
 
-    def valid_ids(self) -> tuple[str, ...]:
-        return tuple(s.id for s in self.sections)
-
     def non_default_section_names(self) -> list[str]:
         return [s.name for s in self.sections if not s.default]
 

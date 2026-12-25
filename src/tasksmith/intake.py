@@ -250,14 +250,6 @@ def _source_id_value(item: dict) -> str | None | bool:
     return text
 
 
-def _due_on_value(item: dict) -> str | None:
-    """Return the item's validated due_on, or None if absent/null; raise IntakeInputError if malformed."""
-    raw = item.get("due_on")
-    if raw is None:
-        return None
-    return parse_due_on(raw)
-
-
 def _item_field_values(item: dict) -> dict[str, object]:
     values: dict[str, object] = {}
     if "text" in item:

@@ -10,6 +10,7 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 
 ### Changed
 
+- Removed `tasksmith.body.EDITABLE_SECTIONS`; an earlier release already noted that this name is not public API and may disappear. Other unused private helpers were removed too. Behavior does not change.
 - Intake errors now carry a specific hint (the expected date form, the ledger file and line, or the argument to fix) instead of the generic value-format hint. Error code, exit code and messages are unchanged.
 - The due-date check of `record-human-reply` now judges "today" in `Settings.timezone` instead of the machine time zone.
 - `intake` without `--json` prints one `failed: <text> <reason>` line per failed item on stderr (`(no text)` when the item has no text); stdout and exit codes are unchanged.
