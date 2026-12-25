@@ -274,7 +274,7 @@ Example client permissions (Claude Code, tool ids `mcp__tasksmith__<tool>`): `al
 
 ## Public API
 
-Only the modules and names below are public. Names not listed here, and any module without a listing, are not part of the stable API. Modules such as `tasksmith.local`, `tasksmith.store`, `tasksmith.pending`, `tasksmith.fields`, `tasksmith.ops`, `tasksmith.mcp`, `tasksmith.frontend`, `tasksmith.operations`, and submodules under `tasksmith.asana.*` are internal (some define `__all__` for in-package use only). A public module's `__all__` can also list names that are not in the table; those names are for in-package use only and are not public.
+The modules and names in the table are the public API. Every other module, and every name not in the table (even when it is in a module's `__all__`), is internal. The task fields are listed by `python -m tasksmith fields`.
 
 | Module | Names |
 |--------|-------|
@@ -302,35 +302,57 @@ Only the modules and names below are public. Names not listed here, and any modu
 
 ## Errors and exit codes
 
-Structured errors use a `code` from `CliError` in `tasksmith.frontend` or from the `code` of a `tasksmith.TasksmithError`. Exit codes: `CLI_USAGE`, `SECTIONS_UNKNOWN_KEY`, `SECTIONS_INVALID` and `REMOVED_ENV` → `2`; every other code → `1` (`_emit_error`).
+| Exit | Meaning |
+|------|---------|
+| `0` | Success |
+| `1` | An error whose code is not in the `2` row; also `intake` with failed items and `recover` when the node cannot be recovered |
+| `2` | `CLI_USAGE`, `SECTIONS_UNKNOWN_KEY`, `SECTIONS_INVALID`, `REMOVED_ENV`, including argument parsing failures |
 
-| Code | When | Exit |
-|------|------|------|
-| `CLI_USAGE` | Wrong arguments or usage (including values turned into `CliError`, such as bad `tags` filters) | `2` |
-| `SECTIONS_UNKNOWN_KEY` | `--sections-file` has unknown keys only (top-level or per section); the hint lists the allowed keys (`details.path`, `details.violations`) | `2` |
-| `SECTIONS_INVALID` | `--sections-file` content fails validation, such as a wrongly typed `version`, `keywords` or `patterns` (`details.path`, `details.violations`) | `2` |
-| `UNKNOWN_FIELD` | `update --set` names an unknown field or a field that is not allowed on update (`details.fields` lists names) | `1` |
-| `NOT_FOUND` | Task id does not exist (`details.gid`) | `1` |
-| `INVALID_STATE` | `done` / `cancel` / `reopen` / `approve` / `recover` / `finish-node` / `request-human` / `record-human-reply` is not valid for the current task state (`details.gid`) | `1` |
-| `INVALID_VALUE` | A field value has the wrong shape; `tasksmith.intake.IntakeInputError`: a malformed due date, a broken `intake-seen.jsonl` line, or bad `mark_seen` / `register_items` arguments (the hint names the expected form or the ledger file and line) | `1` |
-| `REMOVED_ENV` | `tasksmith.runtime.RemovedEnvError`: `TASKSMITH_ROOT` is set (the hint says to unset it and pass `--root DIR`) | `2` |
-| `NOT_CONFIGURED` | `tasksmith.runtime.NotConfiguredError`: no task store or human channel is installed | `1` |
-| `STORE_ERROR` | `TaskStoreError` from the store that is not an Asana error | `1` |
-| `STORE_CORRUPT` | `TaskDataCorruptError` from `tasksmith.store`: a local task file exists but is not valid JSON (`details.gid`, `details.path`) | `1` |
-| `ASANA_ERROR` | `AsanaError` from the Asana store | `1` |
-| `ASANA_CONFIG` | `AsanaConfigError`: invalid Asana client configuration | `1` |
-| `ASANA_API` | `AsanaAPIError`: HTTP error or malformed Asana API response | `1` |
-| `ASANA_RATE_LIMIT` | `AsanaRateLimitError`: Asana rate limit after retries | `1` |
-| `ENGINE_UNAVAILABLE` | `EngineUnavailable`: no engine is available now; retry later | `1` |
-| `ENGINE_FAILED` | `EngineFailed`: the LLM job failed or returned an empty result | `1` |
-| `QUOTA_SETUP` | `QuotaSetupError`: `ghdag.quota.QuotaGate` or its `snapshot` cannot be used | `1` |
-| `INVALID_SETTINGS` | `InvalidSettingsError`: `Settings(...)` got a value of the wrong shape (`details.field`, `details.value`) | `1` |
-| `PENDING_STATE` | `PendingStateError` from `tasksmith.pending`: `pending.json` exists but cannot be read, is not JSON, or is not an object (`details.path`, `details.reason`) | `1` |
-| `INTERNAL` | Any exception not mapped to the codes above | `1` |
+| Code | When | Exit | Public exception |
+|------|------|------|------------------|
+| `CLI_USAGE` | Wrong arguments or usage, including argument parsing failures and bad `tags` filters | `2` |  |
+| `SECTIONS_UNKNOWN_KEY` | `--sections-file` has unknown keys only; the hint lists the allowed keys (`details.path`, `details.violations`) | `2` |  |
+| `SECTIONS_INVALID` | `--sections-file` content fails validation, such as a wrongly typed `version`, `keywords` or `patterns` (`details.path`, `details.violations`) | `2` |  |
+| `UNKNOWN_FIELD` | `update --set` names an unknown field or one not allowed on update (`details.fields`) | `1` |  |
+| `NOT_FOUND` | Task id does not exist (`details.gid`) | `1` | `tasksmith.TaskNotFoundError` |
+| `INVALID_STATE` | The command is not valid for the current task state (`details.gid`) | `1` | `tasksmith.transition.InvalidTaskStateError` |
+| `INVALID_VALUE` | A field value has the wrong shape, such as a malformed due date or a broken `intake-seen.jsonl` line | `1` | `tasksmith.intake.IntakeInputError` |
+| `REMOVED_ENV` | `TASKSMITH_ROOT` is set; unset it and pass `--root DIR` | `2` | `tasksmith.runtime.RemovedEnvError` |
+| `NOT_CONFIGURED` | No task store or human channel is installed | `1` | `tasksmith.runtime.NotConfiguredError` |
+| `STORE_ERROR` | A store failure that is not an Asana error | `1` | `tasksmith.TaskStoreError` |
+| `STORE_CORRUPT` | A local task file exists but is not valid JSON (`details.gid`, `details.path`) | `1` |  |
+| `ASANA_ERROR` | Generic error from the Asana store | `1` | `tasksmith.asana.AsanaError` |
+| `ASANA_CONFIG` | Invalid Asana client configuration | `1` | `tasksmith.asana.AsanaConfigError` |
+| `ASANA_API` | HTTP error or malformed Asana API response | `1` | `tasksmith.asana.AsanaAPIError` |
+| `ASANA_RATE_LIMIT` | Asana rate limit after retries | `1` | `tasksmith.asana.AsanaRateLimitError` |
+| `ENGINE_UNAVAILABLE` | No engine is available now; retry later | `1` | `tasksmith.execution.EngineUnavailable` |
+| `ENGINE_FAILED` | The LLM job failed or returned an empty result | `1` | `tasksmith.execution.EngineFailed` |
+| `QUOTA_SETUP` | `ghdag.quota.QuotaGate` or its `snapshot` cannot be used | `1` | `tasksmith.execution.QuotaSetupError` |
+| `INVALID_SETTINGS` | `Settings(...)` got a value of the wrong shape (`details.field`, `details.value`) | `1` | `tasksmith.settings.InvalidSettingsError` |
+| `PENDING_STATE` | `pending.json` exists but cannot be read, is not JSON, or is not an object (`details.path`, `details.reason`) | `1` |  |
+| `INTERNAL` | Any exception not mapped to the codes above | `1` |  |
+| `TOOL_FAILED` | Returned only by the MCP server: a tool error payload had no `code` | none (MCP only) |  |
+| `INTAKE_FAILED` | Returned only by the MCP server: `tasksmith_create` had failed items | none (MCP only) |  |
 
-Without `--json`, stderr gets `error[<CODE>]: <message>` and, when present, a second line `  hint: <hint>`.
+The CLI prints `error[<CODE>]: <message>` and, when there is a hint, `  hint: <hint>` on stderr; with `--json`, stdout also gets `{"error": {"code", "message", "hint", "details"}}`. Argument parsing failures print the stderr lines only, also with `--json`. Without `--json`, the output is the two stderr lines only.
 
-With `--json`, the same stderr lines are printed and stdout gets `{"error": {"code", "message", "hint", "details"}}`. Argparse failures (missing required arguments, unknown flags) happen before `_emit_error`: stderr still shows the two `CLI_USAGE` lines, but no JSON is written (`_ArgParser.error` exits with code `2`).
+```
+$ python -m tasksmith --root DIR show 999 --json
+error[NOT_FOUND]: task not found: 999
+  hint: run 'tasksmith list' to find task ids
+{
+  "error": {
+    "code": "NOT_FOUND",
+    "message": "task not found: 999",
+    "hint": "run 'tasksmith list' to find task ids",
+    "details": {
+      "gid": "999"
+    }
+  }
+}
+```
+
+The MCP server returns a tool failure as `isError: true` with `error[<code>]: <message>` as text; JSON-RPC level errors are described in the MCP server section.
 
 ## Extending
 
