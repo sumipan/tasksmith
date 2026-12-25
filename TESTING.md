@@ -42,6 +42,18 @@ Tests protect **contracts**: given inputs, expected outputs, and side effects at
 
 A flaky test passes and fails on the same commit. Default action is deletion. Do not lengthen waits, add retries, or replace `sleep` with equivalent delays. Rewrites must use injected clocks and faked processes so outcomes are deterministic.
 
+## Time and concurrency
+
+1. Pass or fail must not depend on how fast the machine is. A wait is only a safety net. Wait on an explicit signal (an event, a barrier, a file the fake task creates when it has started) with a generous upper bound, then assert on the state, never on the elapsed time.
+2. A polling predicate treats "not there yet" as false. It must not raise, for example by reading a file that does not exist yet.
+3. Do not replace `time.sleep`, `time.time` or `time.monotonic` for the whole process. Inject the clock or sleep function into the object under test, or patch the name in the module under test only, so other threads are not affected and not recorded.
+4. A test must not leave threads or child processes running. Stop and join what the test started in a finalizer, and assert that it stopped.
+5. Test retry, backoff and interval logic with a fake clock and a recorded list of requested delays, not by waiting.
+6. Run a new test for concurrent or timed behaviour repeatedly before you submit it, for example `for i in $(seq 20); do pytest -q <file> || break; done`.
+7. If a behaviour cannot be tested without real time, do not test it at this level, and say so in the test module docstring.
+
+`tests/conventions/test_no_real_time_in_tests.py` checks the no-sleep rule and point 3 mechanically.
+
 ## Removing tests
 
 For each candidate: state the contract in one line—if you cannot, delete; if another behavior test already covers it, delete; if the contract is obsolete, delete; if it still matters, rewrite to one shorter behavior test that obeys T1–T6, else delete.

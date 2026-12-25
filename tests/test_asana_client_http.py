@@ -21,7 +21,7 @@ from tasksmith.asana.errors import AsanaAPIError, AsanaConfigError, AsanaRateLim
 class Reply:
     status: int = 200
     body: bytes = b"{}"
-    delay: float = 0.0
+    hold: bool = False
 
 
 @dataclass
@@ -29,6 +29,7 @@ class Fake:
     port: int = 0
     script: list[Reply] = field(default_factory=list)
     requests: list[dict[str, Any]] = field(default_factory=list)
+    release: threading.Event = field(default_factory=threading.Event)
 
     @property
     def url(self) -> str:
@@ -48,8 +49,8 @@ def server() -> Iterator[Fake]:
             )
             idx = min(len(fake.requests) - 1, len(fake.script) - 1)
             reply = fake.script[idx]
-            if reply.delay:
-                time.sleep(reply.delay)
+            if reply.hold:
+                fake.release.wait(timeout=30)
             try:
                 self.send_response(reply.status)
                 self.send_header("Content-Length", str(len(reply.body)))
@@ -73,9 +74,11 @@ def server() -> Iterator[Fake]:
     try:
         yield fake
     finally:
+        fake.release.set()
         srv.shutdown()
         srv.server_close()
         thread.join(timeout=5)
+        assert not thread.is_alive()
 
 
 def make(
@@ -161,7 +164,7 @@ def test_persistent_500_raises_api_error(server: Fake) -> None:
 
 
 def test_read_timeout_retried_then_raises(server: Fake) -> None:
-    server.script = [Reply(delay=1.0)]
+    server.script = [Reply(hold=True)]
     client, waits = make(server, timeout=0.2)
     with pytest.raises(AsanaAPIError, match="read timed out"):
         client.request_json("GET", "/x")
@@ -170,7 +173,7 @@ def test_read_timeout_retried_then_raises(server: Fake) -> None:
 
 
 def test_write_timeout_not_retried(server: Fake) -> None:
-    server.script = [Reply(delay=1.0)]
+    server.script = [Reply(hold=True)]
     client, waits = make(server, role="writer", timeout=0.2)
     with pytest.raises(AsanaAPIError, match="write timed out"):
         client.request_json("POST", "/x", body={"a": 1})
