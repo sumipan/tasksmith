@@ -1,179 +1,62 @@
 # tasksmith
 
-tasksmith is a coordinator that moves work forward when humans and AI agents are nodes in the same task DAG. The task body in the fixed `tasksmith/v1` format is the source of truth. State transitions are deterministic (`tick` decides what runs next). AI nodes are handed off to an `Executor`. Human nodes go through a `HumanChannel` that asks and waits for a reply.
+![version](https://img.shields.io/github/v/tag/sumipan/tasksmith)
+
+tasksmith is a coordinator that moves work forward when humans and AI agents are nodes in the same task DAG. The task body in the fixed `tasksmith/v1` format is the source of truth. State transitions are deterministic (`tick` decides what runs next).
+
+tasksmith is not a scheduler or job runner, not an LLM client, and not a hosted service. AI nodes are handed off to ghdag through an `Executor`, and human nodes go through a `HumanChannel` that asks and waits for a reply.
 
 To report a security vulnerability, see [SECURITY.md](SECURITY.md).
+
 ## Install
 
 ```bash
+git clone https://github.com/sumipan/tasksmith.git
+cd tasksmith
+git checkout <tag>   # optional: pin a release
 pip install "ghdag @ git+https://github.com/sumipan/ghdag.git@main"
 pip install -e ".[dev]"
 ```
 
-Python 3.14 or newer. The only runtime dependency is `ghdag`. `pyproject.toml` declares only a lower bound (`ghdag>=0.168.0`) and no source, so install ghdag first; the host that uses tasksmith decides which ghdag version to install.
+Python `>=3.14`. The only runtime dependency is `ghdag>=0.168.0`. `pyproject.toml` declares only that lower bound and no source, so install ghdag first. There is no console script; run the CLI as `python -m tasksmith`.
 
 ## Quick start
 
-Use an empty directory as `--root` and run the steps below in order. Task creation is short Python, or use `intake` / `external add` from the CLI.
-
-```python
-from pathlib import Path
-
-from tasksmith import LocalTaskStore
-from tasksmith.body import build_controlled_notes, update_meta_field
-from tasksmith.model import OwnerType, PipelineState
-
-root = Path("/tmp/tasksmith-demo")
-store = LocalTaskStore(root)
-
-body_human = build_controlled_notes(
-    objective="Approve downstream AI work",
-    owner=OwnerType.HUMAN,
-    state=PipelineState.READY,
-    flow="dag",
-    acceptance=["Human reply is recorded"],
-)
-gid_human = store.create_task("human gate", body=body_human)
-
-body_ai = build_controlled_notes(
-    objective="Run demo skill",
-    owner=OwnerType.AI,
-    state=PipelineState.READY,
-    flow="dag",
-    executor="skill:demo",
-    deliverables="- output.txt",
-    acceptance=["Result has PIPELINE_STATUS: DONE"],
-)
-body_ai = update_meta_field(body_ai, "depends_on", gid_human, create=True)
-store.create_task("ai node", body=body_ai)
-```
-
-See `tests/test_local_loop.py` for a full in-process loop with injected executor and thinker.
+This walkthrough needs no ghdag runner and no LLM. Run the commands in order from an empty working directory; each `--root` is the `demo` directory.
 
 ```bash
-python -m tasksmith --root /tmp/tasksmith-demo reconcile
+mkdir demo
+python -m tasksmith --root demo add --name "Draft the agenda" --tag weekly --set objective="Write the agenda" --set acceptance="Agenda shared"
+python -m tasksmith --root demo list
+python -m tasksmith --root demo update 1 --due 2027-01-08
+python -m tasksmith --root demo done 1
 ```
 
 ```
-ready=1 review=0 waiting_human=0 blocked=1 drift=0
-  ready: 1 'human gate'
+created gid=1 state=REVIEW
+1 REVIEW 'Draft the agenda'
+1 REVIEW 'Draft the agenda'
+1 DONE
 ```
 
-```bash
-python -m tasksmith --root /tmp/tasksmith-demo tick
-```
-
-```
-error: --route is required for tick
-```
-
-(exit code 2)
+An EXTERNAL node waits on an outside condition; the built-in `time` probe completes it and announces its `text`.
 
 ```bash
-python -m tasksmith --root /tmp/tasksmith-demo --route claude tick
+python -m tasksmith --root demo external add --title "wait demo" --check time --in 0 --param text=hello
+python -m tasksmith --root demo --route claude tick
+cat demo/.tasks/announcements.md
+python -m tasksmith --root demo reconcile
 ```
 
 ```
-requested_human gid=1 channel=1 ts=None
-```
-
-```bash
-cat /tmp/tasksmith-demo/.tasks/requests/1.md
-```
-
-```
-[tasksmith request] human gate
-
-## Objective / deliverables
-Approve downstream AI work
-
-## Acceptance criteria
-- [ ] Human reply is recorded
-...
-```
-
-```bash
-python -m tasksmith --root /tmp/tasksmith-demo --route claude record-human-reply 1 --message ok --ref 1
-```
-
-`record-human-reply` always calls an LLM to interpret the reply: `GhdagThinker` places a job under `<dir>/jobs`, and tasksmith waits up to 600 seconds for a ghdag runner to execute it. You need a runner and a working LLM route.
-
-After the human node is `DONE`, run `tick` again: the AI node moves to `RUNNING` and a job appears under `<dir>/jobs`. When the runner finishes the job, it invokes `finish-node` (with `--result` and `--meta-digest` embedded in the job by the CLI) and the node becomes `DONE`.
-
-```bash
-python -m tasksmith --root /tmp/tasksmith-demo reconcile
-```
-
-```
+4
+external gid=4 done
+hello
 ready=0 review=0 waiting_human=0 blocked=0 drift=0
 ```
 
-(after the full human and AI loop completes)
+AI nodes (ghdag `Executor`) and human nodes (`HumanChannel`) are described in [Concepts](#concepts) and [Extending](#extending).
 
-**External wait demo** — use another empty directory. No runner or LLM is required; `tick` must still pass `--route`, but EXTERNAL probes do not enqueue ghdag jobs.
-
-```bash
-mkdir -p /tmp/tasksmith-wait
-python -m tasksmith --root /tmp/tasksmith-wait external add --title "wait demo" --check time --in 0 --param text=hello
-```
-
-```
-1
-```
-
-```bash
-python -m tasksmith --root /tmp/tasksmith-wait --route claude tick
-```
-
-```
-external gid=1 done
-```
-
-```bash
-cat /tmp/tasksmith-wait/.tasks/announcements.md
-```
-
-```
-hello
-```
-
-Task `1` ends in `state: DONE`.
-
-**Intake demo** — use another empty directory. No runner or LLM is required.
-
-```bash
-mkdir -p /tmp/tasksmith-intake
-cat > /tmp/tasksmith-intake/items.json <<'EOF'
-[
-  {"text": "Draft the agenda"},
-  {"text": "Summarize the notes", "owner": "AI"}
-]
-EOF
-```
-
-```bash
-python -m tasksmith --root /tmp/tasksmith-intake intake --items /tmp/tasksmith-intake/items.json --project p --tag "2026-11-20 weekly"
-```
-
-```
-created=2 skipped=0 failed=0
-```
-
-```bash
-python -m tasksmith --root /tmp/tasksmith-intake tags --project p
-```
-
-```
-2026-11-20 weekly open=2 done=0 finished=False
-```
-
-```bash
-python -m tasksmith --root /tmp/tasksmith-intake intake --items /tmp/tasksmith-intake/items.json --project p --tag "2026-11-20 weekly"
-```
-
-```
-created=0 skipped=2 failed=0
-```
 
 ## Concepts
 
