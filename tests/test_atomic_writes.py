@@ -52,21 +52,21 @@ def test_atomic_writes_keep_file_format(tmp_path) -> None:
         ).encode("utf-8")
 
         # pending state
-        pending.register("参照-1", "ループ")
-        data = {"参照-1": {"loop_id": "ループ", "question_id": None, "delivered_event_ids": []}}
+        pending.register("\u53c2\u7167-1", "\u30eb\u30fc\u30d7")
+        data = {"\u53c2\u7167-1": {"loop_id": "\u30eb\u30fc\u30d7", "question_id": None, "delivered_event_ids": []}}
         text = (tmp_path / "pending.json").read_text(encoding="utf-8")
         assert text == json.dumps(data, ensure_ascii=False, indent=2) + "\n"
-        assert "参照-1" in text
+        assert "\u53c2\u7167-1" in text
 
         # task and counter files
         store = LocalTaskStore(tmp_path / "store")
-        gid = store.create_task("日本語タスク")
+        gid = store.create_task("\u65e5\u672c\u8a9e\u30bf\u30b9\u30af")
         files = [p for p in (tmp_path / "store").rglob("*.json") if p.is_file()]
         assert files
         for p in files:
             raw = p.read_text(encoding="utf-8")
             assert raw == json.dumps(json.loads(raw), ensure_ascii=False, indent=2) + "\n"
-        assert any("日本語タスク" in p.read_text(encoding="utf-8") for p in files)
+        assert any("\u65e5\u672c\u8a9e\u30bf\u30b9\u30af" in p.read_text(encoding="utf-8") for p in files)
         counters = list((tmp_path / "store").rglob("counter"))
         assert len(counters) == 1 and counters[0].read_text(encoding="utf-8") == f"{gid}\n"
 
