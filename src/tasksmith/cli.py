@@ -152,6 +152,12 @@ def _load_sections_file(path: str, *, command: str | None = None) -> SectionsCon
             hint="pass a file that contains a JSON object with a sections list",
             command=command,
         )
+    except UnicodeDecodeError:
+        _cli_usage(
+            f"sections file is not UTF-8: {path}",
+            hint="pass a UTF-8 file that contains a JSON object with a sections list",
+            command=command,
+        )
     except OSError as exc:
         raise ValueError(str(exc)) from exc
     cfg, violations = sections_config_from_mapping(raw)
@@ -331,6 +337,14 @@ def _reject_add_set_dedicated_fields(set_specs: list[str] | None) -> None:
                 f"{key} cannot be set via --set; use dedicated options",
                 command="add",
             )
+
+
+def _print_failed_rows(rows: list[dict], *, empty_text: str | None = None) -> None:
+    for row in rows:
+        text = str(row.get("text", ""))
+        if not text and empty_text is not None:
+            text = empty_text
+        print(f"failed: {text} {row.get('error', '')}".strip(), file=sys.stderr)
 
 
 def _emit_task_view(data: dict, *, json_out: bool) -> None:
@@ -800,6 +814,12 @@ def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str,
                 hint="pass a file that contains a JSON array of items",
                 command="intake",
             )
+        except UnicodeDecodeError:
+            _cli_usage(
+                f"items file is not UTF-8: {items_path}",
+                hint="pass a UTF-8 file that contains a JSON array of items",
+                command="intake",
+            )
         except OSError as exc:
             _cli_usage(str(exc), command="intake")
         if not isinstance(raw_items, list):
@@ -823,6 +843,7 @@ def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str,
                 f"{prefix}created={len(result.created)} "
                 f"skipped={len(result.skipped)} failed={len(result.failed)}"
             )
+            _print_failed_rows(result.failed, empty_text="(no text)")
         return 0 if not result.failed else 1
 
     if command == "add":
@@ -855,11 +876,7 @@ def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str,
             dry_run=args.dry_run,
         )
         if result.failed:
-            for row in result.failed:
-                print(
-                    f"failed: {row.get('text', '')} {row.get('error', '')}".strip(),
-                    file=sys.stderr,
-                )
+            _print_failed_rows(result.failed)
             if args.json:
                 payload = result_payload(result, store=task_store(), dry_run=args.dry_run)
                 print(json.dumps(payload, ensure_ascii=False, indent=2))

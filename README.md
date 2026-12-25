@@ -214,7 +214,7 @@ Created tasks use `state: REVIEW`; `HUMAN` gets `flow: personal`, `AI` gets `flo
 
 Duplicate suppression: among parentless tasks in the same project (including completed ones), if any task with the same `text` already carries one of the given tags, no new task is created. The second item with the same `text` in one call is also skipped (reason `already registered`).
 
-CLI: `intake --items <file> [--project <id>] --tag <name> [--tag ...] [--reference <text>]`. With `--json`, stdout is `{"created", "skipped", "failed"}` (indented). Exit `0` when `failed` is empty, `1` otherwise, `2` when `--items` or any `--tag` is missing or the items file is invalid.
+CLI: `intake --items <file> [--project <id>] --tag <name> [--tag ...] [--reference <text>]`. With `--json`, stdout is `{"created", "skipped", "failed"}` (indented). Exit `0` when `failed` is empty, `1` otherwise, `2` when `--items` or any `--tag` is missing or the items file is invalid (including a file that is not UTF-8). Without `--json`, after the count line on stdout, each failed item is printed on stderr as `failed: <text> <reason>` (`(no text)` when the item has no text).
 
 `intake-seen` reads `state/intake-seen.jsonl`. With `--unseen ID` (repeatable), stdout lists source IDs from the arguments that are not yet in the ledger. Without `--unseen`, stdout is the count of recorded source IDs (or JSON `{"count": n}`).
 
@@ -474,7 +474,7 @@ Writes: no. Exit: `0`.
 
 ### intake
 
-Register tasks from a JSON array (`--items` file, repeatable `--tag`, optional `--reference`, `--project`, `--json`, `--dry-run`). JSON stdout: `created`, `skipped`, `failed`. Exit: `0` / `1` / `2` as in **Intake**.
+Register tasks from a JSON array (`--items` file, repeatable `--tag`, optional `--reference`, `--project`, `--json`, `--dry-run`). JSON stdout: `created`, `skipped`, `failed`. Without `--json`, each failed item is also printed on stderr as `failed: <text> <reason>`. Exit: `0` / `1` / `2` as in **Intake**.
 
 ### intake-seen
 

@@ -6,6 +6,9 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 
 ### Changed
 
+- `intake` without `--json` prints one `failed: <text> <reason>` line per failed item on stderr (`(no text)` when the item has no text); stdout and exit codes are unchanged.
+- A non-UTF-8 `--sections-file` now names the file, and the hint says to pass a UTF-8 JSON object with a `sections` list; error code `CLI_USAGE` and exit `2` are unchanged.
+- BREAKING: a non-UTF-8 `intake --items` file is now `CLI_USAGE` with exit code `2` and a message that names the file, instead of `INVALID_VALUE` with exit code `1`. Migration: callers that matched `INVALID_VALUE` or exit code `1` for this case match `CLI_USAGE` / exit code `2`.
 - When `recover` cannot recover a task, stderr now shows `error[INVALID_STATE]: <message>` with a `hint:` line naming `tasksmith show`, and the exit code stays `1`. The `message` value in `recover --json` and `RecoverResult.message` no longer start with `error: `. Custom language packs may drop the `error: ` prefix from the three `recover.error_*` texts.
 - When the `intake --items` file or the `--sections-file` file is not valid JSON, the `CLI_USAGE` error message now names the file path with the parser line and column, and the hint says which JSON shape is expected. The error code and exit code (`2`) are unchanged.
 - BREAKING: a local task file that is not valid JSON now raises `tasksmith.store.TaskDataCorruptError` (`STORE_CORRUPT`, subclass of `TaskStoreError` and `ValueError`), and the message names the file. Before, it was reported as `INVALID_VALUE`. Migration: CLI and MCP callers that matched on `INVALID_VALUE` for this case match on `STORE_CORRUPT`. Exit codes are unchanged.
