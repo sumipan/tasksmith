@@ -26,6 +26,7 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 - BREAKING: a leftover `TASKSMITH_ROOT` now prints `error[REMOVED_ENV]` with a hint to unset the variable and pass `--root DIR`, instead of `error[CLI_USAGE]`; the exit code `2` is unchanged. MCP reports `REMOVED_ENV` and `NOT_CONFIGURED` (no task store or human channel installed) instead of `INTERNAL`. The runtime errors are now `tasksmith.runtime.RemovedEnvError` / `NotConfiguredError` (still `RuntimeError`, messages unchanged). Migration: callers that matched `CLI_USAGE` or `INTERNAL` for these cases match the new codes.
 - The `hint:` line of a usage error with no command now names a command only when the first non-option word is a registered command, and otherwise falls back to `run 'tasksmith --help'` (for example `tasksmith --root /some/dir bogus`). Error code and exit code are unchanged.
 - Removed the unused language-pack keys with the prefixes `decompose.`, `create_spec.`, `reflow.`, `reconcile.markdown.` and `events.elaborate.` from `tasksmith.language_en.EN`. Custom language packs may drop these keys; packs that keep them still pass `validate_pack`.
+- The minimum ghdag version is now 0.168.0 (`ghdag>=0.168.0`); earlier versions send `structuredContent` for array tool results, which the MCP server tests reject.
 
 ## 0.15.0 - 2026-12-25
 

@@ -10,7 +10,7 @@ pip install "ghdag @ git+https://github.com/sumipan/ghdag.git@main"
 pip install -e ".[dev]"
 ```
 
-Python 3.14 or newer. The only runtime dependency is `ghdag`. `pyproject.toml` declares only a lower bound (`ghdag>=0.167.0`) and no source, so install ghdag first; the host that uses tasksmith decides which ghdag version to install.
+Python 3.14 or newer. The only runtime dependency is `ghdag`. `pyproject.toml` declares only a lower bound (`ghdag>=0.168.0`) and no source, so install ghdag first; the host that uses tasksmith decides which ghdag version to install.
 
 The CLI reads no environment variable for the local store root; it exits `2` if `TASKSMITH_ROOT` is set.
 
