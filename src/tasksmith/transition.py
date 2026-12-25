@@ -45,14 +45,13 @@ class InvalidTaskStateError(TasksmithError, ValueError):
         self,
         message: str = "",
         *,
-        gid: str,
+        gid: str | None = None,
         hint: str | None = None,
-        details: dict | None = None,
     ) -> None:
         super().__init__(
             message,
-            hint=hint if hint is not None else f"run 'tasksmith show {gid}' to check the current state",
-            details=details if details is not None else {"gid": str(gid)},
+            hint=hint if hint is not None else "run 'tasksmith show <gid>' to check the current state",
+            details={"gid": str(gid)} if gid is not None else {},
         )
 
 _PIPELINE_STATUS_RE = re.compile(r"^PIPELINE_STATUS:(.*)$", re.M)
