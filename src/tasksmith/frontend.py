@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import re
 import sys
 
 from tasksmith.errors import TasksmithError
+from tasksmith.operations import OPERATIONS
 from tasksmith.store import TaskNotFoundError
 
 __all__ = [
@@ -36,7 +36,6 @@ class CliError(Exception):
 
 
 _GLOBAL_VALUE_OPTIONS = frozenset({"--root", "--queue-dir", "--route", "--timezone"})
-_COMMAND_WORD = re.compile(r"^[a-z][a-z0-9-]*$")
 
 
 def command_help_hint(command: str | None = None) -> str:
@@ -51,7 +50,7 @@ def command_help_hint(command: str | None = None) -> str:
         elif token.startswith("-"):
             idx += 1
         else:
-            if _COMMAND_WORD.match(token):
+            if token in {op.cli[0] for op in OPERATIONS}:
                 return f"run 'tasksmith {token} --help'"
             break
     return "run 'tasksmith --help'"

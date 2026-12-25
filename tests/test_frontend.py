@@ -50,7 +50,11 @@ def test_help_hint_skips_global_option_values(monkeypatch, tmp_path) -> None:
     for opt in options:
         monkeypatch.setattr("sys.argv", ["tasksmith", opt, str(tmp_path), "bogus"])
         hint = command_help_hint()
-        assert hint == "run 'tasksmith bogus --help'"
+        assert hint == "run 'tasksmith --help'"
+        assert str(tmp_path) not in hint
+        monkeypatch.setattr("sys.argv", ["tasksmith", opt, str(tmp_path), "list"])
+        hint = command_help_hint()
+        assert hint == "run 'tasksmith list --help'"
         assert str(tmp_path) not in hint
 
 
@@ -69,15 +73,32 @@ def test_cli_unknown_command_after_root_exits_2(monkeypatch, tmp_path, capsys) -
         cli.main(["--root", str(tmp_path), "bogus"])
     assert exc.value.code == 2
     err = capsys.readouterr().err
-    assert "hint: run 'tasksmith bogus --help'" in err
+    assert "error[CLI_USAGE]" in err
+    assert "hint: run 'tasksmith --help'" in err
+    assert "bogus --help" not in err
     assert str(tmp_path) not in err
 
 
-def test_cli_unknown_command_without_root_keeps_hint(monkeypatch, capsys) -> None:
+def test_cli_unknown_command_without_root_hints_root_help(monkeypatch, capsys) -> None:
     import pytest
 
     monkeypatch.setattr("sys.argv", ["tasksmith", "bogus"])
     with pytest.raises(SystemExit) as exc:
         cli.main(["bogus"])
     assert exc.value.code == 2
-    assert "hint: run 'tasksmith bogus --help'" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "hint: run 'tasksmith --help'" in err
+    assert "bogus --help" not in err
+
+
+def test_cli_known_command_argument_error_keeps_command_hint(monkeypatch, tmp_path, capsys) -> None:
+    import pytest
+
+    argv = ["--root", str(tmp_path), "add", "--tag", "x"]
+    monkeypatch.setattr("sys.argv", ["tasksmith", *argv])
+    with pytest.raises(SystemExit) as exc:
+        cli.main(argv)
+    assert exc.value.code == 2
+    err = capsys.readouterr().err
+    assert "error[CLI_USAGE]" in err
+    assert "hint: run 'tasksmith add --help'" in err
