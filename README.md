@@ -112,7 +112,7 @@ Keys in the **Control metadata** section that the core reads (from `src/tasksmit
 
 ## Configuration
 
-Settings come from one of two sources, and the later `set_settings` call replaces the earlier one. With `--root`, the CLI builds a `Settings` from its flags (`--timezone`, `--sections-file`) plus the `Settings` field defaults and installs it with `set_settings`, replacing any `Settings` installed before; the exception is `fields`, which keeps `Settings` that are already installed. A library host calls `set_settings(Settings(...))` itself, and every field it does not pass takes the dataclass default. `--timezone` and `--sections-file` without `--root` exit with a usage error, and the CLI exits `2` if `TASKSMITH_ROOT` is set.
+Settings come from one of two sources, and the later `set_settings` call replaces the earlier one. With `--root`, the CLI builds a `Settings` from its flags (`--timezone`, `--sections-file`) plus the `Settings` field defaults and installs it with `set_settings`, replacing any `Settings` installed before; the exception is `fields`, which keeps `Settings` that are already installed. A library host calls `set_settings(Settings(...))` itself, and every field it does not pass takes the dataclass default. The CLI exits `2` if `TASKSMITH_ROOT` is set.
 
 ### Settings
 
@@ -352,46 +352,26 @@ error[NOT_FOUND]: task not found: 999
 }
 ```
 
-The MCP server returns a tool failure as `isError: true` with `error[<code>]: <message>` as text; JSON-RPC level errors are described in the MCP server section.
-
 ## Extending
 
 ### Ports
 
-Four ports define how tasksmith talks to storage, humans, execution, and LLM interpretation. Each has a bundled implementation and can be replaced.
+| Port | Protocol and methods | Bundled implementation | Install | Contract |
+|------|----------------------|------------------------|---------|----------|
+| Task store | `tasksmith.TaskStore`: `get_task`, `list_tasks`, `get_task_stories`, `create_task`, `create_subtask`, `update_task`, `add_comment`, `ai_actor_names` | `LocalTaskStore` | `tasksmith.runtime.set_task_store` | Task and story dict shapes and exceptions on missing ids are in the `tasksmith.store.TaskStore` docstrings; task dicts include `completed_at` (ISO 8601 UTC or `None`) and `list_tasks` returns completed tasks too |
+| Human channel | `tasksmith.human.HumanChannel`: `ask`, `follow_up`, `announce`, `link` | `tasksmith.file_channel.FileChannel` | `tasksmith.runtime.set_human_channel` | `ask` returns an opaque ref; `follow_up`, `announce` and `link` behave as in `HumanChannel` |
+| Executor | `tasksmith.execution.Executor`: `used`, `submit`, `failure` | `GhdagExecutor` | `tasksmith.execution.set_executor` | `used`, `submit` and `failure` are idempotent; a custom executor must arrange `finish_node` with the standard result markers |
+| Thinker | `tasksmith.execution.Thinker`: `ask` | `GhdagThinker` | `tasksmith.execution.set_thinker` | `ask(prompt, *, weight, timeout) -> str`; core uses `weight="light"`, `timeout=600` |
 
-| Port | Protocol | Bundled implementation | Install / replace |
-|------|----------|------------------------|-------------------|
-| Task store | `tasksmith.TaskStore` — `get_task`, `list_tasks`, `get_task_stories`, `create_task`, `create_subtask`, `update_task`, `add_comment`, `ai_actor_names` | `LocalTaskStore` | `tasksmith.runtime.set_task_store` (the CLI installs `LocalTaskStore` from `--root`) |
-| Human channel | `tasksmith.human.HumanChannel` — `ask`, `follow_up`, `announce`, `link` | `tasksmith.file_channel.FileChannel` | `tasksmith.runtime.set_human_channel` |
-| Executor | `tasksmith.execution.Executor` — `used`, `submit`, `failure` | `GhdagExecutor` | `tasksmith.execution.set_executor` |
-| Thinker | `tasksmith.execution.Thinker` — `ask` | `GhdagThinker` | `tasksmith.execution.set_thinker` |
-
-`GhdagExecutor` runs the `llm` step with ghdag permission `dangerous_full_access` by default; pass `permission=` (a name from `ghdag.llm.PERMISSIONS`) to choose another.
-
-Hosts also call `tasksmith.settings.set_settings(Settings(...))` — including `Settings.probes` for custom EXTERNAL probes (see [Control metadata](#control-metadata)) and `Settings.executor_kinds` for non-`skill` executors — and may attach `tasksmith.events.EventSink` listeners. The CLI `--root` wires these four ports plus `Settings` with `LocalTaskStore`, `FileChannel`, and the ghdag-backed executor and thinker.
-
-Task dicts from the store include `completed_at` (ISO 8601 UTC, or `None` when incomplete). `list_tasks` returns completed tasks as well.
-
-#### Port contracts (implementations)
-
-| Port | What callers must provide |
-|------|---------------------------|
-| `TaskStore` | Docstrings in `tasksmith.store.TaskStore` — task and story dict shapes, exceptions on missing ids |
-| `HumanChannel` | `ask` returns an opaque ref; `follow_up` / `announce` / `link` behave as in `tasksmith.human.HumanChannel` |
-| `Executor` | Idempotent `used` / `submit` / `failure`; custom executors must arrange `finish_node` with standard result markers (`tasksmith.execution.Executor`) |
-| `Thinker` | `ask(prompt, *, weight, timeout) -> str` (core uses `weight="light"`, `timeout=600`) |
-| `Probe` | Callable returning `ProbeResult` (`status` as `ProbeStatus`, optional `report`, `notify`) |
-| `ExecutorKind` | `exists`, `executor`, optional `names` registered in `Settings.executor_kinds` |
-| `EventSink` | Accept `TasksmithEvent` records (`tasksmith.events.EventSink`) |
+`GhdagExecutor` runs the `llm` step with ghdag permission `dangerous_full_access` by default; pass `permission=` (a name from `ghdag.llm.PERMISSIONS`) to choose another. Other extension points:
+- `Probe`: a callable returning `ProbeResult` (`status` as `ProbeStatus`, optional `report`, `notify`), registered in `Settings.probes` (see [Control metadata](#control-metadata)).
+- `ExecutorKind`: `exists`, `executor` and optional `names`, registered in `Settings.executor_kinds` for non-`skill` executors.
+- `EventSink`: accepts `TasksmithEvent` records (`tasksmith.events.EventSink`).
 
 ### Asana as a task store
 
-Use `AsanaTaskStore` when tasks should live in an Asana project instead of the bundled `LocalTaskStore`. Install tasksmith as usual, create Asana personal access tokens, then register the store before running the CLI or your host loop.
-
 ```python
 import os
-
 from tasksmith.asana import AsanaTaskStore
 from tasksmith.runtime import set_task_store
 
@@ -403,32 +383,52 @@ store = AsanaTaskStore(
 set_task_store(store)
 ```
 
-`AsanaTaskStore` accepts keyword-only arguments: `writer_token: str`, `reader_token: str | None = None`, `project_gid: str`, and `workspace_gid: str | None = None`. Omit `workspace_gid` when the default project is enough; the store resolves the workspace from the project on first use.
+`AsanaTaskStore` keeps tasks in an Asana project; the host supplies tokens and project id explicitly. The arguments are keyword-only: `writer_token: str`, `reader_token: str | None = None`, `project_gid: str`, `workspace_gid: str | None = None` (resolved from the project on first use when omitted). `writer_token` is the AI account that creates tasks, updates bodies, posts comments and syncs tags; its display name is what `ai_actor_names()` returns. `reader_token` is an optional read-only account (`writer_token` is used when omitted); non-GET calls on a reader client raise `AsanaConfigError`.
 
-- **`writer_token`** — token for the AI Asana account that creates tasks, updates bodies, posts comments, and syncs tags. The display name of this account is what `ai_actor_names()` returns, so tasksmith can tell AI-written changes apart from human edits in the body.
-- **`reader_token`** — optional token for a human-side account used only for reads. When omitted, `writer_token` is used for reads as well. Reader clients send only `GET` requests; non-GET calls on a reader client raise `AsanaConfigError`.
-- **`set_task_store(store)`** — after registration, `tasksmith.runtime.task_store()` returns this instance. tasksmith does not construct an `AsanaTaskStore` from environment variables automatically; the host supplies tokens and project id explicitly.
+Controlled bodies are stored in `html_notes`; HTML over 60,000 characters (`MAX_HTML_CHARS`) raises `TaskStoreError` before the API call. `state:` and `owner:` in the body are authoritative; `state:*` and `owner:*` tags are indexes. Several Asana APIs return HTTP 402 on the free plan, so tasksmith keeps those semantics in the body:
 
-#### Body and tags on Asana
-
-Controlled `tasksmith/v1` bodies are stored in Asana `html_notes` (plain `notes` are used only for non-controlled text). Conversion uses `<body>`, `<h2>`, `<h3>`, `<ul>`, `<li>`, `<pre>`, and `<a>`; it does not emit `<p>`. If the converted HTML would exceed 60,000 characters, the store raises `TaskStoreError` before calling the API.
-
-`state:` and `owner:` in the task body are authoritative. Asana tags named `state:*` and `owner:*` are index tags for listing and filtering; they mirror control metadata but are not the source of truth. The `tags:` field in control metadata is synchronized as normal user tags on the task.
-
-#### Free-plan limits and fallbacks
-
-Several Asana APIs return HTTP 402 on the free plan. tasksmith keeps pipeline semantics in the task body and store logic instead.
-
-| Asana capability | On the free plan | tasksmith replacement |
-|------------------|----------------|----------------------|
-| Custom fields | API may return HTTP 402 | Keep `state:`, `owner:`, and other fields in `tasksmith/v1` control metadata |
-| Task search | Search API may return HTTP 402 | List tasks in the project and match incomplete task names with a local case-insensitive substring filter |
-| Dependencies | Dependency API may return HTTP 402 | Store dependent task GIDs in `depends_on:`; tasksmith enforces readiness from the body |
-
-Search fallback also runs on some HTTP 400/403 responses in the implementation; for operators on the free plan, the important case is HTTP 402. Paid-only setup steps are not required in the README.
+| Asana capability | tasksmith replacement |
+|------------------|-----------------------|
+| Custom fields | `state:`, `owner:` and other fields in `tasksmith/v1` control metadata |
+| Task search | List project tasks and match incomplete names with a local case-insensitive substring filter |
+| Dependencies | Dependent task GIDs in `depends_on:`; readiness is enforced from the body |
 
 ### Language packs
 
-The bundled pack is English (`tasksmith.language_en.EN`). Hosts provide other languages by building a `LanguagePack` and calling `tasksmith.language.set_language(pack)` (`None` resets to English). `set_language` calls `validate_pack` and raises `ValueError` with one line per problem when headings, messages, violations, word_lists keys, or format-string placeholders diverge from `language_en.EN`.
+The bundled pack is English (`tasksmith.language_en.EN`). Hosts provide other languages by building a `LanguagePack` and calling `tasksmith.language.set_language(pack)` (`None` resets to English). `set_language` calls `validate_pack` and raises `ValueError` with one line per problem when headings, messages, violations, word_lists keys, or format-string placeholders diverge from `language_en.EN`. A pack controls section headings and the strings tasksmith writes in comments and violation messages.
 
-A pack controls section headings and the strings tasksmith writes in comments and violation messages.
+## Architecture
+
+Modules under `src/tasksmith/`, grouped by area; each appears in one row.
+
+| Area | Modules | Role |
+|------|---------|------|
+| Entry points | `__init__`, `__main__` | Package exports and `python -m tasksmith` |
+| Frontends | `cli`, `mcp`, `frontend`, `operations`, `ops` | CLI and MCP server over one command registry, shared error mapping, task operations on the field table |
+| Pipeline | `tick`, `transition`, `reconcile`, `gates`, `sections` | Advance nodes, state transitions and rollup, read-only classification, design gates, section assignment |
+| Human and external nodes | `human`, `file_channel`, `pending`, `external` | Human requests and replies, file-backed channel, pending ref map, EXTERNAL probes |
+| Intake | `intake` | Register tasks from line items with shared tags |
+| Execution | `execution` | AI node execution through ghdag |
+| Task body and fields | `body`, `model`, `fields`, `tags` | `tasksmith/v1` body format, vocabulary, field definitions, tag summaries |
+| Storage | `store`, `local`, `_filelock` | TaskStore port, local file store, POSIX file locks |
+| Asana | `asana` | Asana-backed store and REST helpers |
+| Host wiring | `settings`, `runtime`, `language`, `language_en` | Injected settings, port installation, language packs |
+| Errors and events | `errors`, `events` | `TasksmithError` base class, action events |
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---------|-----|
+| `error[CLI_USAGE]: --root is required` (exit 2) | Pass `--root DIR` before the command |
+| `error[CLI_USAGE]: --route is required for tick` (exit 2) | Pass `--route ENGINE[:MODEL]` to `tick` |
+| `error[REMOVED_ENV]: TASKSMITH_ROOT is no longer supported; ...` (exit 2) | Unset `TASKSMITH_ROOT` and pass `--root DIR` |
+| `tasksmith.runtime.NotConfiguredError: tasksmith TaskStore is not set; call tasksmith.runtime.set_task_store(...)` | Call `set_task_store(...)` before using the library |
+| `error[CLI_USAGE]: section requires --sections-file when using --root` (exit 2) | Pass `--sections-file FILE` to `section` |
+
+## Versioning
+
+The version is in `pyproject.toml` and released as git tags (see the badge and `git checkout <tag>` in [Install](#install)). Incompatible changes are marked `BREAKING:` in [CHANGELOG.md](CHANGELOG.md). The test policy is in [TESTING.md](TESTING.md).
+
+## License
+
+MIT; see [LICENSE](LICENSE). Report security issues as described in [SECURITY.md](SECURITY.md).
