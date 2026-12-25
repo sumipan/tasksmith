@@ -1,10 +1,10 @@
-"""Rules of ``classify_section`` and counts of ``evaluate_classification``."""
+"""Rules of ``classify_section``."""
 
 from __future__ import annotations
 
 import pytest
 
-from tasksmith.sections import SectionsConfig, classify_section, evaluate_classification, sections_config_from_mapping
+from tasksmith.sections import SectionsConfig, classify_section, sections_config_from_mapping
 
 
 @pytest.fixture
@@ -61,19 +61,3 @@ def test_parent_section_is_normalized(config) -> None:
 
 def test_unknown_parent_section_falls_back_to_keywords(config) -> None:
     assert classify_section("update docs", "", parent_section="nope", config=config) == "docs"
-
-
-def test_evaluate_classification_counts(config) -> None:
-    tasks = [
-        {"name": "update docs", "body": "", "current_section_gid": "g-docs"},
-        {"name": "fix crash", "body": "", "current_section_gid": "g-docs"},
-        {"name": "plan offsite", "body": "", "current_section_gid": "g-docs"},
-        {"name": "update docs", "body": "", "current_section_gid": "g-inbox"},
-    ]
-
-    result = evaluate_classification(tasks, config=config)
-
-    assert result["total"] == 3
-    assert result["wrong"] == 1
-    assert result["by_section"] == {"Documentation": {"matched": 1, "mismatched": 1, "no_match": 1}}
-    assert result["error_rate"] == round(1 / 3, 4)

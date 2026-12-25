@@ -209,52 +209,6 @@ def create_project(
     return {"gid": _require_gid(out, context="create_project"), "name": str(out.get("name", name))}
 
 
-def search_tasks(
-    query: str,
-    *,
-    workspace_gid: str,
-    project_gid: str,
-    limit: int = 20,
-    client: Any,
-    opt_fields: str = "name,due_on,gid,completed",
-) -> list[dict[str, Any]]:
-    q = urlencode(
-        {
-            "text": query,
-            "resource_type": "task",
-            "opt_fields": opt_fields,
-            "limit": str(min(limit, 100)),
-        }
-    )
-    try:
-        resp = client.request_json("GET", f"/workspaces/{workspace_gid}/tasks/search", query=q)
-        data = resp.get("data")
-        if isinstance(data, list):
-            return data[:limit]
-    except AsanaAPIError as e:
-        if e.status_code not in (400, 402, 403):
-            raise
-
-    lower_q = query.lower()
-    collected: list[dict[str, Any]] = []
-    offset: str | None = None
-    while len(collected) < 500:
-        rows, offset = list_project_tasks(
-            project_gid, opt_fields=opt_fields, offset=offset, client=client
-        )
-        for row in rows:
-            name = row.get("name") or ""
-            if row.get("completed"):
-                continue
-            if lower_q in str(name).lower():
-                collected.append(row)
-                if len(collected) >= limit:
-                    return collected[:limit]
-        if offset is None:
-            break
-    return collected[:limit]
-
-
 def writer_display_name(*, client: Any) -> str | None:
     resp = client.request_json("GET", "/users/me")
     data = resp.get("data") if isinstance(resp, dict) else None
@@ -279,7 +233,6 @@ __all__ = [
     "list_workspace_tags",
     "project_workspace_gid",
     "remove_tag_from_task",
-    "search_tasks",
     "update_task",
     "writer_display_name",
 ]

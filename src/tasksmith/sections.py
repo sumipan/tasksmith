@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Any
 
 from tasksmith.model import Violation
 
@@ -14,7 +13,6 @@ __all__ = [
     "SectionDef",
     "SectionsConfig",
     "classify_section",
-    "evaluate_classification",
     "sections_config_from_mapping",
 ]
 
@@ -256,51 +254,3 @@ def classify_section(
         return matched[0]
 
     return None
-
-
-def evaluate_classification(
-    tasks: list[dict[str, Any]],
-    *,
-    config: SectionsConfig,
-) -> dict[str, Any]:
-    """Aggregate classification results for a task list (dry-run evaluation)."""
-    default_def = config.default_section()
-    default_gid = default_def.gid if default_def else None
-
-    by_section: dict[str, dict[str, int]] = {}
-    total = 0
-    wrong = 0
-
-    for task in tasks:
-        name = str(task.get("name") or "")
-        body = str(task.get("body") or "")
-        current_gid = str(task.get("current_section_gid") or "")
-
-        if current_gid == default_gid:
-            continue
-
-        total += 1
-        predicted_id = classify_section(name, body, config=config)
-
-        correct_def = next((s for s in config.sections if s.gid == current_gid), None)
-        correct_id = correct_def.id if correct_def else None
-
-        sec_key = correct_def.name if correct_def else current_gid
-        if sec_key not in by_section:
-            by_section[sec_key] = {"matched": 0, "mismatched": 0, "no_match": 0}
-
-        if predicted_id is None:
-            by_section[sec_key]["no_match"] += 1
-        elif predicted_id == correct_id:
-            by_section[sec_key]["matched"] += 1
-        else:
-            by_section[sec_key]["mismatched"] += 1
-            wrong += 1
-
-    error_rate = wrong / total if total > 0 else 0.0
-    return {
-        "total": total,
-        "wrong": wrong,
-        "error_rate": round(error_rate, 4),
-        "by_section": by_section,
-    }

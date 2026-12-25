@@ -632,7 +632,7 @@ Only the modules and names below are public. Names not listed here, and any modu
 | `tasksmith.model` | `FLOW_DAG`, `FLOW_PERSONAL`, `FlowType`, `OwnerType`, `PipelineState`, `Violation` |
 | `tasksmith.reconcile` | `ReconcileCategory`, `ReconcileNode`, `ReconcileResult`, `reconcile` |
 | `tasksmith.runtime` | `NotConfiguredError`, `RemovedEnvError`, `human_channel`, `human_channel_installed`, `reject_root_env`, `set_human_channel`, `set_task_store`, `task_store` |
-| `tasksmith.sections` | `ALLOWED_KEYS`, `ALLOWED_TOP_LEVEL_KEYS`, `SectionDef`, `SectionsConfig`, `classify_section`, `evaluate_classification`, `sections_config_from_mapping` |
+| `tasksmith.sections` | `ALLOWED_KEYS`, `ALLOWED_TOP_LEVEL_KEYS`, `SectionDef`, `SectionsConfig`, `classify_section`, `sections_config_from_mapping` |
 | `tasksmith.settings` | `InvalidSettingsError`, `Settings`, `local_today`, `local_tz`, `parse_hhmm`, `set_settings`, `settings`, `settings_installed` |
 | `tasksmith.tags` | `TagGroup`, `parse_tags`, `set_tags`, `summarize` |
 | `tasksmith.tick` | `AdoptResult`, `FinishNodeResult`, `FinishNodeStatus`, `RecoverResult`, `RecoverStatus`, `SectionAssignment`, `SectionOutcome`, `TickResult`, `TickStatus`, `adopt_completions`, `aggregate_metrics`, `assign_sections`, `finish_node`, `recover`, `tick` |
