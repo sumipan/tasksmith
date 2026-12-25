@@ -6,6 +6,7 @@ import json
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from typing import Any, Literal
 
 from tasksmith.asana.errors import AsanaAPIError, AsanaConfigError, AsanaRateLimitError
@@ -29,13 +30,24 @@ def _is_timeout(exc: BaseException) -> bool:
 class AsanaClient:
     """Authenticated Asana REST client."""
 
-    def __init__(self, access_token: str, *, role: ClientRole = "reader"):
+    def __init__(
+        self,
+        access_token: str,
+        *,
+        role: ClientRole = "reader",
+        base_url: str = BASE,
+        sleep: Callable[[float], None] = time.sleep,
+        timeout: float = 60.0,
+    ) -> None:
         if not access_token:
             raise AsanaConfigError("access token must not be empty")
         if role not in _VALID_ROLES:
             raise AsanaConfigError(f"invalid client role: {role!r}")
         self._token = access_token
         self._role = role
+        self._base_url = base_url
+        self._sleep = sleep
+        self._timeout = timeout
 
     @property
     def role(self) -> ClientRole:
@@ -51,7 +63,7 @@ class AsanaClient:
     ) -> dict[str, Any]:
         if self._role == "reader" and method.upper() != "GET":
             raise AsanaConfigError(f"reader client rejects non-GET method {method.upper()!r}")
-        url = f"{BASE}{path}"
+        url = f"{self._base_url}{path}"
         if query:
             url = f"{url}?{query}"
 
@@ -72,7 +84,7 @@ class AsanaClient:
         while True:
             req = urllib.request.Request(url, data=data_bytes, method=method.upper(), headers=headers)
             try:
-                with urllib.request.urlopen(req, timeout=60) as res:
+                with urllib.request.urlopen(req, timeout=self._timeout) as res:
                     raw = res.read().decode("utf-8")
                     if not raw.strip():
                         return {}
@@ -95,7 +107,7 @@ class AsanaClient:
                 err_body = e.read().decode("utf-8", errors="replace")
                 if e.code in _RETRY_STATUSES and attempt < _MAX_RETRIES:
                     attempt += 1
-                    time.sleep(backoff)
+                    self._sleep(backoff)
                     backoff = min(backoff * 2, 60.0)
                     continue
                 if e.code == 429:
@@ -112,7 +124,7 @@ class AsanaClient:
             except (TimeoutError, urllib.error.URLError) as e:
                 if is_get and _is_timeout(e) and timeout_attempt < _MAX_TIMEOUT_RETRIES:
                     timeout_attempt += 1
-                    time.sleep(timeout_backoff)
+                    self._sleep(timeout_backoff)
                     timeout_backoff = min(timeout_backoff * 2, 60.0)
                     continue
                 if is_get and _is_timeout(e):
