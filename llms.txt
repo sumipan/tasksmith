@@ -59,7 +59,7 @@
 ## Errors
 
 - Base class: `tasksmith.TasksmithError` with class attribute `code` and instance attributes `message`, `hint`, `details`; every library error below subclasses it, and the CLI / MCP report its `code`.
-- Base store errors: `tasksmith.TaskStoreError` (`STORE_ERROR`), `TaskNotFoundError` (`NOT_FOUND`).
+- Base store errors: `tasksmith.TaskStoreError` (`STORE_ERROR`), `TaskNotFoundError` (`NOT_FOUND`), `tasksmith.store.TaskDataCorruptError` (`STORE_CORRUPT`, also a `ValueError`): a local task file is not valid JSON (`details.gid`, `details.path`).
 - Asana: `AsanaError` → `AsanaConfigError` / `AsanaAPIError` (`status_code`, `body`) → `AsanaRateLimitError`.
 - Execution: `EngineFailed`, `EngineUnavailable` (retry later), `QuotaSetupError` (`QUOTA_SETUP`).
 - Settings: `tasksmith.settings.InvalidSettingsError` (`INVALID_SETTINGS`, also a `ValueError`): `Settings(...)` got a value of the wrong shape (`details.field`, `details.value`).

@@ -11,7 +11,7 @@ from ghdag.io import atomic_write_text
 
 from tasksmith._filelock import file_lock
 from tasksmith.events import utc_now_iso
-from tasksmith.store import TaskNotFoundError, TaskStoreError
+from tasksmith.store import TaskDataCorruptError, TaskNotFoundError, TaskStoreError
 
 __all__ = ["LocalTaskStore"]
 
@@ -37,6 +37,17 @@ def _reject_removed_store_kwargs(method_name: str, removed: dict[str, object]) -
     if removed:
         name = next(iter(removed))
         raise TypeError(f"{method_name}() got an unexpected keyword argument '{name}'")
+
+
+def _load_task_json(path: Path, task_gid: str) -> dict:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise TaskDataCorruptError(
+            f"task file is not valid JSON: {path}",
+            hint="repair or replace the named task file",
+            details={"gid": task_gid, "path": str(path)},
+        ) from exc
 
 
 class LocalTaskStore:
@@ -236,7 +247,7 @@ class LocalTaskStore:
         children: list[dict] = []
         for path in self._tasks_dir.glob("*.json"):
             child_gid = path.stem
-            raw = json.loads(path.read_text(encoding="utf-8"))
+            raw = _load_task_json(path, child_gid)
             if raw.get("parent") != parent_gid:
                 continue
             children.append(self._public_task(child_gid, raw, include_subtasks=False))
@@ -255,7 +266,7 @@ class LocalTaskStore:
 
     def _read_raw_task(self, task_gid: str) -> dict:
         self._require_task_file(task_gid)
-        return json.loads(self._task_path(task_gid).read_text(encoding="utf-8"))
+        return _load_task_json(self._task_path(task_gid), task_gid)
 
     def _write_raw_task(self, task_gid: str, data: dict) -> None:
         path = self._task_path(task_gid)

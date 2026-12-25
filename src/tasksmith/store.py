@@ -7,6 +7,7 @@ from typing import Protocol, runtime_checkable
 from tasksmith.errors import TasksmithError
 
 __all__ = [
+    "TaskDataCorruptError",
     "TaskNotFoundError",
     "TaskStore",
     "TaskStoreError",
@@ -17,6 +18,12 @@ class TaskStoreError(TasksmithError):
     """Base error for task store operations."""
 
     code = "STORE_ERROR"
+
+
+class TaskDataCorruptError(TaskStoreError, ValueError):
+    """Raised when a stored task file exists but is not valid JSON."""
+
+    code = "STORE_CORRUPT"
 
 
 class TaskNotFoundError(TaskStoreError):

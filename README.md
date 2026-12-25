@@ -357,6 +357,7 @@ Structured errors use a `code` from `CliError` in `tasksmith.frontend` or from t
 | `INVALID_STATE` | `done` / `cancel` / `reopen` is not valid for the current task state (`details.gid`) | `1` |
 | `INVALID_VALUE` | A field value has the wrong shape | `1` |
 | `STORE_ERROR` | `TaskStoreError` from the store that is not an Asana error | `1` |
+| `STORE_CORRUPT` | `TaskDataCorruptError` from `tasksmith.store`: a local task file exists but is not valid JSON (`details.gid`, `details.path`) | `1` |
 | `ASANA_ERROR` | `AsanaError` from the Asana store | `1` |
 | `ASANA_CONFIG` | `AsanaConfigError`: invalid Asana client configuration | `1` |
 | `ASANA_API` | `AsanaAPIError`: HTTP error or malformed Asana API response | `1` |

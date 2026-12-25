@@ -7,6 +7,7 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 ### Changed
 
 - When the `intake --items` file or the `--sections-file` file is not valid JSON, the `CLI_USAGE` error message now names the file path with the parser line and column, and the hint says which JSON shape is expected. The error code and exit code (`2`) are unchanged.
+- BREAKING: a local task file that is not valid JSON now raises `tasksmith.store.TaskDataCorruptError` (`STORE_CORRUPT`, subclass of `TaskStoreError` and `ValueError`), and the message names the file. Before, it was reported as `INVALID_VALUE`. Migration: CLI and MCP callers that matched on `INVALID_VALUE` for this case match on `STORE_CORRUPT`. Exit codes are unchanged.
 
 ## 0.15.0 - 2026-12-25
 

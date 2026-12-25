@@ -53,3 +53,32 @@ def test_pending_digest_metrics(tmp_path, caplog) -> None:
         assert summary["review_daily_max"].get("2026-06-14") == 0
     finally:
         set_settings(None)
+
+
+@pytest.mark.parametrize("argv_tail", ("list", "show"))
+def test_corrupt_task_file_cli_list_and_show(tmp_path, capsys, argv_tail) -> None:
+    from tasksmith import cli, runtime
+    from tasksmith.local import LocalTaskStore
+    from tasksmith.store import TaskDataCorruptError
+
+    runtime.set_task_store(None)
+    runtime.set_human_channel(None)
+    try:
+        gid = LocalTaskStore(tmp_path).create_task("t")
+        root = ["--root", str(tmp_path)]
+        assert cli.main([*root, "list", "--json"]) == 0
+        assert gid in capsys.readouterr().out
+        path = tmp_path / ".tasks" / "tasks" / f"{gid}.json"
+        path.write_text("{bad", encoding="utf-8")
+        runtime.set_task_store(None)
+        runtime.set_human_channel(None)
+        argv = [*root, "list"] if argv_tail == "list" else [*root, "show", gid]
+        assert cli.main(argv) == 1
+        err = capsys.readouterr().err
+        assert f"error[{TaskDataCorruptError.code}]" in err
+        assert "INVALID_VALUE" not in err and "tasksmith fields" not in err
+        assert str(path) in err
+        assert path.read_text(encoding="utf-8") == "{bad"
+    finally:
+        runtime.set_task_store(None)
+        runtime.set_human_channel(None)
