@@ -75,7 +75,7 @@ def _validate_item(item: object) -> tuple[dict | None, str | None]:
 
 
 def parse_due_on(value: object) -> str:
-    """Return value unchanged when it is a real calendar date in YYYY-MM-DD form; raise IntakeInputError (a ValueError) otherwise."""
+    """Return value unchanged if it is a real YYYY-MM-DD date; else raise IntakeInputError (a ValueError)."""
     if not isinstance(value, str) or not _DUE_ON_RE.match(value):
         raise IntakeInputError(
             f"invalid due_on: {value!r} (expected YYYY-MM-DD)", hint=_DUE_ON_HINT
@@ -251,7 +251,7 @@ def _source_id_value(item: dict) -> str | None | bool:
 
 
 def _due_on_value(item: dict) -> str | None:
-    """Return the item's validated due_on, or None when absent/null; raise IntakeInputError (a ValueError) if malformed."""
+    """Return the item's validated due_on, or None if absent/null; raise IntakeInputError if malformed."""
     raw = item.get("due_on")
     if raw is None:
         return None
