@@ -165,7 +165,6 @@ def error_from_exception(
             details=exc.details,
         )
     if isinstance(exc, ValueError):
-        g = gid or "?"
         if command == "comment":
             return CliError(
                 "INVALID_VALUE",
