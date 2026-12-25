@@ -355,7 +355,7 @@ Structured errors use a `code` from `CliError` in `tasksmith.frontend` or from t
 | `UNKNOWN_FIELD` | `update --set` names an unknown field or a field that is not allowed on update (`details.fields` lists names) | `1` |
 | `NOT_FOUND` | Task id does not exist (`details.gid`) | `1` |
 | `INVALID_STATE` | `done` / `cancel` / `reopen` / `recover` / `finish-node` / `request-human` / `record-human-reply` is not valid for the current task state (`details.gid`) | `1` |
-| `INVALID_VALUE` | A field value has the wrong shape | `1` |
+| `INVALID_VALUE` | A field value has the wrong shape; `tasksmith.intake.IntakeInputError`: a malformed due date, a broken `intake-seen.jsonl` line, or bad `mark_seen` / `register_items` arguments (the hint names the expected form or the ledger file and line) | `1` |
 | `STORE_ERROR` | `TaskStoreError` from the store that is not an Asana error | `1` |
 | `STORE_CORRUPT` | `TaskDataCorruptError` from `tasksmith.store`: a local task file exists but is not valid JSON (`details.gid`, `details.path`) | `1` |
 | `ASANA_ERROR` | `AsanaError` from the Asana store | `1` |
@@ -624,7 +624,7 @@ Only the modules and names below are public. Names not listed here, and any modu
 | `tasksmith.file_channel` | `FileChannel` |
 | `tasksmith.gates` | `check_design_doc` |
 | `tasksmith.human` | `HumanChannel`, `RequestHumanResult`, `RecordHumanReplyResult`, `request_human`, `record_human_reply` |
-| `tasksmith.intake` | `IntakeResult`, `mark_seen`, `parse_due_on`, `register_items`, `result_payload`, `seen_ids`, `unseen`, `seen_lock` |
+| `tasksmith.intake` | `IntakeInputError`, `IntakeResult`, `mark_seen`, `parse_due_on`, `register_items`, `result_payload`, `seen_ids`, `unseen`, `seen_lock` |
 | `tasksmith.language` | `LanguagePack`, `SECTION_IDS`, `language`, `language_installed`, `set_language`, `validate_pack` |
 | `tasksmith.language_en` | `EN` |
 | `tasksmith.model` | `FLOW_DAG`, `FLOW_PERSONAL`, `FlowType`, `OwnerType`, `PipelineState`, `Violation` |

@@ -14,6 +14,7 @@ from typing import Iterator
 
 from tasksmith._filelock import file_lock
 from tasksmith.body import build_controlled_notes
+from tasksmith.errors import TasksmithError
 from tasksmith.events import utc_now_iso
 from tasksmith.fields import FIELDS, apply, validate
 from tasksmith.model import FLOW_DAG, FLOW_PERSONAL, OwnerType, PipelineState
@@ -22,6 +23,7 @@ from tasksmith.store import TaskStore, TaskStoreError
 from tasksmith.tags import parse_tags, set_tags
 
 __all__ = [
+    "IntakeInputError",
     "IntakeResult",
     "mark_seen",
     "parse_due_on",
@@ -31,6 +33,20 @@ __all__ = [
     "unseen",
     "seen_lock",
 ]
+
+
+
+class IntakeInputError(TasksmithError, ValueError):
+    """Invalid intake input: a malformed date, a broken seen-ledger line, or bad arguments."""
+
+    code = "INVALID_VALUE"
+
+
+_DUE_ON_HINT = "pass a calendar date in YYYY-MM-DD form, such as 2026-01-31"
+_MARK_SEEN_OUTCOME_HINT = (
+    "pass outcome='not_registered' or outcome='duplicate'; "
+    "created records are written by register_items"
+)
 
 _INTAKE_NOTE_REVIEW = (
     "New tasks start in REVIEW; an AI task with no design violations and no judgments "
@@ -59,13 +75,17 @@ def _validate_item(item: object) -> tuple[dict | None, str | None]:
 
 
 def parse_due_on(value: object) -> str:
-    """Return value unchanged when it is a real calendar date in YYYY-MM-DD form; raise ValueError otherwise."""
+    """Return value unchanged when it is a real calendar date in YYYY-MM-DD form; raise IntakeInputError (a ValueError) otherwise."""
     if not isinstance(value, str) or not _DUE_ON_RE.match(value):
-        raise ValueError(f"invalid due_on: {value!r} (expected YYYY-MM-DD)")
+        raise IntakeInputError(
+            f"invalid due_on: {value!r} (expected YYYY-MM-DD)", hint=_DUE_ON_HINT
+        )
     try:
         date.fromisoformat(value)
     except ValueError as exc:
-        raise ValueError(f"invalid due_on: {value!r} (expected YYYY-MM-DD)") from exc
+        raise IntakeInputError(
+            f"invalid due_on: {value!r} (expected YYYY-MM-DD)", hint=_DUE_ON_HINT
+        ) from exc
     return value
 
 
@@ -98,41 +118,44 @@ def seen_lock(seen_path: Path) -> Iterator[None]:
         yield
 
 
-def _parse_record_line(line: str, line_no: int) -> dict:
+def _parse_record_line(line: str, line_no: int, seen_path: Path) -> dict:
+    hint = f"fix or remove line {line_no} of {seen_path}"
     try:
         raw = json.loads(line)
     except json.JSONDecodeError as exc:
-        raise ValueError(f"intake-seen.jsonl line {line_no}: invalid JSON: {exc}") from exc
+        raise IntakeInputError(f"intake-seen.jsonl line {line_no}: invalid JSON: {exc}", hint=hint) from exc
     if not isinstance(raw, dict):
-        raise ValueError(f"intake-seen.jsonl line {line_no}: expected JSON object")
+        raise IntakeInputError(f"intake-seen.jsonl line {line_no}: expected JSON object", hint=hint)
     for key in ("source_id", "outcome", "task_gid", "at"):
         if key not in raw:
-            raise ValueError(f"intake-seen.jsonl line {line_no}: missing {key!r}")
+            raise IntakeInputError(f"intake-seen.jsonl line {line_no}: missing {key!r}", hint=hint)
     outcome = raw["outcome"]
     if outcome not in _VALID_OUTCOMES:
-        raise ValueError(f"intake-seen.jsonl line {line_no}: unknown outcome {outcome!r}")
+        raise IntakeInputError(f"intake-seen.jsonl line {line_no}: unknown outcome {outcome!r}", hint=hint)
     source_id = raw["source_id"]
     if not isinstance(source_id, str) or not source_id:
-        raise ValueError(f"intake-seen.jsonl line {line_no}: invalid source_id")
+        raise IntakeInputError(f"intake-seen.jsonl line {line_no}: invalid source_id", hint=hint)
     task_gid = raw["task_gid"]
     if outcome == "created":
         if not isinstance(task_gid, str) or not task_gid:
-            raise ValueError(
-                f"intake-seen.jsonl line {line_no}: created outcome requires task_gid"
+            raise IntakeInputError(
+                f"intake-seen.jsonl line {line_no}: created outcome requires task_gid",
+                hint=hint,
             )
     elif task_gid is not None:
-        raise ValueError(
-            f"intake-seen.jsonl line {line_no}: {outcome} outcome requires null task_gid"
+        raise IntakeInputError(
+            f"intake-seen.jsonl line {line_no}: {outcome} outcome requires null task_gid",
+            hint=hint,
         )
     at = raw["at"]
     if not isinstance(at, str):
-        raise ValueError(f"intake-seen.jsonl line {line_no}: invalid at")
+        raise IntakeInputError(f"intake-seen.jsonl line {line_no}: invalid at", hint=hint)
     try:
         parsed_at = datetime.fromisoformat(at)
     except ValueError as exc:
-        raise ValueError(f"intake-seen.jsonl line {line_no}: invalid at") from exc
+        raise IntakeInputError(f"intake-seen.jsonl line {line_no}: invalid at", hint=hint) from exc
     if parsed_at.tzinfo is None or parsed_at.utcoffset() != timedelta(0):
-        raise ValueError(f"intake-seen.jsonl line {line_no}: at must be UTC timezone-aware")
+        raise IntakeInputError(f"intake-seen.jsonl line {line_no}: at must be UTC timezone-aware", hint=hint)
     return raw
 
 
@@ -145,7 +168,7 @@ def _load_seen_ids(seen_path: Path) -> set[str]:
             stripped = line.strip()
             if not stripped:
                 continue
-            record = _parse_record_line(stripped, line_no)
+            record = _parse_record_line(stripped, line_no, seen_path)
             ids.add(record["source_id"])
     return ids
 
@@ -189,12 +212,20 @@ def mark_seen(
 ) -> None:
     """Append ledger records for source IDs that are not yet recorded."""
     if outcome not in _VALID_OUTCOMES:
-        raise ValueError(f"unknown outcome: {outcome!r}")
+        raise IntakeInputError(
+            f"unknown outcome: {outcome!r}", hint=_MARK_SEEN_OUTCOME_HINT
+        )
     if outcome == "created":
-        raise ValueError("mark_seen cannot record a created outcome without a task_gid")
+        raise IntakeInputError(
+            "mark_seen cannot record a created outcome without a task_gid",
+            hint=_MARK_SEEN_OUTCOME_HINT,
+        )
     for source_id in source_ids:
         if not isinstance(source_id, str) or not source_id:
-            raise ValueError("source_id must be a non-empty string")
+            raise IntakeInputError(
+                "source_id must be a non-empty string",
+                hint="pass every source ID as a non-empty string",
+            )
     seen_path = _resolve_seen_path(path)
     with seen_lock(seen_path):
         known = _load_seen_ids(seen_path)
@@ -220,7 +251,7 @@ def _source_id_value(item: dict) -> str | None | bool:
 
 
 def _due_on_value(item: dict) -> str | None:
-    """Return the item's validated due_on, or None when absent/null; raise ValueError if malformed."""
+    """Return the item's validated due_on, or None when absent/null; raise IntakeInputError (a ValueError) if malformed."""
     raw = item.get("due_on")
     if raw is None:
         return None
@@ -487,7 +518,9 @@ def register_items(
     ``<id>#2``) and call ``mark_seen([origin_id])`` after all sibling items finish.
     """
     if not tags:
-        raise ValueError("at least one tag is required")
+        raise IntakeInputError(
+            "at least one tag is required", hint="pass at least one tag in tags"
+        )
     tagged = set_tags(
         build_controlled_notes(objective="x", state=PipelineState.REVIEW),
         tags,

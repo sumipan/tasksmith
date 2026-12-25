@@ -22,7 +22,7 @@
 - `tasksmith.external` — BUILTIN_PROBES, Probe, ProbeResult, ProbeStatus, new_external_body, parse_check_at, parse_check_params, resolve_probe
 - `tasksmith.gates` — check_design_doc
 - `tasksmith.human` — HumanChannel, RequestHumanResult, RecordHumanReplyResult, request_human, record_human_reply
-- `tasksmith.intake` — IntakeResult, mark_seen, parse_due_on, register_items, result_payload, seen_ids, unseen, seen_lock
+- `tasksmith.intake` — IntakeInputError, IntakeResult, mark_seen, parse_due_on, register_items, result_payload, seen_ids, unseen, seen_lock
 - `tasksmith.language` — LanguagePack, SECTION_IDS, language, language_installed, set_language
 - `tasksmith.language_en` — EN
 - `tasksmith.model` — FLOW_DAG, FLOW_PERSONAL, FlowType, OwnerType, PipelineState, Violation
@@ -63,6 +63,7 @@
 - Asana: `AsanaError` → `AsanaConfigError` / `AsanaAPIError` (`status_code`, `body`) → `AsanaRateLimitError`.
 - Execution: `EngineFailed`, `EngineUnavailable` (retry later), `QuotaSetupError` (`QUOTA_SETUP`).
 - Settings: `tasksmith.settings.InvalidSettingsError` (`INVALID_SETTINGS`, also a `ValueError`): `Settings(...)` got a value of the wrong shape (`details.field`, `details.value`).
+- Intake: `tasksmith.intake.IntakeInputError` (`INVALID_VALUE`, also a `ValueError`): a malformed due date, a broken `intake-seen.jsonl` line, or bad `mark_seen` / `register_items` arguments; the hint names the expected form or the ledger file and line.
 - Pending map: `tasksmith.pending.PendingStateError` (`PENDING_STATE`): `pending.json` exists but cannot be read, is not JSON, or is not an object (`details.path`, `details.reason`).
 - CLI: exit `0` success, `1` operational failure, `2` usage / missing required flags (argparse).
 

@@ -4,8 +4,13 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 
 ## Unreleased
 
+### Added
+
+- New public name `tasksmith.intake.IntakeInputError` (code `INVALID_VALUE`, subclass of `TasksmithError` and `ValueError`), raised for a malformed due date, a broken `intake-seen.jsonl` line, and bad `mark_seen` / `register_items` arguments.
+
 ### Changed
 
+- Intake errors now carry a specific hint (the expected date form, the ledger file and line, or the argument to fix) instead of the generic value-format hint. Error code, exit code and messages are unchanged.
 - The due-date check of `record-human-reply` now judges "today" in `Settings.timezone` instead of the machine time zone.
 - `intake` without `--json` prints one `failed: <text> <reason>` line per failed item on stderr (`(no text)` when the item has no text); stdout and exit codes are unchanged.
 - A non-UTF-8 `--sections-file` now names the file, and the hint says to pass a UTF-8 JSON object with a `sections` list; error code `CLI_USAGE` and exit `2` are unchanged.

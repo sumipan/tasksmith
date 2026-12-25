@@ -3,6 +3,7 @@ import pytest
 from tasksmith import TasksmithError
 from tasksmith.asana.errors import AsanaAPIError, AsanaConfigError, AsanaError, AsanaRateLimitError
 from tasksmith.execution import EngineFailed, EngineUnavailable, QuotaSetupError
+from tasksmith.intake import IntakeInputError
 from tasksmith.ops import ExternalInputError
 from tasksmith.pending import PendingStateError
 from tasksmith.settings import InvalidSettingsError
@@ -14,6 +15,7 @@ _TABLE = [(TaskStoreError, "STORE_ERROR", TasksmithError), (TaskNotFoundError, "
           (EngineUnavailable, "ENGINE_UNAVAILABLE", TasksmithError),
           (EngineFailed, "ENGINE_FAILED", TasksmithError), (QuotaSetupError, "QUOTA_SETUP", TasksmithError), (ExternalInputError, "CLI_USAGE", ValueError),
           (InvalidSettingsError, "INVALID_SETTINGS", ValueError),
+          (IntakeInputError, "INVALID_VALUE", ValueError),
           (PendingStateError, "PENDING_STATE", TasksmithError),
           (TaskDataCorruptError, "STORE_CORRUPT", TaskStoreError)]
 
