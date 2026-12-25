@@ -64,23 +64,24 @@ AI nodes (ghdag `Executor`) and human nodes (`HumanChannel`) are described in [C
 
 **Owners** (`model.OwnerType`): `HUMAN`, `AI`, `EXTERNAL`.
 
-**External nodes** wait on an outside condition instead of an executor or a human reply. During `tick`, tasksmith probes nodes that are `flow: dag`, `state: READY`, and `owner: EXTERNAL` once `check_at` has passed.
+**Flows** (`model.FLOW_DAG`, `model.FLOW_PERSONAL`): `dag` nodes form the dependency graph that `tick` drives; `personal` nodes only have their state synced.
 
-- **Built-in probes** (`external.BUILTIN_PROBES`): `time` marks the node `DONE` when due; the `check_params` key `text` becomes the announcement body. `file_exists` completes when `check_params.path` exists (`~` is expanded).
-- **Host probes**: `Settings(probes={"name": probe})` where `probe(task: dict, params: dict[str, str]) -> ProbeResult`. `ProbeResult.status` is a `ProbeStatus` (strings `done`, `continue`, `speak` are accepted): `done` (complete), `continue` (poll again), or `speak` (announce `report`, then poll again); other values raise `ValueError` at construction. `ProbeResult.notify` (default `True`) controls whether tasksmith sends the report through the human channel. Names in `Settings.probes` override built-ins with the same name (`external.resolve_probe`).
-- **Control metadata** (`external.new_external_body`): `check`, `check_at` (`YYYY-MM-DDTHH:MM`; no offset uses `Settings.timezone`), `check_every` and `check_max` (both required positive integers in the body for design validation; `external add` defaults them to 60 and 5), `check_window` (`HH:MM-HH:MM`, midnight wrap allowed), optional `check_params` (JSON object of strings), optional `report_to`, optional `check_in_quiet` (`yes` to allow probes during `quiet_hours`), and `_checks` (attempt count, written by tasksmith). Invalid values or unknown `check` names are sent to `REVIEW` by the design gate on `tick` (rule ids `design_doc.external_check_unknown` / `design_doc.external_meta_invalid`).
-- **Scheduling**: Outside `check_window`, `check_at` moves to the next window opening. During `Settings.quiet_hours`, probes are skipped unless `check_in_quiet: yes`. Each `tick` runs at most `--max-external` nodes (default 3). Non-`done` outcomes and probe errors count as one check; when `_checks` reaches `check_max`, the node becomes `BLOCKED`.
-- **Notifications**: With `report_to`, `HumanChannel.follow_up(report_to, text)`; otherwise `HumanChannel.announce(text)` (the bundled `FileChannel` appends to `.tasks/announcements.md`). Default completion text is `External task <name> completed`; exhaustion is `External task <name> exhausted after <n> checks` (`language_en`).
+**External nodes** wait on an outside condition instead of an executor or a human reply. During `tick`, tasksmith probes nodes that are `flow: dag`, `state: READY`, and `owner: EXTERNAL` once their scheduled time has passed. The keys that configure them are listed in [Control metadata](#control-metadata).
 
-**Body shape**: eight sections — `Objective`, `Deliverables`, `Procedure and constraints`, `Acceptance criteria`, `Open decisions`, `Working draft`, `References`, `Control metadata` (headings come from the bundled English pack). In `Control metadata`, common fields include `format: tasksmith/v1`, `state`, `owner`, `flow`, `executor`, `tags`, `inputs`, `outputs`, and `depends_on`. Fields whose names start with `_` are internal and written by tasksmith. Humans may edit only `Working draft` and `Acceptance criteria`.
+- **Built-in probes** (`external.BUILTIN_PROBES`): `time` marks the node `DONE` when due and uses its text parameter as the announcement body. `file_exists` completes when its path parameter exists (`~` is expanded).
+- **Host probes**: `Settings(probes={"name": probe})` where `probe(task: dict, params: dict[str, str]) -> ProbeResult`. `ProbeResult.status` is a `ProbeStatus` (strings `done`, `continue`, `speak` are accepted): `done` (complete), `continue` (poll again), or `speak` (announce `report`, then poll again); other values raise `ValueError` at construction. `ProbeResult.notify` (default `True`) controls whether tasksmith sends the report through the human channel. A built-in probe name in `Settings.probes` raises `InvalidSettingsError`, and `external.resolve_probe` always resolves built-in probes first.
+- **Scheduling**: Outside the check window, the next check moves to the next window opening. During `Settings.quiet_hours`, probes are skipped unless the node opts in. Each `tick` runs at most `--max-external` nodes (default 3). Non-`done` outcomes and probe errors count as one check; when the count reaches the maximum, the node becomes `BLOCKED`. Invalid external settings or unknown probe names are sent to `REVIEW` by the design gate on `tick`.
+- **Notifications**: With a report target, `HumanChannel.follow_up`; otherwise `HumanChannel.announce(text)` (the bundled `FileChannel` appends to `.tasks/announcements.md`). The completion and exhaustion texts come from `language_en`.
+
+**Body shape**: eight sections, with headings from the bundled English pack (`language_en`): `Objective`, `Deliverables`, `Procedure and constraints`, `Acceptance criteria`, `Open decisions`, `Working draft`, `References`, `Control metadata`. The `Control metadata` section holds `- key: value` lines (see [Control metadata](#control-metadata)); keys that start with `_` are internal and written by tasksmith. Humans may edit only `Working draft` and `Acceptance criteria`.
 
 **Dependencies**: a node is not ready until every task id listed in `depends_on` is `DONE`.
 
-**Tags** (`tasksmith.tags`): control metadata field `tags` (`- tags: a, b` — comma-separated names; `tasksmith.tags.parse_tags` / `set_tags`). Tags group tasks that came from the same meeting or request. Sections differ from tags: sections are a small set of host-defined lanes with one section per task; tags grow at registration time and a task may carry several. A tag group is **finished** when `tasksmith.tags.summarize` finds at least one completed task and zero incomplete ones among parentless tasks and their direct children sharing that tag; `finished_at` is the maximum `completed_at` among completed tasks in the group.
+**Tags** (`tasksmith.tags`): comma-separated names (`tasksmith.tags.parse_tags` / `set_tags`) that group tasks that came from the same meeting or request. Sections differ from tags: sections are a small set of host-defined lanes with one section per task; tags grow at registration time and a task may carry several. A tag group is **finished** when `tasksmith.tags.summarize` finds at least one completed task and zero incomplete ones among parentless tasks and their direct children sharing that tag; `finished_at` is the maximum `completed_at` among completed tasks in the group.
 
 ## Control metadata
 
-Keys in the **Control metadata** section that the core reads (from `src/tasksmith/`):
+Keys in the **Control metadata** section that the core reads (from `src/tasksmith/`). This table is the only place that explains external node keys.
 
 | Key | Who sets | Meaning |
 |-----|----------|---------|
@@ -94,20 +95,29 @@ Keys in the **Control metadata** section that the core reads (from `src/tasksmit
 | `tags` | Operators | Comma-separated tag names |
 | `section` | Operators / assign_sections | Section id |
 | `start_on` | Operators | `YYYY-MM-DD` earliest start date; tick holds AI nodes until this date in `Settings.timezone` |
+| `not_before` | Operators (`update --set`) | `YYYY-MM-DDTHH:MM`, optional offset; tick holds the node until then |
 | `location` | Operators | Parent location hint for reconcile |
-| `check` / `check_at` / `check_every` / `check_max` | EXTERNAL setup | Probe scheduling (see **External nodes**) |
-| `check_window` / `check_params` / `report_to` / `check_in_quiet` | EXTERNAL setup | Optional probe behaviour |
+| `check` | EXTERNAL setup | Probe name: a built-in probe or a name in `Settings.probes` |
+| `check_at` | EXTERNAL setup | `YYYY-MM-DDTHH:MM` time of the next probe; without an offset it uses `Settings.timezone` |
+| `check_every` / `check_max` | EXTERNAL setup | Required positive integers (`external add` defaults: 60 and 5); `check_every` is the retry interval and `check_max` the attempt limit before `BLOCKED` |
+| `check_window` | EXTERNAL setup | Optional `HH:MM-HH:MM` window for probes; midnight wrap allowed |
+| `check_params` | EXTERNAL setup | Optional JSON object of strings passed to the probe |
+| `report_to` | EXTERNAL setup | Optional target for `HumanChannel.follow_up` |
+| `check_in_quiet` | EXTERNAL setup | Optional; `yes` allows probes during `quiet_hours` |
 | `_checks` | Core | External probe attempt count |
 | `_remind` | Operators | `off` disables reminders |
 | `_waiting_since` | Core | ISO timestamp when human wait started |
 | `_reminded_count` | Core | Human reminder count |
 | `_request_id` | Core | Human channel request ref |
+| `_andon_id` | Host / human channel | Andon ref; an error is raised if it is set without `_request_id` |
 | `_review_requested` | Core | Review digest timestamp |
 | `_replan_count` | Core | Human replan generation |
 | `_section_unresolved` | Core | Section assignment failure marker |
 
 ## Configuration
-The CLI reads no environment variable for the local store root; it exits `2` if `TASKSMITH_ROOT` is set.
+
+Settings come from one of two sources, and the later `set_settings` call replaces the earlier one. With `--root`, the CLI builds a `Settings` from its flags (`--timezone`, `--sections-file`) plus the `Settings` field defaults and installs it with `set_settings`, replacing any `Settings` installed before; the exception is `fields`, which keeps `Settings` that are already installed. A library host calls `set_settings(Settings(...))` itself, and every field it does not pass takes the dataclass default. `--timezone` and `--sections-file` without `--root` exit with a usage error, and the CLI exits `2` if `TASKSMITH_ROOT` is set.
+
 ### Settings
 
 `Settings` is a frozen dataclass; pass keyword arguments only (`tasksmith.settings.set_settings`).
@@ -135,14 +145,12 @@ A value of the wrong shape (including a `bool` for the integer fields, `skill` i
 | Input | Zone |
 |-------|------|
 | `external add --at` without offset | `Settings.timezone` |
-| `check_at` stored on EXTERNAL bodies | `Settings.timezone` (formatted without offset) |
+| Scheduled probe time stored on EXTERNAL bodies | `Settings.timezone` (formatted without offset) |
 | `Settings.quiet_hours` | `Settings.timezone` |
 | `tags --finished-since` / `--finished-until` without offset | UTC |
 | `completed_at` on tasks | UTC |
 | `intake-seen.jsonl` `at` field | UTC (timezone-aware) |
 | `due_on` / `start_on` | Calendar dates (`YYYY-MM-DD`), not clock time; tick compares `start_on` with the current date in `Settings.timezone` |
-
-CLI local mode sets `Settings.timezone` from `--timezone` (default `UTC` when `--root` is used).
 
 ### On-disk layout
 
@@ -162,6 +170,7 @@ Under `<root>/.tasks/`:
 | `state/digest.json` | Review digest cursor state |
 | `state/intake-seen.jsonl` | Intake source_id ledger (UTC `at` per line) |
 | `state/intake-seen.jsonl.lock` | Advisory `flock` while appending intake-seen records (file stays on disk) |
+| `state/pending.json.lock` | Advisory `flock` taken while `pending.json` is updated (file stays on disk) |
 
 CLI commands with `--route` also use `<root>/jobs/` (ghdag queue; override with `--queue-dir`) and `<root>/.pipeline-state/`.
 
@@ -457,7 +466,7 @@ Four ports define how tasksmith talks to storage, humans, execution, and LLM int
 
 `GhdagExecutor` runs the `llm` step with ghdag permission `dangerous_full_access` by default; pass `permission=` (a name from `ghdag.llm.PERMISSIONS`) to choose another.
 
-Hosts also call `tasksmith.settings.set_settings(Settings(...))` — including `Settings.probes` for custom EXTERNAL probes (see **External nodes** above) and `Settings.executor_kinds` for non-`skill` executors — and may attach `tasksmith.events.EventSink` listeners. The CLI `--root` wires these four ports plus `Settings` with `LocalTaskStore`, `FileChannel`, and the ghdag-backed executor and thinker.
+Hosts also call `tasksmith.settings.set_settings(Settings(...))` — including `Settings.probes` for custom EXTERNAL probes (see [Control metadata](#control-metadata)) and `Settings.executor_kinds` for non-`skill` executors — and may attach `tasksmith.events.EventSink` listeners. The CLI `--root` wires these four ports plus `Settings` with `LocalTaskStore`, `FileChannel`, and the ghdag-backed executor and thinker.
 
 Task dicts from the store include `completed_at` (ISO 8601 UTC, or `None` when incomplete). `list_tasks` returns completed tasks as well.
 
