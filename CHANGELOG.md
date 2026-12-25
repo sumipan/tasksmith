@@ -6,6 +6,7 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 
 ### Changed
 
+- The due-date check of `record-human-reply` now judges "today" in `Settings.timezone` instead of the machine time zone.
 - `intake` without `--json` prints one `failed: <text> <reason>` line per failed item on stderr (`(no text)` when the item has no text); stdout and exit codes are unchanged.
 - A non-UTF-8 `--sections-file` now names the file, and the hint says to pass a UTF-8 JSON object with a `sections` list; error code `CLI_USAGE` and exit `2` are unchanged.
 - BREAKING: a non-UTF-8 `intake --items` file is now `CLI_USAGE` with exit code `2` and a message that names the file, instead of `INVALID_VALUE` with exit code `1`. Migration: callers that matched `INVALID_VALUE` or exit code `1` for this case match `CLI_USAGE` / exit code `2`.

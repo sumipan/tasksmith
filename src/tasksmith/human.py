@@ -38,7 +38,7 @@ from tasksmith.reconcile import (
     resolve_project_gid,
 )
 from tasksmith.runtime import human_channel, human_channel_installed, task_store
-from tasksmith.settings import parse_hhmm, settings
+from tasksmith.settings import local_today, parse_hhmm, settings
 from tasksmith.tick import (
     append_metrics,
     emit_event,
@@ -899,7 +899,7 @@ def collect_human_reply_violations(
         if not isinstance(due_on, str) or not _DATE_RE.match(due_on):
             v.append(language().violations["human_reply.due_on_format"])
         else:
-            base = today or date.today()
+            base = today if today is not None else local_today()
             try:
                 d = date.fromisoformat(due_on)
             except ValueError:
