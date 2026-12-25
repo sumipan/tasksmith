@@ -28,6 +28,7 @@ from tasksmith.body import (
     section_items,
     update_meta_field,
 )
+from tasksmith.errors import TasksmithError
 from tasksmith.events import EventKind, EventSink, TasksmithEvent, first_line, safe_emit, utc_now_iso
 from tasksmith.execution import Executor, ExecutorKind, executor_kind, parse_executor
 from tasksmith.external import (
@@ -54,7 +55,6 @@ from tasksmith.reconcile import (
     reconcile,
     resolve_project_gid,
 )
-from tasksmith.errors import TasksmithError
 from tasksmith.runtime import NotConfiguredError, task_store
 from tasksmith.settings import local_tz as tz
 from tasksmith.settings import parse_hhmm, settings
