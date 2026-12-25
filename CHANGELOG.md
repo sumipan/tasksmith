@@ -27,6 +27,8 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 - The `hint:` line of a usage error with no command now names a command only when the first non-option word is a registered command, and otherwise falls back to `run 'tasksmith --help'` (for example `tasksmith --root /some/dir bogus`). Error code and exit code are unchanged.
 - Removed the unused language-pack keys with the prefixes `decompose.`, `create_spec.`, `reflow.`, `reconcile.markdown.` and `events.elaborate.` from `tasksmith.language_en.EN`. Custom language packs may drop these keys; packs that keep them still pass `validate_pack`.
 - The minimum ghdag version is now 0.168.0 (`ghdag>=0.168.0`); earlier versions send `structuredContent` for array tool results, which the MCP server tests reject.
+- README: `reconcile --json` converts the reconcile field `task_gid` to `gid` (`tasksmith.cli.result_to_dict`); `tick --json` and `recover --json` still use `task_gid` on the top-level object. Documentation only; no behavior change.
+- README: when a custom language pack lacks a renamed key but still has its old name, the `validate_pack` diagnostic line names both keys. Documentation only; no behavior change.
 
 ## 0.15.0 - 2026-12-25
 
