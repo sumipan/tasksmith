@@ -312,7 +312,7 @@ The modules and names in the table are the public API. Every other module, and e
 |------|------|------|------------------|
 | `CLI_USAGE` | Wrong arguments or usage, including argument parsing failures and bad `tags` filters | `2` |  |
 | `SECTIONS_UNKNOWN_KEY` | `--sections-file` has unknown keys only; the hint lists the allowed keys (`details.path`, `details.violations`) | `2` |  |
-| `SECTIONS_INVALID` | `--sections-file` content fails validation, such as a wrongly typed `version`, `keywords` or `patterns` (`details.path`, `details.violations`) | `2` |  |
+| `SECTIONS_INVALID` | `--sections-file` content fails validation, such as a wrongly typed `version`, `project_gid`, `id`, `gid`, `name`, `default`, `keywords` (or one of its items) or `patterns` (`details.path`, `details.violations`) | `2` |  |
 | `UNKNOWN_FIELD` | `update --set` names an unknown field or one not allowed on update (`details.fields`) | `1` |  |
 | `NOT_FOUND` | Task id does not exist (`details.gid`) | `1` | `tasksmith.TaskNotFoundError` |
 | `INVALID_STATE` | The command is not valid for the current task state (`details.gid`) | `1` | `tasksmith.transition.InvalidTaskStateError` |
@@ -320,7 +320,7 @@ The modules and names in the table are the public API. Every other module, and e
 | `REMOVED_ENV` | `TASKSMITH_ROOT` is set; unset it and pass `--root DIR` | `2` | `tasksmith.runtime.RemovedEnvError` |
 | `NOT_CONFIGURED` | No task store or human channel is installed | `1` | `tasksmith.runtime.NotConfiguredError` |
 | `STORE_ERROR` | A store failure that is not an Asana error | `1` | `tasksmith.TaskStoreError` |
-| `STORE_CORRUPT` | A local task file exists but is not valid JSON (`details.gid`, `details.path`) | `1` |  |
+| `STORE_CORRUPT` | A local task file or its comment file exists but is not valid JSON or UTF-8; a comment file error also names the damaged line (`details.gid`, `details.path`, and `details.line` for a comment line) | `1` |  |
 | `ASANA_ERROR` | Generic error from the Asana store | `1` | `tasksmith.asana.AsanaError` |
 | `ASANA_CONFIG` | Invalid Asana client configuration | `1` | `tasksmith.asana.AsanaConfigError` |
 | `ASANA_API` | HTTP error or malformed Asana API response | `1` | `tasksmith.asana.AsanaAPIError` |
@@ -329,7 +329,7 @@ The modules and names in the table are the public API. Every other module, and e
 | `ENGINE_FAILED` | The LLM job failed or returned an empty result | `1` | `tasksmith.execution.EngineFailed` |
 | `QUOTA_SETUP` | `ghdag.quota.QuotaGate` or its `snapshot` cannot be used | `1` | `tasksmith.execution.QuotaSetupError` |
 | `INVALID_SETTINGS` | `Settings(...)` got a value of the wrong shape (`details.field`, `details.value`) | `1` | `tasksmith.settings.InvalidSettingsError` |
-| `PENDING_STATE` | `pending.json` exists but cannot be read, is not JSON, or is not an object (`details.path`, `details.reason`) | `1` |  |
+| `PENDING_STATE` | `pending.json` exists but cannot be read, is not JSON, is not an object, or holds a damaged entry (not an object, no `loop_id`, or a `question_id` that is neither string nor null; `details.path`, `details.key`, `details.reason`) | `1` |  |
 | `INTERNAL` | Any exception not mapped to the codes above | `1` |  |
 | `TOOL_FAILED` | Returned only by the MCP server: a tool error payload had no `code` | none (MCP only) |  |
 | `INTAKE_FAILED` | Returned only by the MCP server: `tasksmith_create` had failed items | none (MCP only) |  |

@@ -102,3 +102,42 @@ def test_cli_missing_file_is_usage(tmp_path, capsys, reset_runtime):
     )
     assert code == 2
     assert "error[CLI_USAGE]" in capsys.readouterr().err
+
+
+def test_default_must_be_bool_and_is_not_counted():
+    raw = {"sections": [_row(), {"id": "d", "gid": "2", "name": "D", "default": "no"}]}
+    cfg, violations = sections_config_from_mapping(raw)
+    type_errors = [v for v in violations if v.rule_id == "sections.type_error"]
+    assert len(type_errors) == 1
+    assert type_errors[0].message.startswith("sections[1]")
+    assert "default" in type_errors[0].message and "str" in type_errors[0].message
+    assert cfg is not None and cfg.default_section() is None
+
+
+def test_all_type_mismatches_collected_once_each():
+    raw = {
+        "project_gid": 5,
+        "sections": [
+            {"id": "a", "gid": 1, "name": ["A"], "keywords": ["x", 2]},
+            {"id": "d", "default": True},
+        ],
+    }
+    _, violations = sections_config_from_mapping(raw)
+    msgs = [v.message for v in violations if v.rule_id == "sections.type_error"]
+    assert len(msgs) == 4
+    assert any(m.startswith("project_gid") for m in msgs)
+    assert any("gid must be a string" in m for m in msgs)
+    assert any("name must be a string" in m for m in msgs)
+    assert any("list of strings" in m for m in msgs)
+
+
+def test_cli_default_string_is_invalid(tmp_path, capsys, reset_runtime):
+    raw = {"sections": [_row(), {"id": "d", "gid": "2", "default": "no"}]}
+    code, out = _run(tmp_path, raw, capsys, json_out=True)
+    assert code == 2
+    assert "error[SECTIONS_INVALID]" in out.err
+    vs = json.loads(out.out)["error"]["details"]["violations"]
+    assert any(
+        v["rule_id"] == "sections.type_error" and v["message"].startswith("sections[1]")
+        for v in vs
+    )

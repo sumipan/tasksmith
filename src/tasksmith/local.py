@@ -88,10 +88,29 @@ class LocalTaskStore:
         path = self._stories_path(task_gid)
         if not path.is_file():
             return []
+        try:
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError as exc:
+            raise TaskDataCorruptError(
+                f"comment file is not valid UTF-8: {path}",
+                hint="repair or remove the named comment file",
+                details={"gid": task_gid, "path": str(path)},
+            ) from exc
         stories: list[dict] = []
-        for line in path.read_text(encoding="utf-8").splitlines():
-            if line.strip():
-                stories.append(json.loads(line))
+        for lineno, line in enumerate(text.splitlines(), start=1):
+            if not line.strip():
+                continue
+            try:
+                story = json.loads(line)
+                if not isinstance(story, dict):
+                    raise ValueError("not a JSON object")
+            except ValueError as exc:
+                raise TaskDataCorruptError(
+                    f"comment file has invalid JSON at line {lineno}: {path}",
+                    hint=f"repair or remove line {lineno} of the named comment file",
+                    details={"gid": task_gid, "path": str(path), "line": lineno},
+                ) from exc
+            stories.append(story)
         return stories
 
     def create_task(

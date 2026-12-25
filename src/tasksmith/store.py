@@ -22,7 +22,7 @@ class TaskStoreError(TasksmithError):
 
 
 class TaskDataCorruptError(TaskStoreError, ValueError):
-    """Raised when a stored task file exists but is not valid JSON."""
+    """Raised when a stored task file or its comment file exists but is not valid JSON."""
 
     code = "STORE_CORRUPT"
 

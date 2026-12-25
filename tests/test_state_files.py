@@ -82,3 +82,65 @@ def test_corrupt_task_file_cli_list_and_show(tmp_path, capsys, argv_tail) -> Non
     finally:
         runtime.set_task_store(None)
         runtime.set_human_channel(None)
+
+
+def _cli_store(tmp_path):
+    from tasksmith import runtime
+    from tasksmith.local import LocalTaskStore
+
+    runtime.set_task_store(None)
+    runtime.set_human_channel(None)
+    store = LocalTaskStore(tmp_path)
+    gid = store.create_task("t")
+    return store, gid, tmp_path / ".tasks" / "tasks" / f"{gid}.stories.jsonl"
+
+
+def test_damaged_comment_line_show(tmp_path, capsys) -> None:
+    from tasksmith import cli, runtime
+
+    try:
+        _store, gid, path = _cli_store(tmp_path)
+        path.write_text('{"text": "ok"}\n', encoding="utf-8")
+        n = 2
+        with path.open("a", encoding="utf-8") as f:
+            f.write("{bad\n")
+        runtime.set_task_store(None)
+        runtime.set_human_channel(None)
+        assert cli.main(["--root", str(tmp_path), "show", gid]) == 1
+        err = capsys.readouterr().err
+        assert "error[STORE_CORRUPT]" in err and str(path) in err and f"line {n}" in err
+        assert "INVALID_VALUE" not in err and "tasksmith fields" not in err
+    finally:
+        runtime.set_task_store(None)
+        runtime.set_human_channel(None)
+
+
+def test_non_utf8_comment_file(tmp_path) -> None:
+    from tasksmith.store import TaskDataCorruptError
+
+    store, gid, path = _cli_store(tmp_path)
+    path.write_bytes(b"\xff\xfe\x00bad\n")
+    with pytest.raises(TaskDataCorruptError) as ei:
+        store.get_task_stories(gid)
+    assert ei.value.details["gid"] == gid and ei.value.details["path"] == str(path)
+
+
+def test_pending_damaged_entry(tmp_path) -> None:
+    from tasksmith.pending import find_by_loop_id, unregister
+
+    set_settings(Settings(state_dir=tmp_path, project_id=None, executor_exists=lambda *_: True))
+    p = tmp_path / "pending.json"
+    try:
+        p.write_text('{"r": {"question_id": null}}', encoding="utf-8")
+        for call in (lambda: lookup("r"), lambda: find_by_loop_id("x")):
+            with pytest.raises(PendingStateError) as ei:
+                call()
+            assert ei.value.code == "PENDING_STATE"
+            assert ei.value.details["key"] == "r"
+            assert ei.value.details["path"] == str(p)
+            assert ei.value.details["reason"] == "loop_id"
+        assert lookup("absent") is None
+        unregister("r")
+        assert lookup("r") is None
+    finally:
+        set_settings(None)

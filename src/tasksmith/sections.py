@@ -89,6 +89,14 @@ def sections_config_from_mapping(raw: object) -> tuple[SectionsConfig | None, li
             )
         )
     project_gid = raw.get("project_gid", "")
+    if "project_gid" in raw and not isinstance(project_gid, str):
+        violations.append(
+            Violation(
+                rule_id="sections.type_error",
+                message=f"project_gid must be a string, got {type(project_gid).__name__}",
+            )
+        )
+        project_gid = ""
     rows = raw.get("sections")
     if not isinstance(rows, list):
         violations.append(Violation(rule_id="sections.load_error", message="sections must be a list"))
@@ -116,28 +124,45 @@ def sections_config_from_mapping(raw: object) -> tuple[SectionsConfig | None, li
             continue
 
         sid = row.get("id", "")
-        gid = str(row.get("gid", "")).strip()
-        name = str(row.get("name", "")).strip()
-        is_default = bool(row.get("default", False))
         kws_raw = row.get("keywords", [])
         pats_raw = row.get("patterns", [])
-        description = str(row.get("description", "")).strip()
+
+        def _type_violation(msg: str) -> None:
+            violations.append(
+                Violation(rule_id="sections.type_error", message=f"sections[{idx}] ({sid}) {msg}")
+            )
 
         type_error = False
-        for field_name, value in (("keywords", kws_raw), ("patterns", pats_raw)):
-            if not isinstance(value, list):
-                violations.append(
-                    Violation(
-                        rule_id="sections.type_error",
-                        message=(
-                            f"sections[{idx}] ({sid}) {field_name} must be a list, "
-                            f"got {type(value).__name__}"
-                        ),
-                    )
+        for field_name, expected in (("id", str), ("gid", str), ("name", str), ("default", bool)):
+            if field_name in row and not isinstance(row[field_name], expected):
+                label = "a string" if expected is str else "a bool"
+                _type_violation(
+                    f"{field_name} must be {label}, got {type(row[field_name]).__name__}"
                 )
                 type_error = True
+        if "keywords" in row:
+            if not isinstance(kws_raw, list):
+                _type_violation(f"keywords must be a list, got {type(kws_raw).__name__}")
+                type_error = True
+            else:
+                for item in kws_raw:
+                    if not isinstance(item, str):
+                        _type_violation(
+                            "keywords must be a list of strings, "
+                            f"got item of type {type(item).__name__}"
+                        )
+                        type_error = True
+                        break
+        if "patterns" in row and not isinstance(pats_raw, list):
+            _type_violation(f"patterns must be a list, got {type(pats_raw).__name__}")
+            type_error = True
         if type_error:
             continue
+
+        gid = row.get("gid", "").strip()
+        name = row.get("name", "").strip()
+        is_default = row.get("default", False)
+        description = str(row.get("description", "")).strip()
 
         if gid and gid in seen_gids:
             violations.append(

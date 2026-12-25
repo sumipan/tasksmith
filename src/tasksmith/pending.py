@@ -83,18 +83,23 @@ def _atomic_write(data: dict[str, Any]) -> None:
     atomic_write_text(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
 
 
-def _entry_from_raw(raw: Any) -> PendingLoop | None:
+def _entry_from_raw(path: Path, key: str, raw: Any) -> PendingLoop:
+    def bad(reason: str, what: str) -> PendingStateError:
+        return PendingStateError(
+            f"invalid pending entry {key!r} ({path}): {what}",
+            hint="fix or remove the named entry in pending.json",
+            details={"path": str(path), "key": key, "reason": reason},
+        )
+
     if not isinstance(raw, dict):
-        return None
+        raise bad("entry_type", "expected an object")
     loop_id = raw.get("loop_id")
     if not isinstance(loop_id, str) or not loop_id:
-        return None
+        raise bad("loop_id", "loop_id must be a non-empty string")
     qid = raw.get("question_id")
     if qid is not None and not isinstance(qid, str):
-        qid = None
-    if isinstance(qid, str) and not qid:
-        qid = None
-    return PendingLoop(loop_id=loop_id, question_id=qid)
+        raise bad("question_id", "question_id must be a string or null")
+    return PendingLoop(loop_id=loop_id, question_id=qid or None)
 
 
 def _delivered_ids(entry: dict[str, Any]) -> list[str]:
@@ -131,7 +136,9 @@ def set_question(ref: str, question_id: str) -> None:
 
 def lookup(ref: str) -> PendingLoop | None:
     data = _load_map()
-    return _entry_from_raw(data.get(ref))
+    if ref not in data:
+        return None
+    return _entry_from_raw(pending_path(), ref, data[ref])
 
 
 def find_by_loop_id(loop_id: str) -> str | None:
@@ -139,11 +146,12 @@ def find_by_loop_id(loop_id: str) -> str | None:
     if not loop_id:
         return None
     data = _load_map()
+    path = pending_path()
     for k, raw in data.items():
-        entry = _entry_from_raw(raw)
-        if entry is None or entry.loop_id != loop_id:
+        entry = _entry_from_raw(path, k, raw)
+        if entry.loop_id != loop_id:
             continue
-        if isinstance(k, str) and k:
+        if k:
             return k
     return None
 
