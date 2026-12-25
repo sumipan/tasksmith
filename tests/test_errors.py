@@ -6,6 +6,7 @@ from tasksmith.execution import EngineFailed, EngineUnavailable, QuotaSetupError
 from tasksmith.intake import IntakeInputError
 from tasksmith.ops import ExternalInputError
 from tasksmith.pending import PendingStateError
+from tasksmith.runtime import NotConfiguredError, RemovedEnvError
 from tasksmith.settings import InvalidSettingsError
 from tasksmith.store import TaskDataCorruptError, TaskNotFoundError, TaskStoreError
 
@@ -16,6 +17,8 @@ _TABLE = [(TaskStoreError, "STORE_ERROR", TasksmithError), (TaskNotFoundError, "
           (EngineFailed, "ENGINE_FAILED", TasksmithError), (QuotaSetupError, "QUOTA_SETUP", TasksmithError), (ExternalInputError, "CLI_USAGE", ValueError),
           (InvalidSettingsError, "INVALID_SETTINGS", ValueError),
           (IntakeInputError, "INVALID_VALUE", ValueError),
+          (RemovedEnvError, "REMOVED_ENV", RuntimeError),
+          (NotConfiguredError, "NOT_CONFIGURED", RuntimeError),
           (PendingStateError, "PENDING_STATE", TasksmithError),
           (TaskDataCorruptError, "STORE_CORRUPT", TaskStoreError)]
 

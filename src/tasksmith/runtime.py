@@ -5,12 +5,15 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING
 
+from tasksmith.errors import TasksmithError
 from tasksmith.store import TaskStore
 
 if TYPE_CHECKING:
     from tasksmith.human import HumanChannel
 
 __all__ = [
+    "NotConfiguredError",
+    "RemovedEnvError",
     "human_channel",
     "human_channel_installed",
     "reject_root_env",
@@ -19,16 +22,30 @@ __all__ = [
     "task_store",
 ]
 
+
+
+class RemovedEnvError(TasksmithError, RuntimeError):
+    code = "REMOVED_ENV"
+
+
+class NotConfiguredError(TasksmithError, RuntimeError):
+    code = "NOT_CONFIGURED"
+
+
 _override: TaskStore | None = None
 _human_channel_override: HumanChannel | None = None
 
 
 def reject_root_env() -> None:
-    """Raise RuntimeError when the removed TASKSMITH_ROOT variable is set."""
+    """Raise RemovedEnvError when the removed TASKSMITH_ROOT variable is set."""
     if os.environ.get("TASKSMITH_ROOT", "").strip():
-        raise RuntimeError(
+        raise RemovedEnvError(
             "TASKSMITH_ROOT is no longer supported; pass --root DIR on the CLI "
-            "or call tasksmith.runtime.set_task_store(...) / set_human_channel(...) in library code"
+            "or call tasksmith.runtime.set_task_store(...) / set_human_channel(...) in library code",
+            hint=(
+                "unset TASKSMITH_ROOT and pass --root DIR (library code: call "
+                "tasksmith.runtime.set_task_store(...) / set_human_channel(...))"
+            ),
         )
 
 
@@ -41,8 +58,9 @@ def task_store() -> TaskStore:
     if _override is not None:
         return _override
     reject_root_env()
-    raise RuntimeError(
-        "tasksmith TaskStore is not set; call tasksmith.runtime.set_task_store(...)"
+    raise NotConfiguredError(
+        "tasksmith TaskStore is not set; call tasksmith.runtime.set_task_store(...)",
+        hint="call tasksmith.runtime.set_task_store(...) before using the task store",
     )
 
 
@@ -50,8 +68,9 @@ def human_channel() -> HumanChannel:
     if _human_channel_override is not None:
         return _human_channel_override
     reject_root_env()
-    raise RuntimeError(
-        "human channel is not installed; call set_human_channel()"
+    raise NotConfiguredError(
+        "human channel is not installed; call set_human_channel()",
+        hint="call tasksmith.runtime.set_human_channel(...) before using the human channel",
     )
 
 

@@ -27,7 +27,7 @@
 - `tasksmith.language_en` — EN
 - `tasksmith.model` — FLOW_DAG, FLOW_PERSONAL, FlowType, OwnerType, PipelineState, Violation
 - `tasksmith.reconcile` — ReconcileCategory, ReconcileNode, ReconcileResult, reconcile
-- `tasksmith.runtime` — human_channel, human_channel_installed, reject_root_env, set_human_channel, set_task_store, task_store
+- `tasksmith.runtime` — NotConfiguredError, RemovedEnvError, human_channel, human_channel_installed, reject_root_env, set_human_channel, set_task_store, task_store
 - `tasksmith.sections` — ALLOWED_KEYS, ALLOWED_TOP_LEVEL_KEYS, SectionDef, SectionsConfig, classify_section, evaluate_classification, sections_config_from_mapping
 - `tasksmith.settings` — InvalidSettingsError, Settings, local_today, local_tz, parse_hhmm, set_settings, settings, settings_installed
 - `tasksmith.tags` — TagGroup, parse_tags, set_tags, summarize
@@ -64,6 +64,7 @@
 - Execution: `EngineFailed`, `EngineUnavailable` (retry later), `QuotaSetupError` (`QUOTA_SETUP`).
 - Settings: `tasksmith.settings.InvalidSettingsError` (`INVALID_SETTINGS`, also a `ValueError`): `Settings(...)` got a value of the wrong shape (`details.field`, `details.value`).
 - Intake: `tasksmith.intake.IntakeInputError` (`INVALID_VALUE`, also a `ValueError`): a malformed due date, a broken `intake-seen.jsonl` line, or bad `mark_seen` / `register_items` arguments; the hint names the expected form or the ledger file and line.
+- Runtime: `tasksmith.runtime.RemovedEnvError` (`REMOVED_ENV`, CLI exit `2`): `TASKSMITH_ROOT` is set; `tasksmith.runtime.NotConfiguredError` (`NOT_CONFIGURED`): no task store or human channel is installed. Both are also a `RuntimeError`.
 - Pending map: `tasksmith.pending.PendingStateError` (`PENDING_STATE`): `pending.json` exists but cannot be read, is not JSON, or is not an object (`details.path`, `details.reason`).
 - CLI: exit `0` success, `1` operational failure, `2` usage / missing required flags (argparse).
 

@@ -345,7 +345,7 @@ Global options (before the command):
 
 ### Errors
 
-Structured errors use a `code` from `CliError` in `tasksmith.frontend` or from the `code` of a `tasksmith.TasksmithError`. Exit codes: `CLI_USAGE`, `SECTIONS_UNKNOWN_KEY` and `SECTIONS_INVALID` → `2`; every other code → `1` (`_emit_error`).
+Structured errors use a `code` from `CliError` in `tasksmith.frontend` or from the `code` of a `tasksmith.TasksmithError`. Exit codes: `CLI_USAGE`, `SECTIONS_UNKNOWN_KEY`, `SECTIONS_INVALID` and `REMOVED_ENV` → `2`; every other code → `1` (`_emit_error`).
 
 | Code | When | Exit |
 |------|------|------|
@@ -356,6 +356,8 @@ Structured errors use a `code` from `CliError` in `tasksmith.frontend` or from t
 | `NOT_FOUND` | Task id does not exist (`details.gid`) | `1` |
 | `INVALID_STATE` | `done` / `cancel` / `reopen` / `recover` / `finish-node` / `request-human` / `record-human-reply` is not valid for the current task state (`details.gid`) | `1` |
 | `INVALID_VALUE` | A field value has the wrong shape; `tasksmith.intake.IntakeInputError`: a malformed due date, a broken `intake-seen.jsonl` line, or bad `mark_seen` / `register_items` arguments (the hint names the expected form or the ledger file and line) | `1` |
+| `REMOVED_ENV` | `tasksmith.runtime.RemovedEnvError`: `TASKSMITH_ROOT` is set (the hint says to unset it and pass `--root DIR`) | `2` |
+| `NOT_CONFIGURED` | `tasksmith.runtime.NotConfiguredError`: no task store or human channel is installed | `1` |
 | `STORE_ERROR` | `TaskStoreError` from the store that is not an Asana error | `1` |
 | `STORE_CORRUPT` | `TaskDataCorruptError` from `tasksmith.store`: a local task file exists but is not valid JSON (`details.gid`, `details.path`) | `1` |
 | `ASANA_ERROR` | `AsanaError` from the Asana store | `1` |
@@ -629,7 +631,7 @@ Only the modules and names below are public. Names not listed here, and any modu
 | `tasksmith.language_en` | `EN` |
 | `tasksmith.model` | `FLOW_DAG`, `FLOW_PERSONAL`, `FlowType`, `OwnerType`, `PipelineState`, `Violation` |
 | `tasksmith.reconcile` | `ReconcileCategory`, `ReconcileNode`, `ReconcileResult`, `reconcile` |
-| `tasksmith.runtime` | `human_channel`, `human_channel_installed`, `reject_root_env`, `set_human_channel`, `set_task_store`, `task_store` |
+| `tasksmith.runtime` | `NotConfiguredError`, `RemovedEnvError`, `human_channel`, `human_channel_installed`, `reject_root_env`, `set_human_channel`, `set_task_store`, `task_store` |
 | `tasksmith.sections` | `ALLOWED_KEYS`, `ALLOWED_TOP_LEVEL_KEYS`, `SectionDef`, `SectionsConfig`, `classify_section`, `evaluate_classification`, `sections_config_from_mapping` |
 | `tasksmith.settings` | `InvalidSettingsError`, `Settings`, `local_today`, `local_tz`, `parse_hhmm`, `set_settings`, `settings`, `settings_installed` |
 | `tasksmith.tags` | `TagGroup`, `parse_tags`, `set_tags`, `summarize` |

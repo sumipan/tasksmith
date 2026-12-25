@@ -57,7 +57,7 @@ from tasksmith.tick import (
 __all__ = ["main"]
 
 
-_USAGE_EXIT_CODES = frozenset({"CLI_USAGE", "SECTIONS_UNKNOWN_KEY", "SECTIONS_INVALID"})
+_USAGE_EXIT_CODES = frozenset({"CLI_USAGE", "SECTIONS_UNKNOWN_KEY", "SECTIONS_INVALID", "REMOVED_ENV"})
 
 
 def _emit_error(err: CliError, *, json_out: bool) -> int:
@@ -743,10 +743,7 @@ def main(argv: list[str] | None = None) -> int:
         command = "external-add"
 
     try:
-        try:
-            reject_root_env()
-        except RuntimeError as exc:
-            _cli_usage(str(exc))
+        reject_root_env()
         root = _resolve_root(args)
         sections_path = getattr(args, "sections_file", None)
         if root is None and (args.timezone is not None or sections_path is not None):
