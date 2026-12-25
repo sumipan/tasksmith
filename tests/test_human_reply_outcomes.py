@@ -1,0 +1,258 @@
+"""record_human_reply carries a reply through to its final state, body and pending entry."""
+
+import json
+from datetime import date
+
+import pytest
+
+from tasksmith import execution, pending, runtime
+from tasksmith.body import build_controlled_notes, parse_meta_field, parse_sections
+from tasksmith.file_channel import FileChannel
+from tasksmith.human import (
+    collect_human_reply_violations,
+    record_human_reply,
+    request_human,
+)
+from tasksmith.language import language
+from tasksmith.local import LocalTaskStore
+from tasksmith.settings import Settings, set_settings
+
+TODAY = date(2030, 1, 1)
+DUE = "2030-01-10"
+
+
+class _ScriptedThinker:
+    def __init__(self) -> None:
+        self.reply = ""
+        self.prompts: list[str] = []
+
+    def ask(self, prompt, *, weight, timeout):
+        self.prompts.append(prompt)
+        return self.reply
+
+    def says(self, **payload) -> None:
+        self.reply = "```json\n" + json.dumps(payload) + "\n```"
+
+
+@pytest.fixture(autouse=True)
+def _runtime(tmp_path):
+    set_settings(
+        Settings(
+            state_dir=tmp_path / "state",
+            project_id=None,
+            executor_exists=lambda *_: True,
+            timezone="UTC",
+            request_channel_id="C1",
+        )
+    )
+    runtime.set_task_store(LocalTaskStore(tmp_path / "store"))
+    runtime.set_human_channel(FileChannel(tmp_path / "channel"))
+    thinker = _ScriptedThinker()
+    execution.set_thinker(thinker)
+    yield thinker
+    execution.set_thinker(None)
+    runtime.set_human_channel(None)
+    runtime.set_task_store(None)
+    set_settings(None)
+
+
+@pytest.fixture
+def thinker(_runtime):
+    return _runtime
+
+
+def _waiting_task(judgments: str = "A: ship now\nB: wait") -> tuple[str, str]:
+    """A HUMAN task waiting on the human channel. Returns (gid, ref)."""
+    body = build_controlled_notes(
+        objective="decide the plan",
+        draft="initial draft",
+        owner="HUMAN",
+        state="READY",
+        judgments=judgments,
+    )
+    gid = str(runtime.task_store().create_task("decide", body=body))
+    request_human(gid)
+    ref = pending.find_by_loop_id(f"tasksmith:{gid}")
+    assert ref is not None
+    return gid, ref
+
+
+def _read(gid: str) -> tuple[dict, dict]:
+    task = runtime.task_store().get_task(gid)
+    sections = parse_sections(task["body"])
+    assert sections is not None
+    return task, sections
+
+
+def _state(gid: str) -> str:
+    return parse_meta_field(_read(gid)[1], "state")
+
+
+def _reply(gid: str, ref: str, **kwargs):
+    return record_human_reply(gid, "my answer", ref=ref, today=TODAY, **kwargs)
+
+
+def test_done_marks_task_done_and_removes_pending(thinker):
+    gid, ref = _waiting_task()
+    thinker.says(decision="done", choice="A", note="shipped by hand")
+
+    result = _reply(gid, ref)
+
+    assert result.decision == "done"
+    assert result.transitioned_to == "DONE"
+    task, sections = _read(gid)
+    assert parse_meta_field(sections, "state") == "DONE"
+    line = language().messages["human_reply.decision_draft_line"].format(decision_label="A")
+    assert line in sections["draft"] and "shipped by hand" in sections["draft"]
+    assert sections["judgments"].strip() == ""
+    assert pending.lookup(ref) is None
+    assert pending.find_by_loop_id(f"tasksmith:{gid}") is None
+
+
+def test_revise_returns_to_ready_with_note_in_draft(thinker):
+    gid, ref = _waiting_task(judgments="")
+    thinker.says(decision="revise", note="add the rollback plan")
+
+    result = _reply(gid, ref)
+
+    assert result.transitioned_to == "READY"
+    _, sections = _read(gid)
+    assert parse_meta_field(sections, "state") == "READY"
+    assert "add the rollback plan" in sections["draft"]
+    assert "initial draft" in sections["draft"]
+    assert pending.lookup(ref) is None
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="revise reports READY, but the READY gate rejects the still-open judgments and stores REVIEW",
+)
+def test_revise_with_open_judgments_is_stored_as_reported(thinker):
+    gid, ref = _waiting_task()
+    thinker.says(decision="revise", note="add the rollback plan")
+
+    result = _reply(gid, ref)
+
+    assert _state(gid) == result.transitioned_to
+
+
+def test_defer_keeps_waiting_and_applies_due_date(thinker):
+    gid, ref = _waiting_task()
+    thinker.says(decision="defer", due_on=DUE, note="after the release")
+
+    result = _reply(gid, ref)
+
+    assert result.decision == "defer"
+    assert result.transitioned_to == "WAITING_HUMAN"
+    task, sections = _read(gid)
+    assert task["due_on"] == DUE
+    assert parse_meta_field(sections, "state") == "WAITING_HUMAN"
+    assert parse_meta_field(sections, "_reminded_count") == "0"
+    comments = [c.get("text", "") for c in runtime.task_store().get_task_stories(gid)]
+    assert any(f"due_on → {DUE}" in c for c in comments)
+    assert pending.lookup(ref) is not None
+
+
+def test_unclear_moves_to_review_and_keeps_pending(thinker, tmp_path):
+    gid, ref = _waiting_task()
+    thinker.says(decision="unclear")
+
+    result = _reply(gid, ref)
+
+    assert result.decision == "unclear"
+    assert result.transitioned_to == "REVIEW"
+    assert result.violations == []
+    assert _state(gid) == "REVIEW"
+    assert pending.lookup(ref) is not None
+    follow_up = (tmp_path / "channel" / "requests" / f"{ref}.md").read_text(encoding="utf-8")
+    assert language().messages["human_reply.clarify_unclear"] in follow_up
+
+
+def test_fill_with_choice_writes_only_given_fields_and_returns_to_ready(thinker):
+    gid, ref = _waiting_task()
+    before = _read(gid)[1]
+    thinker.says(
+        decision="fill",
+        judgment_choice="B",
+        acceptance=["the plan is reviewed"],
+        deliverables="",
+        executor="",
+    )
+
+    result = _reply(gid, ref)
+
+    assert result.decision == "fill"
+    assert result.transitioned_to == "READY"
+    _, sections = _read(gid)
+    assert parse_meta_field(sections, "state") == "READY"
+    assert "the plan is reviewed" in sections["acceptance"]
+    assert language().messages["judgment_replace.decided"].format(choice="B") in sections["draft"]
+    assert sections["judgments"].strip() == ""
+    assert sections["deliverables"] == before["deliverables"]
+    assert parse_meta_field(sections, "executor") == parse_meta_field(before, "executor")
+    assert pending.lookup(ref) is None
+
+
+def test_fill_leaving_choices_open_stays_in_review_with_violations(thinker):
+    gid, ref = _waiting_task()
+    thinker.says(decision="fill", acceptance=["the plan is reviewed"])
+
+    result = _reply(gid, ref)
+
+    assert result.decision == "fill"
+    assert result.transitioned_to == "REVIEW"
+    assert result.violations
+    _, sections = _read(gid)
+    assert "the plan is reviewed" in sections["acceptance"]
+    assert _state(gid) == "WAITING_HUMAN"
+
+
+@pytest.mark.parametrize(
+    "reply",
+    ["no json here", json.dumps({"decision": "maybe"}), json.dumps({"decision": "done", "choice": "Z"})],
+)
+def test_uninterpretable_reply_applies_nothing_and_goes_to_review(thinker, reply):
+    gid, ref = _waiting_task()
+    before = _read(gid)[1]
+    thinker.reply = reply
+
+    result = _reply(gid, ref)
+
+    assert result.decision == "unclear"
+    assert result.transitioned_to == "REVIEW"
+    assert result.violations
+    _, sections = _read(gid)
+    assert parse_meta_field(sections, "state") == "REVIEW"
+    assert sections["draft"] == before["draft"]
+    assert sections["judgments"] == before["judgments"]
+    assert pending.lookup(ref) is not None
+
+
+def test_violation_reasons():
+    messages = language().violations
+    assert collect_human_reply_violations(None, choices=["A"]) == [messages["human_reply.json_missing"]]
+    assert messages["human_reply.decision_invalid"] in collect_human_reply_violations(
+        {"decision": "maybe"}, choices=[]
+    )
+    in_options = collect_human_reply_violations({"decision": "done", "choice": "a"}, choices=["A", "B"])
+    assert in_options == []
+    bad = collect_human_reply_violations({"decision": "done", "choice": "Z"}, choices=["A", "B"])
+    assert bad == [messages["human_reply.choice_not_in_options"].format(choice="Z", choices=["A", "B"])]
+
+
+def test_dry_run_reports_not_interpreted_and_changes_nothing(thinker):
+    gid, ref = _waiting_task()
+    before = runtime.task_store().get_task(gid)
+
+    class _Forbidden:
+        def ask(self, *args, **kwargs):
+            raise AssertionError("thinker must not run in dry-run")
+
+    execution.set_thinker(_Forbidden())
+    result = _reply(gid, ref, dry_run=True)
+
+    assert result.decision == "not_interpreted"
+    assert result.transitioned_to == "WAITING_HUMAN"
+    assert result.violations == []
+    assert runtime.task_store().get_task(gid) == before
+    assert pending.lookup(ref) is not None
