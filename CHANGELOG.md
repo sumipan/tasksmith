@@ -10,6 +10,7 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 
 ### Changed
 
+- `fields` now rejects a set `TASKSMITH_ROOT` with `error[REMOVED_ENV]` and exit `2`, the same as the other commands.
 - BREAKING: removed `tasksmith.asana.api.search_tasks` and `tasksmith.sections.evaluate_classification`; nothing in the package used them. Migration: callers of `evaluate_classification` count the results of `classify_section` themselves; callers of `search_tasks` list tasks with `list_project_tasks` and filter by name, or call the Asana search endpoint through their own client.
 - `done`, `cancel`, `reopen` and `approve` in `tasksmith.ops` now raise `tasksmith.transition.InvalidTaskStateError` (code `INVALID_STATE`, still a `ValueError`) where they refuse a task, instead of a plain `ValueError`. CLI and MCP output (code, message, hint, `details.gid`, exit code) is unchanged.
 - Removed `tasksmith.body.EDITABLE_SECTIONS`; an earlier release already noted that this name is not public API and may disappear. Other unused private helpers were removed too. Behavior does not change.

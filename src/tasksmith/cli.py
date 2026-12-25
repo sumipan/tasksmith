@@ -696,29 +696,6 @@ def main(argv: list[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
 
-    if args.command == "fields":
-        if not settings_installed():
-            root_opt = args.root
-            tz = args.timezone or "UTC"
-            if root_opt is not None:
-                _install_root(
-                    Path(root_opt),
-                    routes=[],
-                    queue_dir=None,
-                    timezone=tz,
-                    sections=None,
-                )
-            else:
-                set_settings(
-                    Settings(
-                        state_dir=Path.cwd() / ".tasks" / "state",
-                        project_id=None,
-                        executor_exists=lambda _name: True,
-                        timezone=tz,
-                    )
-                )
-        return _cmd_fields(args)
-
     json_out = getattr(args, "json", False)
     command = args.command
     if command == "external":
@@ -726,6 +703,28 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         reject_root_env()
+        if args.command == "fields":
+            if not settings_installed():
+                root_opt = args.root
+                tz = args.timezone or "UTC"
+                if root_opt is not None:
+                    _install_root(
+                        Path(root_opt),
+                        routes=[],
+                        queue_dir=None,
+                        timezone=tz,
+                        sections=None,
+                    )
+                else:
+                    set_settings(
+                        Settings(
+                            state_dir=Path.cwd() / ".tasks" / "state",
+                            project_id=None,
+                            executor_exists=lambda _name: True,
+                            timezone=tz,
+                        )
+                    )
+            return _cmd_fields(args)
         root = _resolve_root(args)
         sections_path = getattr(args, "sections_file", None)
         if root is None and (args.timezone is not None or sections_path is not None):

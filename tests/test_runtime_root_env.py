@@ -150,3 +150,28 @@ def test_cli_missing_root_is_still_usage(
     err = capsys.readouterr().err
     assert "error[CLI_USAGE]" in err
     assert "--root is required" in err
+
+
+def test_fields_rejects_removed_env_like_list(
+    monkeypatch: pytest.MonkeyPatch, tmp_path, capsys, clean_runtime
+) -> None:
+    monkeypatch.setenv("TASKSMITH_ROOT", str(tmp_path))
+    assert cli.main(["--root", str(tmp_path), "list"]) == 2
+    list_err = capsys.readouterr().err
+    assert cli.main(["--root", str(tmp_path), "fields"]) == 2
+    fields_err = capsys.readouterr().err
+    assert fields_err == list_err
+    assert fields_err.startswith("error[REMOVED_ENV]: ")
+    assert "  hint: " in fields_err
+
+
+def test_fields_json_rejects_removed_env_like_list(
+    monkeypatch: pytest.MonkeyPatch, tmp_path, capsys, clean_runtime
+) -> None:
+    monkeypatch.setenv("TASKSMITH_ROOT", str(tmp_path))
+    assert cli.main(["--root", str(tmp_path), "list", "--json"]) == 2
+    list_out = json.loads(capsys.readouterr().out)
+    assert cli.main(["--root", str(tmp_path), "fields", "--json"]) == 2
+    fields_out = json.loads(capsys.readouterr().out)
+    assert fields_out == list_out
+    assert fields_out["error"]["code"] == "REMOVED_ENV"

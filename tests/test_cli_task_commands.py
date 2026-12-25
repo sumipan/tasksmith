@@ -303,3 +303,18 @@ def test_missing_setup_is_usage_error(capsys):
     err = capsys.readouterr().err
     assert code == 2
     assert "error[CLI_USAGE]" in err
+
+
+def test_fields_with_and_without_root_match_field_rows(tmp_path, capsys):
+    from tasksmith.frontend import field_rows
+
+    for root_args in ([], ["--root", str(tmp_path)]):
+        settings.set_settings(None)
+        assert cli.main([*root_args, "fields", "--json"]) == 0
+        expected = field_rows()
+        names = [r["name"] for r in expected]
+        assert json.loads(capsys.readouterr().out) == expected
+        settings.set_settings(None)
+        assert cli.main([*root_args, "fields"]) == 0
+        out = capsys.readouterr().out
+        assert [line.split()[0] for line in out.strip().splitlines()] == names

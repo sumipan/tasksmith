@@ -30,7 +30,7 @@ __all__ = [
 FORMAT_VERSION = "tasksmith/v1"
 FORMAT_MARKER = f"format: {FORMAT_VERSION}"
 
-_NOT_CONTROLLED = "Body is not in the fixed tasksmith format."
+NOT_CONTROLLED = "Body is not in the fixed tasksmith format."
 _HEADING_LINE_RE = re.compile(r"^## (.+?)\s*$")
 _FENCE_RE = re.compile(r"^\s*(`{3,})")
 _META_LINE_RE = re.compile(r"^-[ \t]+([^:\n]+?):[ \t]*(.*?)[ \t]*$")
@@ -43,7 +43,7 @@ def _one_line(value: str) -> str:
     return " ".join((value or "").split())
 
 
-def _fence_for(text: str) -> str:
+def fence_for(text: str) -> str:
     longest = max((len(m) for m in re.findall(r"`+", text)), default=0)
     return "`" * max(3, longest + 1)
 
@@ -196,7 +196,7 @@ def build_controlled_notes(
     reference = context.strip()
     if original_notes and original_notes.strip():
         original = original_notes.rstrip()
-        fence = _fence_for(original)
+        fence = fence_for(original)
         block = f"### {language().original_notes_heading}\n{fence}\n{original}\n{fence}"
         reference = f"{reference}\n{block}" if reference else block
 
@@ -222,7 +222,7 @@ def new_controlled_notes(*, objective: str, context: str = "") -> str:
 def _require_sections(body: str) -> dict[str, str]:
     sections = parse_sections(body)
     if sections is None or not is_controlled_notes(body):
-        raise ValueError(_NOT_CONTROLLED)
+        raise ValueError(NOT_CONTROLLED)
     return sections
 
 

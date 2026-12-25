@@ -180,7 +180,7 @@ def _fragment_to_text(fragment: str) -> str:
             pieces.append("### " + _inline_text(part[4:-5]).strip())
         elif head.startswith("<pre>"):
             content = html.unescape(_TAG_RE.sub("", part[5:-6]))
-            fence = body_format._fence_for(content)
+            fence = body_format.fence_for(content)
             pieces.append(f"{fence}\n{content}\n{fence}")
         elif head.startswith(("<ul>", "<ol>")):
             items = [" ".join(_inline_text(x).split()) for x in _LI_RE.findall(part)]
@@ -310,7 +310,7 @@ def body_to_html(body: str) -> str:
     """
     sections = body_format.parse_sections(body)
     if sections is None:
-        raise ValueError(body_format._NOT_CONTROLLED)
+        raise ValueError(body_format.NOT_CONTROLLED)
     parts = ["<body>"]
     headings = language().headings
     for sid in SECTION_IDS:
