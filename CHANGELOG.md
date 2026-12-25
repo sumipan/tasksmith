@@ -4,6 +4,10 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 
 ## Unreleased
 
+### Changed
+
+- When the `intake --items` file or the `--sections-file` file is not valid JSON, the `CLI_USAGE` error message now names the file path with the parser line and column, and the hint says which JSON shape is expected. The error code and exit code (`2`) are unchanged.
+
 ## 0.15.0 - 2026-12-25
 
 ### Changed

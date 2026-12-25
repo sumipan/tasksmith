@@ -145,7 +145,14 @@ def _load_sections_file(path: str, *, command: str | None = None) -> SectionsCon
         raise ValueError(f"sections file not found: {path}")
     try:
         raw = json.loads(spec.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except json.JSONDecodeError as exc:
+        _cli_usage(
+            f"sections file is not valid JSON: {path}: "
+            f"line {exc.lineno} column {exc.colno}: {exc.msg}",
+            hint="pass a file that contains a JSON object with a sections list",
+            command=command,
+        )
+    except OSError as exc:
         raise ValueError(str(exc)) from exc
     cfg, violations = sections_config_from_mapping(raw)
     if violations:
@@ -786,7 +793,14 @@ def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str,
             _cli_usage(f"items file not found: {items_path}", command="intake")
         try:
             raw_items = json.loads(items_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+        except json.JSONDecodeError as exc:
+            _cli_usage(
+                f"items file is not valid JSON: {items_path}: "
+                f"line {exc.lineno} column {exc.colno}: {exc.msg}",
+                hint="pass a file that contains a JSON array of items",
+                command="intake",
+            )
+        except OSError as exc:
             _cli_usage(str(exc), command="intake")
         if not isinstance(raw_items, list):
             _cli_usage("items file must contain a JSON array", command="intake")
