@@ -15,6 +15,7 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 ### Changed
 
 - `seen_lock` now lives in `tasksmith._filelock` and `task_state` in `tasksmith.body`. Both are still importable from `tasksmith.intake` and `tasksmith.ops`. A new import-linter contract keeps `tasksmith.pending` and `tasksmith.intake` from importing `tasksmith.ops`, `tasksmith.human` and `tasksmith.tick`.
+- `execution_id` and `emit_event` now live in `tasksmith.events`, `append_metrics` in the new module `tasksmith.metrics`, and `clear_review_request` in `tasksmith.pending`. They are still importable from `tasksmith.tick` and `tasksmith.human`. A new import-linter `layers` contract fixes the order `tick`, `human`, `ops`, `intake`/`pending`, `transition`.
 - A task body that is not in the `tasksmith/v1` format now raises `InvalidTaskStateError` (code `INVALID_STATE` unchanged) with the message `Task body is not in the tasksmith/v1 body format.` and a hint naming `tasksmith show <task id>` and the "Control metadata" section of the README.
 - `validate_pack` no longer names an old key for `reconcile.warning.ai_actor_unknown`: a pack with only the old key now gets the plain `missing messages.reconcile.warning.ai_actor_unknown` line.
 - `tasksmith.events.utc_now_iso` accepts an optional datetime and converts it to UTC; without an argument it returns the current time as before.

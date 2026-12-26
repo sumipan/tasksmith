@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 __all__ = [
     "EVENT_KINDS",
@@ -13,6 +13,8 @@ __all__ = [
     "EventSink",
     "NullSink",
     "TasksmithEvent",
+    "emit_event",
+    "execution_id",
     "first_line",
     "safe_emit",
     "utc_now_iso",
@@ -100,3 +102,36 @@ def safe_emit(sink: EventSink | None, event: TasksmithEvent) -> None:
             type(exc).__name__,
             exc,
         )
+
+
+def execution_id(prefix: str, gid: str) -> str:
+    return f"{prefix}-{gid}-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
+
+
+def emit_event(
+    sink: EventSink | None,
+    kind: EventKind,
+    *,
+    task_gid: str,
+    task_name: Any,
+    permalink_url: Any,
+    summary: str,
+    execution_id: str,
+    actor: str,
+) -> None:
+    """Send an action event to the sink (no-op when sink is None; emit failures are swallowed)."""
+    if sink is None:
+        return
+    safe_emit(
+        sink,
+        TasksmithEvent(
+            kind=kind,
+            task_gid=task_gid,
+            task_name=task_name if isinstance(task_name, str) else "",
+            permalink_url=permalink_url if isinstance(permalink_url, str) else "",
+            summary=summary,
+            execution_id=execution_id,
+            actor=actor,
+            ts=utc_now_iso(),
+        ),
+    )

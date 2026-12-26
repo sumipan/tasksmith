@@ -29,7 +29,7 @@ from tasksmith.body import (
     update_meta_field,
 )
 from tasksmith.errors import TasksmithError
-from tasksmith.events import EventKind, EventSink, TasksmithEvent, first_line, safe_emit, utc_now_iso
+from tasksmith.events import EventKind, EventSink, emit_event, execution_id, first_line, utc_now_iso
 from tasksmith.execution import Executor, ExecutorKind, executor_kind, parse_executor
 from tasksmith.external import (
     ProbeStatus,
@@ -41,8 +41,18 @@ from tasksmith.external import (
     resolve_probe,
 )
 from tasksmith.gates import check_design_doc, format_violations_comment
+from tasksmith.human import (
+    RequestHumanResult,
+    build_human_request_text,
+    post_review_digest,
+    remind_waiting_humans,
+    request_human,
+    request_review_batch,
+    review_reasons,
+)
 from tasksmith.intake import parse_due_on
 from tasksmith.language import language
+from tasksmith.metrics import append_metrics, default_metrics_path
 from tasksmith.model import FlowType, OwnerType, PipelineState
 from tasksmith.reconcile import (
     SECTION_UNRESOLVED_KEY,
@@ -110,57 +120,8 @@ _CONTROL_META_KEYS = (
 )
 
 
-def _default_metrics_path() -> Path:
-    return settings().state_dir / "metrics.jsonl"
-
-
-def append_metrics(record: dict[str, Any], *, metrics_path: Path | None = None) -> None:
-    """Append one tasksmith JSONL line. Store state is not rolled back on failure."""
-    path = metrics_path if metrics_path is not None else _default_metrics_path()
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(record, ensure_ascii=False) + "\n")
-    except Exception:
-        _log.exception("tasksmith metrics write failed path=%s", path)
-
-
 def _snapshot_control_meta(sections: dict[str, str]) -> dict[str, str | None]:
     return {key: parse_meta_field(sections, key) for key in _CONTROL_META_KEYS}
-
-
-
-def execution_id(prefix: str, gid: str) -> str:
-    return f"{prefix}-{gid}-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
-
-
-def emit_event(
-    sink: EventSink | None,
-    kind: EventKind,
-    *,
-    task_gid: str,
-    task_name: Any,
-    permalink_url: Any,
-    summary: str,
-    execution_id: str,
-    actor: str,
-) -> None:
-    """Send an action event to the sink (no-op when sink is None; emit failures are swallowed)."""
-    if sink is None:
-        return
-    safe_emit(
-        sink,
-        TasksmithEvent(
-            kind=kind,
-            task_gid=task_gid,
-            task_name=task_name if isinstance(task_name, str) else "",
-            permalink_url=permalink_url if isinstance(permalink_url, str) else "",
-            summary=summary,
-            execution_id=execution_id,
-            actor=actor,
-            ts=utc_now_iso(),
-        ),
-    )
 
 
 def _count_running_from_project(
@@ -1131,15 +1092,6 @@ def _tick_body(
     on_reconcile: Callable[[ReconcileResult], None] | None = None,
 ) -> TickResult:
     """The tick body (called from the metrics wrapper)."""
-    from tasksmith.human import (
-        RequestHumanResult,
-        build_human_request_text,
-        post_review_digest,
-        remind_waiting_humans,
-        request_human,
-        request_review_batch,
-        review_reasons,
-    )
     from tasksmith.runtime import human_channel_installed
 
     if max_running < 0:
@@ -2047,7 +1999,7 @@ def aggregate_metrics(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Aggregate the tasksmith metrics JSONL (deterministic)."""
-    path = metrics_path if metrics_path is not None else _default_metrics_path()
+    path = metrics_path if metrics_path is not None else default_metrics_path()
     clock = now or datetime.now(timezone.utc)
     if clock.tzinfo is None:
         clock = clock.replace(tzinfo=timezone.utc)

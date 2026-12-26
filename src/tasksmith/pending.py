@@ -13,7 +13,9 @@ from typing import Any
 from ghdag.io import atomic_write_text
 
 from tasksmith._filelock import seen_lock
+from tasksmith.body import is_controlled_notes, remove_meta_field
 from tasksmith.errors import TasksmithError
+from tasksmith.runtime import task_store
 from tasksmith.settings import settings
 
 _PENDING_HINT = "fix or move the file; a missing file is treated as empty"
@@ -29,6 +31,7 @@ __all__ = [
     "PendingLoop",
     "PendingStateError",
     "clear_question",
+    "clear_review_request",
     "find_by_loop_id",
     "lookup",
     "pending_path",
@@ -175,3 +178,17 @@ def unregister(ref: str) -> None:
             return
         del data[ref]
         _atomic_write(data)
+
+
+def clear_review_request(task_gid: str) -> None:
+    """Clear the `_review_requested` line and the pending review request of a node that became READY."""
+    task = task_store().get_task(task_gid)
+    body = task.get("body")
+    if isinstance(body, str) and is_controlled_notes(body):
+        new_body = remove_meta_field(body, "_review_requested")
+        if new_body != body:
+            task_store().update_task(task_gid, body=new_body)
+    ref = find_by_loop_id(f"tasksmith:{task_gid}")
+    if ref is not None:
+        clear_question(ref)
+        unregister(ref)

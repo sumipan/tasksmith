@@ -77,6 +77,18 @@ source_modules = ["tasksmith.pending", "tasksmith.intake"]
 forbidden_modules = ["tasksmith.ops", "tasksmith.human", "tasksmith.tick"]
 ignored_imports = ["tasksmith.runtime -> tasksmith.human"]
 
+[[tool.importlinter.contracts]]
+name = "Operation layers import downward only"
+type = "layers"
+layers = [
+  "tasksmith.tick",
+  "tasksmith.human",
+  "tasksmith.ops",
+  "tasksmith.intake | tasksmith.pending",
+  "tasksmith.transition",
+]
+ignored_imports = ["tasksmith.runtime -> tasksmith.human"]
+
 [tool.hatch.metadata]
 allow-direct-references = true
 

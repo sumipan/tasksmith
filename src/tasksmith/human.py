@@ -19,17 +19,18 @@ from tasksmith.body import (
     parse_meta_field,
     parse_sections,
     parse_start_on,
-    remove_meta_field,
     replace_editable_sections,
     section_items,
     serialize_sections,
     update_meta_field,
 )
-from tasksmith.events import EventSink, first_line, utc_now_iso
+from tasksmith.events import EventSink, emit_event, execution_id, first_line, utc_now_iso
 from tasksmith.execution import thinker
 from tasksmith.gates import check_design_doc, format_violations_comment
 from tasksmith.language import language
+from tasksmith.metrics import append_metrics
 from tasksmith.model import FlowType, OwnerType, PipelineState
+from tasksmith.pending import clear_review_request
 from tasksmith.reconcile import (
     ReconcileNode,
     body_depends_on,
@@ -45,12 +46,7 @@ from tasksmith.runtime import (
     task_store,
 )
 from tasksmith.settings import local_today, parse_hhmm, settings
-from tasksmith.tick import (
-    append_metrics,
-    emit_event,
-    execution_id,
-    tz,
-)
+from tasksmith.settings import local_tz as tz
 from tasksmith.transition import (
     InvalidTaskStateError,
     InvalidValueError,
@@ -1683,19 +1679,3 @@ def remind_waiting_humans(
             )
         acted.append(node.task_gid)
     return acted
-
-
-def clear_review_request(task_gid: str) -> None:
-    """Clear the `_review_requested` line and the pending review request of a node that became READY."""
-    from tasksmith import pending as loops_pending
-
-    task = task_store().get_task(task_gid)
-    body = task.get("body")
-    if isinstance(body, str) and is_controlled_notes(body):
-        new_body = remove_meta_field(body, "_review_requested")
-        if new_body != body:
-            task_store().update_task(task_gid, body=new_body)
-    ref = loops_pending.find_by_loop_id(f"tasksmith:{task_gid}")
-    if ref is not None:
-        loops_pending.clear_question(ref)
-        loops_pending.unregister(ref)

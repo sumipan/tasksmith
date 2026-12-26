@@ -13,6 +13,7 @@ from tasksmith.external import external_violations, new_external_body, parse_che
 from tasksmith.fields import apply, read, validate
 from tasksmith.gates import check_design_doc, format_violations_comment
 from tasksmith.model import PipelineState
+from tasksmith.pending import clear_review_request
 from tasksmith.runtime import task_store
 from tasksmith.settings import local_today, local_tz
 from tasksmith.store import TaskStore
@@ -426,8 +427,6 @@ def approve(task_gid: str, *, note: str = "") -> dict:
         execution_id=_execution_id(),
         detail=note,
     )
-    from tasksmith.human import clear_review_request
-
     clear_review_request(task_gid)
     return show(task_gid)
 
