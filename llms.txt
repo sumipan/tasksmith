@@ -8,6 +8,7 @@
 - [README — Ports](README.md#ports)
 - [README — Public API](README.md#public-api)
 - [README — CLI](README.md#cli)
+- [README — MCP server](README.md#mcp-server)
 - [README — Settings](README.md#settings)
 - [README — Errors and exit codes](README.md#errors-and-exit-codes)
 - [README — On-disk layout](README.md#on-disk-layout)
@@ -64,3 +65,7 @@
 Invoke as `python -m tasksmith`; there is no console script. Details in [README — CLI](README.md#cli).
 
 - Commands: `fields`, `schema list`, `schema show`, `list`, `show`, `tags`, `intake`, `add`, `intake-seen`, `external add`, `update`, `done`, `cancel`, `reopen`, `approve`, `comment`, `reconcile`, `tick`, `section`, `adopt`, `finish-node`, `recover`, `request-human`, `record-human-reply`, `metrics`, `mcp`
+
+## MCP
+
+- Skill `tasksmith-mcp` holds the guidance for MCP clients: `src/tasksmith/skills/tasksmith-mcp/SKILL.md` (`tasksmith/skills/tasksmith-mcp/SKILL.md` when installed). Details in [README — MCP server](README.md#mcp-server).

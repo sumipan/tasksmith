@@ -251,6 +251,12 @@ With `--json`, `reconcile`, `show` and `list` identify tasks by `gid`; `tick` an
 
 Start with `python -m tasksmith --root DIR mcp`; the global options from [CLI](#cli) apply. The server speaks newline-delimited JSON-RPC 2.0 on stdio with `protocolVersion` `2025-06-18`. Methods: `initialize`, `ping`, `tools/list`, `tools/call`; notifications get no response.
 
+The full guidance for clients is the skill `tasksmith-mcp`, shipped in the package as `tasksmith/skills/tasksmith-mcp/SKILL.md` (in the sdist under `src/`). The `initialize` instructions keep only the safety rules and give the absolute path of that file. Print the path with:
+
+```
+python -c "import tasksmith, pathlib; print(pathlib.Path(tasksmith.__file__).parent / 'skills/tasksmith-mcp/SKILL.md')"
+```
+
 | Tool | CLI command | `readOnlyHint` | `destructiveHint` |
 |------|-------------|----------------|-------------------|
 | `tasksmith_fields` | `fields` | true | false |

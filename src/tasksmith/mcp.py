@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict
+from pathlib import Path
 from typing import IO, Any
 
 from ghdag import GhdagError
@@ -25,30 +26,16 @@ from tasksmith.runtime import task_store
 from tasksmith.schemas import field_schema, intake_item_schema
 from tasksmith.tags import summarize
 
-_INSTRUCTIONS = """\
-tasksmith tracks work that humans and AI agents finish as nodes of a task DAG.
+_SKILL_NAME = "tasksmith-mcp"
+_SKILL_PATH = Path(__file__).resolve().parent / "skills" / _SKILL_NAME / "SKILL.md"
 
-Before you change anything, read: call tasksmith_list or tasksmith_show and confirm
-the task id. Never guess an id.
-
-Use tasksmith for work that someone must still do: a human step (owner HUMAN) or a
-later check by an agent (owner AI with an executor). Do not use it for code changes
-tracked elsewhere or for notes about decisions.
-
-When you create tasks:
-- one task = one action whose completion is observable; name it with a verb
-- reuse an existing tag (see tasksmith_tags) instead of inventing a new spelling
-- set due_on only when a date was actually given
-- put the source (URL, thread) in references and runnable steps in procedure
-- run with dry_run first when you create or change more than one task
-- check field names and allowed executor values with tasksmith_fields
-
-New tasks start in REVIEW. An AI task with no design violations and no judgments moves to READY on
-the next tick; anything else waits for a human.
-
-Only approve a task or mark a human's task done, cancelled or changed when that human asked you to.
-On errors, read error.code and error.hint and fix the call; do not retry blindly.
-"""
+_INSTRUCTIONS = (
+    "tasksmith tracks work that humans and AI agents finish as nodes of a task DAG.\n"
+    "Before you change anything, call tasksmith_list or tasksmith_show and confirm the task id; "
+    "never guess an id.\n"
+    "Do not approve, finish, cancel or change a task owned by a human unless that human asked you to.\n"
+    f"Before creating or changing tasks, read the {_SKILL_NAME} skill: {_SKILL_PATH}\n"
+)
 
 __all__ = ["serve"]
 
