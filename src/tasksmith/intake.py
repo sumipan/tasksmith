@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import contextlib
 import json
-import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from tasksmith._dates import DATE_RE
 from tasksmith._filelock import seen_lock
 from tasksmith.body import build_controlled_notes, task_state
 from tasksmith.errors import TasksmithError
@@ -56,7 +56,6 @@ _CREATE_FIELD_NAMES = {f.name for f in FIELDS if f.on_create}
 _KNOWN_ITEM_KEYS = _CREATE_FIELD_NAMES | frozenset(
     {"text", "register", "reason", "source_id"}
 )
-_DUE_ON_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 def _validate_item(item: object) -> tuple[dict | None, str | None]:
@@ -74,7 +73,7 @@ def _validate_item(item: object) -> tuple[dict | None, str | None]:
 
 def parse_due_on(value: object) -> str:
     """Return value unchanged if it is a real YYYY-MM-DD date; else raise IntakeInputError (a ValueError)."""
-    if not isinstance(value, str) or not _DUE_ON_RE.match(value):
+    if not isinstance(value, str) or not DATE_RE.match(value):
         raise IntakeInputError(
             f"invalid due_on: {value!r} (expected YYYY-MM-DD)", hint=_DUE_ON_HINT
         )

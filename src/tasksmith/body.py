@@ -6,6 +6,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from tasksmith._dates import DATE_RE
 from tasksmith.errors import InvalidValueError
 from tasksmith.language import SECTION_IDS, language
 
@@ -37,7 +38,6 @@ _HEADING_LINE_RE = re.compile(r"^## (.+?)\s*$")
 _FENCE_RE = re.compile(r"^\s*(`{3,})")
 _META_LINE_RE = re.compile(r"^-[ \t]+([^:\n]+?):[ \t]*(.*?)[ \t]*$")
 _ITEM_RE = re.compile(r"^\s*[-*][ \t]+(.*?)\s*$")
-_START_ON_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _VERSION_RE = re.compile(r"^[A-Za-z0-9_.-]+/v\d+$")
 
 
@@ -291,7 +291,7 @@ def parse_start_on(body: str | None) -> str | None:
     if sections is None:
         return None
     value = parse_meta_field(sections, "start_on")
-    if value is None or not _START_ON_RE.match(value):
+    if value is None or not DATE_RE.match(value):
         return None
     return value
 

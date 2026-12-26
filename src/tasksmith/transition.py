@@ -8,6 +8,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from tasksmith._dates import DATE_RE
 from tasksmith.body import (
     is_controlled_notes,
     parse_meta_field,
@@ -305,7 +306,6 @@ def finish_running_task(
     )
 
 
-_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 def validate_subtask_row(row: Mapping[str, Any], idx: int) -> tuple[str, bool, str]:
@@ -330,7 +330,7 @@ def validate_subtask_row(row: Mapping[str, Any], idx: int) -> tuple[str, bool, s
             f"gid={gid!r} due_on is invalid: {due_on!r}",
             hint="due_on must be a YYYY-MM-DD string or empty",
         )
-    if isinstance(due_on, str) and due_on and not _DATE_RE.match(due_on):
+    if isinstance(due_on, str) and due_on and not DATE_RE.match(due_on):
         raise InvalidValueError(
             f"gid={gid!r} due_on is not in YYYY-MM-DD format: {due_on!r}",
             hint="due_on must be a YYYY-MM-DD string or empty",

@@ -419,7 +419,7 @@ Modules under `src/tasksmith/`, grouped by area; each appears in one row.
 | Human and external nodes | `human`, `file_channel`, `pending`, `external` | Human requests and replies, file-backed channel, pending ref map, EXTERNAL probes |
 | Intake | `intake` | Register tasks from line items with shared tags |
 | Execution | `execution` | AI node execution through ghdag |
-| Task body and fields | `body`, `model`, `fields`, `tags` | `tasksmith/v1` body format, vocabulary, field definitions, tag summaries |
+| Task body and fields | `body`, `model`, `fields`, `tags`, `_dates` | `tasksmith/v1` body format, vocabulary, field definitions, tag summaries |
 | Storage | `store`, `local`, `_filelock` | TaskStore port, local file store, POSIX file locks |
 | Asana | `asana` | Asana-backed store and REST helpers |
 | Host wiring | `settings`, `runtime`, `language`, `language_en` | Injected settings, port installation, language packs |

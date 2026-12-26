@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from tasksmith._dates import DATE_PATTERN
 from tasksmith.errors import InvalidValueError, TasksmithError
 from tasksmith.fields import FIELDS, Field
 from tasksmith.sections import ALLOWED_KEYS, ALLOWED_TOP_LEVEL_KEYS
@@ -20,7 +21,7 @@ def field_schema(field: Field) -> dict[str, Any]:
     if kind in ("string", "gid", "text"):
         schema: dict[str, Any] = {"type": "string"}
     elif kind == "date":
-        schema = {"type": "string", "pattern": r"^\d{4}-\d{2}-\d{2}$"}
+        schema = {"type": "string", "pattern": DATE_PATTERN}
     elif kind == "choice":
         schema = {"type": "string", "enum": list(field.choices)}
     elif kind in ("gid_list", "tag_list", "text_list"):

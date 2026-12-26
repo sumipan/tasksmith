@@ -13,6 +13,7 @@ from typing import Any, Protocol, runtime_checkable
 
 from ghdag.io import atomic_write_text
 
+from tasksmith._dates import DATE_RE
 from tasksmith.body import (
     build_controlled_notes,
     is_controlled_notes,
@@ -175,7 +176,6 @@ def _recommend_re() -> re.Pattern[str]:
     return re.compile(rf"(?:{words})\s*[{_colon_class()}]?\s*([A-Z])", re.I)
 
 
-_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _DIGEST_STATE_NAME = "digest.json"
 
 
@@ -920,7 +920,7 @@ def collect_human_reply_violations(
     if decision in ("defer", "replan") and (due_on is None or due_on == ""):
         v.append(language().violations["human_reply.due_on_format"])
     elif due_on is not None and due_on != "":
-        if not isinstance(due_on, str) or not _DATE_RE.match(due_on):
+        if not isinstance(due_on, str) or not DATE_RE.match(due_on):
             v.append(language().violations["human_reply.due_on_format"])
         else:
             base = today if today is not None else local_today()
@@ -1298,9 +1298,9 @@ def record_human_reply(
             delta_days: int | None = None
             if (
                 isinstance(old_due, str)
-                and _DATE_RE.match(old_due)
+                and DATE_RE.match(old_due)
                 and due_on
-                and _DATE_RE.match(due_on)
+                and DATE_RE.match(due_on)
             ):
                 delta_days = (date.fromisoformat(due_on) - date.fromisoformat(old_due)).days
             split_raw = payload.get("split") if decision == "replan" else []
@@ -1434,7 +1434,7 @@ def record_human_reply(
     old_due_raw = task.get("due_on")
     old_due = (
         str(old_due_raw).strip()
-        if isinstance(old_due_raw, str) and _DATE_RE.match(str(old_due_raw).strip())
+        if isinstance(old_due_raw, str) and DATE_RE.match(str(old_due_raw).strip())
         else None
     )
     delta_days = None
@@ -1467,7 +1467,7 @@ def record_human_reply(
             if state in (PipelineState.DONE.value, PipelineState.BLOCKED.value):
                 continue
             row_due = row.get("due_on")
-            if not isinstance(row_due, str) or not _DATE_RE.match(row_due):
+            if not isinstance(row_due, str) or not DATE_RE.match(row_due):
                 continue
             row_due_d = date.fromisoformat(row_due)
             if row_due_d >= new_due_d:
@@ -1561,8 +1561,6 @@ def _parse_iso_utc(value: str) -> datetime | None:
     if not raw:
         return None
     try:
-        if raw.endswith("Z"):
-            raw = raw[:-1] + "+00:00"
         dt = datetime.fromisoformat(raw)
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=timezone.utc)
@@ -1642,7 +1640,7 @@ def remind_waiting_humans(
         due_on_raw = task.get("due_on")
         due_on = (
             str(due_on_raw).strip()
-            if isinstance(due_on_raw, str) and _DATE_RE.match(str(due_on_raw).strip())
+            if isinstance(due_on_raw, str) and DATE_RE.match(str(due_on_raw).strip())
             else None
         )
         lines = [
