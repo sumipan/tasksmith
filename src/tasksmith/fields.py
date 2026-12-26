@@ -47,7 +47,7 @@ _EXECUTOR_HINT = (
 )
 _TAGS_HINT = "pass tags as a list of names without commas or line breaks"
 _BODY_HINT = (
-    "the task body is not in the tasksmith format; run 'tasksmith show <gid>' to inspect it"
+    "the task body is not in the fixed format; run 'tasksmith show <gid>' to inspect it"
 )
 _EXTERNAL_OWNER_HINT = "EXTERNAL tasks keep their owner; cancel the task and add a new one instead"
 _META_FIELD_HINT = "see 'tasksmith fields'"
