@@ -84,7 +84,7 @@ def _emit_error(err: CliError, *, json_out: bool) -> int:
     return exit_code
 
 
-def _cli_usage(message: str, *, hint: str | None = None, command: str | None = None) -> None:
+def _cli_usage(message: str, *, hint: str | None = None, command: str | None = None) -> NoReturn:
     raise CliError(
         "CLI_USAGE",
         message,
