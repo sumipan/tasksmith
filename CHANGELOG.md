@@ -14,6 +14,9 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 
 ### Changed
 
+- A task body that is not in the `tasksmith/v1` format now raises `InvalidTaskStateError` (code `INVALID_STATE` unchanged) with the message `Task body is not in the tasksmith/v1 body format.` and a hint naming `tasksmith show <task id>` and the "Control metadata" section of the README.
+- `validate_pack` no longer names an old key for `reconcile.warning.ai_actor_unknown`: a pack with only the old key now gets the plain `missing messages.reconcile.warning.ai_actor_unknown` line.
+- `tasksmith.events.utc_now_iso` accepts an optional datetime and converts it to UTC; without an argument it returns the current time as before.
 - `InvalidValueError` now lives in `tasksmith.errors` (`tasksmith.transition.InvalidValueError` is the same class). Bad tag names, unformatted bodies, non-`HH:MM` times, language packs, executor/thinker routes and subtask orders raise it with a hint for each case. `_load_sections_file` problems (missing or unreadable file, invalid config) are reported as `CLI_USAGE` with their own hint. Package-internal consistency checks raise `TasksmithError` (`INTERNAL`) with a hint to report the bug.
 - BREAKING: `settings()`, `thinker()` and `executor()` with nothing installed now raise `NotConfiguredError` (`NOT_CONFIGURED`, hint names the setter) instead of a plain `RuntimeError` reported as `INTERNAL`. Migration: catch `NotConfiguredError` or `RuntimeError` (it is still a `RuntimeError`); callers that matched `INTERNAL` match `NOT_CONFIGURED`.
 - BREAKING: a plain `ValueError` reaching the CLI or MCP layer is now reported as `INTERNAL` instead of `INVALID_VALUE` with the generic `tasksmith fields` hint. Migration: raise `tasksmith.errors.InvalidValueError` (still a `ValueError`) instead of `ValueError` in custom stores, probes or channels so the CLI/MCP shows `INVALID_VALUE` with your hint.

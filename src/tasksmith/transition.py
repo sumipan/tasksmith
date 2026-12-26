@@ -55,6 +55,17 @@ class InvalidTaskStateError(TasksmithError, ValueError):
             details={"gid": str(gid)} if gid is not None else {},
         )
 
+    @classmethod
+    def unformatted_body(cls, gid: str) -> "InvalidTaskStateError":
+        return cls(
+            "Task body is not in the tasksmith/v1 body format.",
+            gid=gid,
+            hint=(
+                f"run 'tasksmith show {gid}' to check the body; the body format is "
+                "described in the \"Control metadata\" section of the README"
+            ),
+        )
+
 
 _PIPELINE_STATUS_RE = re.compile(r"^PIPELINE_STATUS:(.*)$", re.M)
 
@@ -207,9 +218,7 @@ def _apply_task_transition(
         raise InvalidTaskStateError("Task has no body.", gid=task_gid)
     sections = parse_sections(body)
     if sections is None or not is_controlled_notes(body):
-        raise InvalidTaskStateError(
-            "Task body is not in the fixed Control Plane format.", gid=task_gid
-        )
+        raise InvalidTaskStateError.unformatted_body(task_gid)
     current_state = _parse_current_pipeline_state(task_gid, sections, requested=state)
     _assert_transition_allowed(
         task_gid, current_state, state, allow_run_end=allow_run_end

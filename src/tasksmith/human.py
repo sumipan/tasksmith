@@ -223,7 +223,7 @@ def build_human_request_text(
     task_name: str,
     sections: dict[str, str],
 ) -> str:
-    """Deterministically build the request text for a human from the sections (no LLM needed). Handles both v1/v2."""
+    """Deterministically build the request text for a human from the sections (no LLM needed)."""
     objective_text = _objective_text(sections)
     deliverables_text = sections.get("deliverables") or ""
     acceptance_text = sections.get("acceptance") or ""
@@ -292,7 +292,7 @@ def request_human(
 
     task_name = str(task.get("name") or task_gid)
     request_text = build_human_request_text(task_name=task_name, sections=sections)
-    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    now_iso = utc_now_iso()
 
     if dry_run:
         return RequestHumanResult(
@@ -547,13 +547,11 @@ def request_review(
         is_subtask=is_subtask,
     )
     task_name = str(task.get("name") or task_gid)
-    asana_permalink = task.get("permalink_url") if isinstance(task.get("permalink_url"), str) else None
+    permalink = task.get("permalink_url") if isinstance(task.get("permalink_url"), str) else None
     request_text = build_review_request_text(
-        task_name=task_name, permalink=asana_permalink, reasons=reasons
+        task_name=task_name, permalink=permalink, reasons=reasons
     )
-    now_iso = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).strftime(
-        "%Y-%m-%dT%H:%M:%SZ"
-    )
+    now_iso = utc_now_iso(now)
     listing = "\n".join(f"- {r}" for r in reasons)
 
     if dry_run:
@@ -591,7 +589,7 @@ def request_review(
         "review_requested",
         task_gid=task_gid,
         task_name=task.get("name"),
-        permalink_url=asana_permalink,
+        permalink_url=permalink,
         summary=(
             language().messages["events.request_review.summary"].format(channel=ch, reason=first_line(reasons[0] if reasons else ''))
         ),
@@ -1360,7 +1358,7 @@ def record_human_reply(
         )
         loops_pending.clear_question(ref)
         loops_pending.unregister(ref)
-        # andon answer: approve/done → resume
+        # request answer: approve/done → resume
         _request_id_val = _meta_request_id(sections)
         if _request_id_val:
             task_store().add_comment(task_gid, f"request {_request_id_val} answered: resume")
@@ -1412,7 +1410,7 @@ def record_human_reply(
         )
         loops_pending.clear_question(ref)
         loops_pending.unregister(ref)
-        # andon answer: reject → abandon
+        # request answer: reject → abandon
         _request_id_val = _meta_request_id(sections)
         if _request_id_val:
             task_store().add_comment(task_gid, f"request {_request_id_val} answered: abandon")

@@ -38,11 +38,6 @@ _MAPPING_FIELDS = (
 )
 _STRING_FIELDS = ("original_notes_heading", "meta_tip")
 
-# (field, new key) -> old key, for keys that were renamed between releases.
-_RENAMED_KEYS: Mapping[tuple[str, str], str] = {
-    ("messages", "reconcile.warning.ai_actor_unknown"): "reconcile.warning.secretary_token_missing",
-}
-
 
 @dataclass(frozen=True)
 class LanguagePack:
@@ -84,13 +79,7 @@ def validate_pack(pack: LanguagePack) -> list[str]:
         pack_map = getattr(pack, field)
         for key in ref_map:
             if key not in pack_map:
-                old = _RENAMED_KEYS.get((field, key))
-                if old is not None and old in pack_map:
-                    lines.append(
-                        f"missing {field}.{key} (renamed from {field}.{old}; rename the key in the pack)"
-                    )
-                else:
-                    lines.append(f"missing {field}.{key}")
+                lines.append(f"missing {field}.{key}")
                 continue
             if field == "word_lists":
                 continue

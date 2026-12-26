@@ -81,12 +81,12 @@ def _unwrap_anchor(m: re.Match[str]) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Legacy format (v1/v2/v3) and tasksmith/v1 HTML section read/write
+# tasksmith/v1 HTML section read/write
 # ---------------------------------------------------------------------------
 
 
 def _h2_section_re() -> re.Pattern[str]:
-    """Pattern of the v3 / tasksmith/v1 section headings (built from the installed pack)."""
+    """Pattern of the tasksmith/v1 section headings (built from the installed pack)."""
     headings = language().headings
     return re.compile(
         r"<h2>(" + "|".join(re.escape(headings[sid]) for sid in SECTION_IDS) + r")</h2>",

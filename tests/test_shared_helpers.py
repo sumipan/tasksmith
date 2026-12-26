@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -66,3 +66,8 @@ def test_parse_state() -> None:
     assert parse_state(build_controlled_notes(objective="x", state="READY")) == "READY"
     assert parse_state("plain notes without sections") is None
     assert parse_state("") is None and parse_state(None) is None
+
+
+def test_utc_now_iso_converts_given_time_to_utc() -> None:
+    given = datetime(2030, 1, 15, 19, 0, tzinfo=timezone(timedelta(hours=9)))
+    assert utc_now_iso(given) == "2030-01-15T10:00:00Z"

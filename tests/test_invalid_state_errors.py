@@ -132,7 +132,8 @@ def test_approve_unformatted_body(capsys, tmp_path) -> None:
     code = _run(tmp_path, "approve", gid)
     err = capsys.readouterr().err
     assert code == 1
-    assert err.startswith("error[INVALID_STATE]: Task body is not in the fixed Control Plane format.")
+    assert err.startswith("error[INVALID_STATE]: Task body is not in the tasksmith/v1 body format.")
+    assert f"tasksmith show {gid}" in err and "Control metadata" in err
 
 
 @pytest.mark.parametrize(
@@ -146,9 +147,10 @@ def test_unformatted_body_is_invalid_state_and_unchanged(capsys, tmp_path, comma
         _complete(tmp_path, gid)
     before = store.get_task(gid)
     code = _run(tmp_path, command, gid)
-    _assert_invalid_state(
-        capsys, code, gid, "Task body is not in the fixed Control Plane format."
-    )
+    err = capsys.readouterr().err
+    assert code == 1
+    assert err.splitlines()[0] == "error[INVALID_STATE]: Task body is not in the tasksmith/v1 body format."
+    assert f"tasksmith show {gid}" in err and "Control metadata" in err
     after = store.get_task(gid)
     assert after["body"] == before["body"]
     assert after.get("completed") == before.get("completed")

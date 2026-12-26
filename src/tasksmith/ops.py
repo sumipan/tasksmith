@@ -333,9 +333,7 @@ def _current_state(task_gid: str) -> PipelineState:
 def _require_fixed_format(task_gid: str) -> None:
     body = task_store().get_task(task_gid).get("body")
     if not isinstance(body, str) or parse_sections(body) is None or not is_controlled_notes(body):
-        raise InvalidTaskStateError(
-            "Task body is not in the fixed Control Plane format.", gid=task_gid
-        )
+        raise InvalidTaskStateError.unformatted_body(task_gid)
 
 
 def done(task_gid: str, *, note: str = "") -> dict:
@@ -415,9 +413,7 @@ def approve(task_gid: str, *, note: str = "") -> dict:
         raise InvalidTaskStateError("Task has no body.", gid=task_gid)
     sections = parse_sections(body)
     if sections is None or not is_controlled_notes(body):
-        raise InvalidTaskStateError(
-            "Task body is not in the fixed Control Plane format.", gid=task_gid
-        )
+        raise InvalidTaskStateError.unformatted_body(task_gid)
     parent = current.get("parent")
     is_subtask = isinstance(parent, dict) and bool(parent.get("gid"))
     violations = check_design_doc(sections, body=body, is_subtask=is_subtask)
