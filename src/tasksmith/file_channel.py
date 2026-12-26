@@ -5,6 +5,8 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from ghdag.io import atomic_write_text
+
 from tasksmith._filelock import file_lock
 
 __all__ = ["FileChannel"]
@@ -26,7 +28,6 @@ class FileChannel:
         with file_lock(
             self._lock_path,
             timeout=10.0,
-            poll_interval=0.05,
             error=lambda p: TimeoutError(f"timed out waiting for channel lock at {p}"),
         ):
             yield
@@ -45,7 +46,7 @@ class FileChannel:
             request_id = self._next_request_id()
             ref = str(request_id)
             path = self._requests_dir / f"{ref}.md"
-            path.write_text(text, encoding="utf-8")
+            atomic_write_text(path, text)
             return ref
 
     def follow_up(self, ref: str, text: str) -> None:
@@ -56,7 +57,7 @@ class FileChannel:
             existing = path.read_text(encoding="utf-8")
             if existing and not existing.endswith("\n"):
                 existing += "\n"
-            path.write_text(f"{existing}{self._SEPARATOR}{text}", encoding="utf-8")
+            atomic_write_text(path, f"{existing}{self._SEPARATOR}{text}")
 
     def announce(self, text: str) -> None:
         with self._locked():
@@ -69,7 +70,7 @@ class FileChannel:
                     chunk = text
             else:
                 chunk = text
-            self._announcements_path.write_text(chunk, encoding="utf-8")
+            atomic_write_text(self._announcements_path, chunk)
 
     def link(self, ref: str) -> str | None:
         path = self._requests_dir / f"{ref}.md"

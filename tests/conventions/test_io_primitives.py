@@ -8,14 +8,7 @@ from pathlib import Path
 
 PACKAGE_DIR = Path(__file__).resolve().parents[2] / "src" / "tasksmith"
 
-KNOWN_EXCEPTIONS = {
-    ("_filelock.py", "fcntl"): (
-        "stdlib advisory lock used by store and channel; migration to ghdag.io.file_lock is out of scope"
-    ),
-    ("file_channel.py", "write_text"): (
-        "human-channel request and announcement files; migration to ghdag.io.atomic_write_text is out of scope"
-    ),
-}
+KNOWN_EXCEPTIONS: dict[tuple[str, str], str] = {}
 
 
 def _mode_has_w(call: ast.Call, positional_index: int) -> bool:

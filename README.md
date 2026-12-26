@@ -18,7 +18,7 @@ pip install "ghdag @ git+https://github.com/sumipan/ghdag.git@main"
 pip install -e ".[dev]"
 ```
 
-Python `>=3.14`. The only runtime dependency is `ghdag>=0.168.0`. `pyproject.toml` declares only that lower bound and no source, so install ghdag first. There is no console script; run the CLI as `python -m tasksmith`.
+Python `>=3.14`. The only runtime dependency is `ghdag>=0.169.0`. `pyproject.toml` declares only that lower bound and no source, so install ghdag first. There is no console script; run the CLI as `python -m tasksmith`.
 
 ## Quick start
 
