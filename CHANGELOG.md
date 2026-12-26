@@ -6,6 +6,7 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 
 ### Added
 
+- New global flag `--permission NAME` (a name from `ghdag.llm.PERMISSIONS`) sets the permission of the `llm` step. The RUNNING comment and the `enqueued` tick message show the permission name, and BLOCKED comments of a failed job or a result without status marker add a line with the name and how to allow writing. `finish_node` takes an optional `permission` keyword for that line.
 - New commands `tasksmith schema list` and `tasksmith schema show NAME` print bundled JSON Schemas (draft 2020-12) for the sections file (`sections`) and the intake items file (`intake-items`). They work without `--root`. The `tasksmith_create` tool output is unchanged.
 - New public name `tasksmith.transition.InvalidValueError` (code `INVALID_VALUE`, subclass of `TasksmithError` and `ValueError`), raised by `tasksmith.ops` for a wrong `list` status or sort, an `update` without changes, a task without a body and unusable `comment` text, and by `validate_subtask_row`. Each case carries its own hint; the `comment` hint no longer depends on the command name in the CLI and MCP layer.
 - New public names `tasksmith.fields.FieldValueError` and `tasksmith.external.ExternalValueError` (code `INVALID_VALUE`, subclasses of `TasksmithError` and `ValueError`), raised for wrong field and external-task values.
@@ -14,6 +15,7 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 
 ### Changed
 
+- BREAKING: `GhdagExecutor` now runs the `llm` step with `readonly_observe` by default instead of `dangerous_full_access`, so the CLI no longer gives runs write access. Migration: pass `permission="dangerous_full_access"` in code, or `--permission dangerous_full_access` on the CLI.
 - BREAKING: `validate_pack` (and so `set_language`) now rejects empty language-pack values, so a pack can no longer switch a check off: every `word_lists` entry must be a non-empty list or tuple of non-empty strings, and every `messages`, `violations` and `prompts` value must be a non-empty string. Each problem is reported as `<field>.<key> is empty; for example: ...`. Migration: fill every empty word list or string with at least one entry in the target language, and pass word lists as tuples or lists instead of bare strings.
 - `seen_lock` now lives in `tasksmith._filelock` and `task_state` in `tasksmith.body`. Both are still importable from `tasksmith.intake` and `tasksmith.ops`. A new import-linter contract keeps `tasksmith.pending` and `tasksmith.intake` from importing `tasksmith.ops`, `tasksmith.human` and `tasksmith.tick`.
 - `execution_id` and `emit_event` now live in `tasksmith.events`, `append_metrics` in the new module `tasksmith.metrics`, and `clear_review_request` in `tasksmith.pending`. They are still importable from `tasksmith.tick` and `tasksmith.human`. A new import-linter `layers` contract fixes the order `tick`, `human`, `ops`, `intake`/`pending`, `transition`.

@@ -35,7 +35,7 @@ class CliError(Exception):
         self.details = details if details is not None else {}
 
 
-_GLOBAL_VALUE_OPTIONS = frozenset({"--root", "--queue-dir", "--route", "--timezone"})
+_GLOBAL_VALUE_OPTIONS = frozenset({"--root", "--queue-dir", "--route", "--timezone", "--permission"})
 
 
 def command_help_hint(command: str | None = None) -> str:

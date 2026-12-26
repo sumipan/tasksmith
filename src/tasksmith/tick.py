@@ -146,6 +146,23 @@ def _control_meta_digest(sections: dict[str, str]) -> str:
     return hashlib.sha256(raw.encode()).hexdigest()[:16]
 
 
+_PERMISSION_HINT = (
+    "Permission: {permission}. To let the run write its deliverables, pass a "
+    "permission that allows writing with permission= (--permission on the CLI)."
+)
+
+
+def _executor_permission(ex: object) -> str | None:
+    name = getattr(ex, "permission", None)
+    return name if isinstance(name, str) and name else None
+
+
+def _with_permission_hint(detail: str, permission: str | None) -> str:
+    if permission is None:
+        return detail
+    return f"{detail}\n\n{_PERMISSION_HINT.format(permission=permission)}"
+
+
 _BODY_HINT = "run 'tasksmith show <gid>' to check the body"
 _RESULT_MISSING_HINT = "check the --result path; the file must exist before finish-node"
 
@@ -276,7 +293,7 @@ def _block_failed_running_ai_nodes(
             state=PipelineState.BLOCKED,
             actor="tasksmith-tick",
             execution_id=execution_id("tick-fail", gid),
-            detail=reason,
+            detail=_with_permission_hint(reason, _executor_permission(ex)),
         )
 
 
@@ -1415,12 +1432,16 @@ def _tick_body(
         meta_digest = _control_meta_digest(sections)
         idem_key = f"tasksmith:run:{node.task_gid}:{generation}"
         prompt = _build_run_prompt(sections, kind=run_kind, name=run_name)
+        run_permission = _executor_permission(run_ex)
+        running_detail = language().messages["tick.running_detail"].format(generation=generation)
+        if run_permission is not None:
+            running_detail = f"{running_detail}\npermission: {run_permission}"
         transition_task(
             node.task_gid,
             state=PipelineState.RUNNING,
             actor="tasksmith-tick",
             execution_id=execution_id("tick", node.task_gid),
-            detail=language().messages["tick.running_detail"].format(generation=generation),
+            detail=running_detail,
         )
         blocked_unused_key_detail: str | None = None
         try:
@@ -1497,7 +1518,10 @@ def _tick_body(
                 warnings=warnings_t,
                 message="\n".join(messages),
             )
-        messages.append(f"enqueued gid={node.task_gid} llm_uuid={llm_uuid} key={idem_key}")
+        enqueued_msg = f"enqueued gid={node.task_gid} llm_uuid={llm_uuid} key={idem_key}"
+        if run_permission is not None:
+            enqueued_msg += f" permission={run_permission}"
+        messages.append(enqueued_msg)
         return TickResult(
             status=TickStatus.ENQUEUED,
             task_gid=node.task_gid,
@@ -1695,6 +1719,7 @@ def finish_node(
     meta_digest: str,
     event_sink: EventSink | None = None,
     dry_run: bool = False,
+    permission: str | None = None,
 ) -> FinishNodeResult:
     """Apply an LLM job result (DONE / BLOCKED / REVIEW).
 
@@ -1784,7 +1809,7 @@ def finish_node(
                 state=PipelineState.BLOCKED,
                 actor="tasksmith-finish-node",
                 execution_id=exec_id,
-                detail=llm_failure,
+                detail=_with_permission_hint(llm_failure, permission),
             )
             _emit_finish(PipelineState.BLOCKED, llm_failure, executor_name=executor_name)
             return FinishNodeResult(
@@ -1799,7 +1824,7 @@ def finish_node(
                 state=PipelineState.BLOCKED,
                 actor="tasksmith-finish-node",
                 execution_id=exec_id,
-                detail=reason,
+                detail=_with_permission_hint(reason, permission),
             )
             _emit_finish(PipelineState.BLOCKED, reason, executor_name=executor_name)
             return FinishNodeResult(

@@ -149,6 +149,15 @@ class _DefaultSkillExecutorProxy:
     def failure(self, idempotency_key: str) -> str | None:
         return executor().failure(idempotency_key)
 
+    @property
+    def permission(self) -> str | None:
+        try:
+            ex = executor()
+        except NotConfiguredError:
+            return None
+        name = getattr(ex, "permission", None)
+        return name if isinstance(name, str) and name else None
+
 
 def executor_kind(kind: str) -> ExecutorKind | None:
     """Map a kind string to ExecutorKind, or None when the kind is not registered."""
@@ -224,7 +233,7 @@ class GhdagExecutor:
         state_dir: Path,
         route: Sequence[tuple[str, str]],
         finish_template: str,
-        permission: str = "dangerous_full_access",
+        permission: str = "readonly_observe",
     ) -> None:
         if not route:
             raise InvalidValueError(
@@ -251,6 +260,10 @@ class GhdagExecutor:
     @property
     def route(self) -> tuple[tuple[str, str], ...]:
         return self._route
+
+    @property
+    def permission(self) -> str:
+        return self._permission
 
     def used(self, idempotency_key: str) -> bool:
         return not self._queue.check_idempotency(idempotency_key)
@@ -287,6 +300,7 @@ class GhdagExecutor:
             "task_id": task_id,
             "meta_digest": meta_digest,
             "queue_dir": str(self._queue_dir),
+            "permission": self._permission,
         }
         records_json = self._queue.enqueue(
             steps,

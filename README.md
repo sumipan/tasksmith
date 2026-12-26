@@ -175,7 +175,7 @@ Ids are decimal strings allocated from `counter` under an exclusive `flock` lock
 ## CLI
 
 ```
-python -m tasksmith [--root DIR] [--queue-dir DIR] [--route ENGINE[:MODEL]]... [--timezone TZ] COMMAND ...
+python -m tasksmith [--root DIR] [--queue-dir DIR] [--route ENGINE[:MODEL]]... [--permission NAME] [--timezone TZ] COMMAND ...
 ```
 
 | Flag | Meaning |
@@ -183,6 +183,7 @@ python -m tasksmith [--root DIR] [--queue-dir DIR] [--route ENGINE[:MODEL]]... [
 | `--root` | Local store root (the directory must exist) |
 | `--queue-dir` | Ghdag queue directory (default `<root>/jobs` when `--root` is set) |
 | `--route` | Engine[:model] route (repeatable). Required for `tick` and `record-human-reply` with `--root` and no host-injected executor/thinker |
+| `--permission` | Ghdag permission for the `llm` step, one of the names in `ghdag.llm.PERMISSIONS` (default `readonly_observe`, read-only); `finish-node` uses it only for its failure comment |
 | `--timezone` | IANA timezone for `Settings.timezone` with `--root` (default `UTC`) |
 
 `--timezone` and `--sections-file` require `--root`; `fields`, `schema list` and `schema show` do not. Every command except `mcp` accepts `--json`. `--dry-run` is accepted by the commands that write the store. `--project PROJECT_GID` is accepted by `list`, `tags`, `intake`, `add`, `external add`, `reconcile`, `tick`, `section`, `adopt`, `recover`, `request-human` and `record-human-reply`.
@@ -365,7 +366,7 @@ error[NOT_FOUND]: task not found: 999
 | Executor | `tasksmith.execution.Executor`: `used`, `submit`, `failure` | `GhdagExecutor` | `tasksmith.execution.set_executor` | `used`, `submit` and `failure` are idempotent; a custom executor must arrange `finish_node` with the standard result markers |
 | Thinker | `tasksmith.execution.Thinker`: `ask` | `GhdagThinker` | `tasksmith.execution.set_thinker` | `ask(prompt, *, weight, timeout) -> str`; core uses `weight="light"`, `timeout=600` |
 
-`GhdagExecutor` runs the `llm` step with ghdag permission `dangerous_full_access` by default; pass `permission=` (a name from `ghdag.llm.PERMISSIONS`) to choose another. Other extension points:
+`GhdagExecutor` runs the `llm` step with ghdag permission `readonly_observe` by default; pass `permission=` (a name from `ghdag.llm.PERMISSIONS`) to choose another, for example `permission="dangerous_full_access"` to restore the earlier behavior for tasks that must write. The permission name shows in the RUNNING comment, and in the BLOCKED comment when a run fails. Other extension points:
 - `Probe`: a callable returning `ProbeResult` (`status` as `ProbeStatus`, optional `report`, `notify`), registered in `Settings.probes` (see [Control metadata](#control-metadata)).
 - `ExecutorKind`: `exists`, `executor` and optional `names`, registered in `Settings.executor_kinds` for non-`skill` executors.
 - `EventSink`: accepts `TasksmithEvent` records (`tasksmith.events.EventSink`).

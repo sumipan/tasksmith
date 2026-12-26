@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import NoReturn
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from ghdag.llm import PERMISSIONS
+
 from tasksmith import ops
 from tasksmith.errors import TasksmithError
 from tasksmith.execution import GhdagExecutor, GhdagThinker, set_executor, set_thinker
@@ -228,6 +230,7 @@ def _install_root(
     queue_dir: Path | None,
     timezone: str,
     sections: SectionsConfig | None,
+    permission: str | None = None,
 ) -> None:
     root = root.resolve()
     tasks = root / ".tasks"
@@ -251,16 +254,21 @@ def _install_root(
         if timezone != "UTC":
             tz_flag = f" --timezone {shlex.quote(timezone)}"
         finish_template = (
-            f"python3 -m tasksmith --root {quoted_root}{tz_flag} finish-node "
+            f"python3 -m tasksmith --root {quoted_root}{tz_flag} "
+            "--permission ${permission} finish-node "
             "${task_id} --result ${queue_dir}/${llm_result_filename} "
             "--meta-digest ${meta_digest}"
         )
+        extra: dict[str, str] = {}
+        if permission is not None:
+            extra["permission"] = permission
         set_executor(
             GhdagExecutor(
                 queue_dir=jobs,
                 state_dir=state,
                 route=routes,
                 finish_template=finish_template,
+                **extra,
             )
         )
         set_thinker(
@@ -292,6 +300,7 @@ def _maybe_install_from_args(
             queue_dir=qd,
             timezone=args.timezone or "UTC",
             sections=sections,
+            permission=args.permission,
         )
     return routes
 
@@ -690,6 +699,17 @@ def _build_parser() -> _ArgParser:
         action="append",
         default=None,
         help="Engine[:model] route (repeatable; required for tick / record-human-reply).",
+    )
+    parser.add_argument(
+        "--permission",
+        metavar="NAME",
+        choices=sorted(PERMISSIONS),
+        default=None,
+        help=(
+            f"Permission for the llm step ({', '.join(sorted(PERMISSIONS))}; "
+            "default readonly_observe, read-only). finish-node uses the name "
+            "only for its failure comment."
+        ),
     )
     parser.add_argument(
         "--timezone",
@@ -1190,6 +1210,7 @@ def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str,
             result_path=Path(args.result_path),
             meta_digest=args.meta_digest,
             dry_run=args.dry_run,
+            permission=args.permission,
         )
         if args.json:
             payload = asdict(rr)

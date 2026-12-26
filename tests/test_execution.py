@@ -26,7 +26,7 @@ def test_executor_kind_rejects_relaxed_design_doc(factory):
     assert "relaxed_design_doc" in str(ei.value) and "design-doc gates" in str(ei.value)
 def test_executor_kind_without_relaxed_flag():
     ExecutorKind(exists=lambda _: True, executor=object())
-@pytest.mark.parametrize("perm,e", ((None, "dangerous_full_access"), ("readonly_observe", "readonly_observe"), ("nope", None)))
+@pytest.mark.parametrize("perm,e", ((None, "readonly_observe"), ("dangerous_full_access", "dangerous_full_access"), ("readonly_observe", "readonly_observe"), ("nope", None)))
 def test_ghdag_executor_permission(tmp_path, perm, e):
     from ghdag.llm import PERMISSIONS; from ghdag.pipeline import build_permission_flags; from tasksmith.execution import GhdagExecutor
     q, kw = tmp_path / "q", dict(state_dir=tmp_path / "s", route=[("claude", "m")], finish_template="echo x"); q.mkdir(); kw["queue_dir"] = q
@@ -57,3 +57,16 @@ def test_ghdag_executor_unknown_permission_message(tmp_path):
     with pytest.raises(ValueError) as ei:
         GhdagExecutor(queue_dir=q, state_dir=tmp_path / "s", route=[("claude", "m")], finish_template="echo x", permission="nope")
     assert str(ei.value) == f"unknown permission 'nope'; allowed: {', '.join(sorted(PERMISSIONS))}"
+
+
+def test_permission_property_and_proxy(tmp_path):
+    from tasksmith.execution import GhdagExecutor, _DefaultSkillExecutorProxy, set_executor
+    q = tmp_path / "q"
+    q.mkdir()
+    ex = GhdagExecutor(queue_dir=q, state_dir=tmp_path / "s", route=[("claude", "m")], finish_template="echo x")
+    assert ex.permission == "readonly_observe"
+    proxy = _DefaultSkillExecutorProxy()
+    set_executor(ex)
+    assert proxy.permission == "readonly_observe"
+    set_executor(object())
+    assert proxy.permission is None
