@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from tasksmith.asana.errors import AsanaAPIError
+from tasksmith.errors import InvalidValueError
 from tasksmith.transition import validate_subtask_row
 
 
@@ -27,7 +28,10 @@ def plan_order(rows: Sequence[dict[str, Any]]) -> tuple[str, ...]:
     for idx, row in enumerate(rows):
         gid, completed, due_str = validate_subtask_row(row, idx)
         if gid in seen_gids:
-            raise ValueError(f"duplicate gid: {gid!r}")
+            raise InvalidValueError(
+                f"duplicate gid: {gid!r}",
+                hint="each gid must appear once in the subtask rows",
+            )
         seen_gids.add(gid)
         parsed.append((gid, completed, due_str, idx))
 
@@ -46,11 +50,11 @@ def plan_order(rows: Sequence[dict[str, Any]]) -> tuple[str, ...]:
 def plan_moves(current: Sequence[str], target: Sequence[str]) -> tuple[SubtaskMove, ...]:
     """Minimal moves from current to target order."""
     if len(current) != len(target):
-        raise ValueError("current and target length mismatch")
+        raise InvalidValueError("current and target length mismatch", hint="each gid must appear once; current and target must hold the same gids")
     if set(current) != set(target):
-        raise ValueError("current and target gid sets differ")
+        raise InvalidValueError("current and target gid sets differ", hint="each gid must appear once; current and target must hold the same gids")
     if len(current) != len(set(current)):
-        raise ValueError("duplicate gid in current")
+        raise InvalidValueError("duplicate gid in current", hint="each gid must appear once; current and target must hold the same gids")
 
     # Keep one longest common subsequence in place. Every other item must move at
     # least once, so emitting exactly one move per non-LCS item is minimal.

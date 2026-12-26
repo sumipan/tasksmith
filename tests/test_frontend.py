@@ -19,7 +19,7 @@ def test_maps_by_exception() -> None:
     assert _map(ExternalInputError("bad"), "external-add")[2] == "run 'tasksmith external-add --help'"
     assert _map(KeyError("k"))[0] == "INTERNAL"
     for command in ("done", "cancel", "reopen", "approve", "update", "list"):
-        assert _map(ValueError("v"), command)[0] == "INVALID_VALUE"
+        assert _map(ValueError("v"), command)[0] == "INTERNAL"
     assert _map(InvalidTaskStateError("m", gid="7"), "approve") == (
         "INVALID_STATE",
         "m",

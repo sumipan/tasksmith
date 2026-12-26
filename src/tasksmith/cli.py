@@ -13,6 +13,7 @@ from typing import NoReturn
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from tasksmith import ops
+from tasksmith.errors import TasksmithError
 from tasksmith.execution import GhdagExecutor, GhdagThinker, set_executor, set_thinker
 from tasksmith.file_channel import FileChannel
 from tasksmith.frontend import (
@@ -142,7 +143,11 @@ def _at_least_zero(value: str) -> int:
 def _load_sections_file(path: str, *, command: str | None = None) -> SectionsConfig:
     spec = Path(path)
     if not spec.is_file():
-        raise ValueError(f"sections file not found: {path}")
+        _cli_usage(
+            f"sections file not found: {path}",
+            hint="pass the path of an existing JSON file with --sections-file",
+            command=command,
+        )
     try:
         raw = json.loads(spec.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
@@ -159,7 +164,11 @@ def _load_sections_file(path: str, *, command: str | None = None) -> SectionsCon
             command=command,
         )
     except OSError as exc:
-        raise ValueError(str(exc)) from exc
+        _cli_usage(
+            str(exc),
+            hint="check that the sections file is readable",
+            command=command,
+        )
     cfg, violations = sections_config_from_mapping(raw)
     if violations:
         has_unknown = any(v.rule_id == "sections.unknown_key" for v in violations)
@@ -180,7 +189,11 @@ def _load_sections_file(path: str, *, command: str | None = None) -> SectionsCon
             },
         )
     if cfg is None:
-        raise ValueError("invalid sections config")
+        _cli_usage(
+            "invalid sections config",
+            hint="pass a file that contains a JSON object with a sections list",
+            command=command,
+        )
     return cfg
 
 
@@ -684,9 +697,10 @@ def _build_parser() -> _ArgParser:
     if covered != set(_CLI_ARGUMENTS):
         extra_cli = set(_CLI_ARGUMENTS) - covered
         extra_ops = covered - set(_CLI_ARGUMENTS)
-        raise ValueError(
+        raise TasksmithError(
             f"CLI arguments mismatch: extra in table {sorted(extra_ops)}; "
-            f"extra in _CLI_ARGUMENTS {sorted(extra_cli)}"
+            f"extra in _CLI_ARGUMENTS {sorted(extra_cli)}",
+            hint="this is a bug in tasksmith; please report it",
         )
 
     return parser
@@ -732,10 +746,7 @@ def main(argv: list[str] | None = None) -> int:
 
         sections: SectionsConfig | None = None
         if sections_path is not None:
-            try:
-                sections = _load_sections_file(sections_path, command=command)
-            except ValueError as exc:
-                _cli_usage(str(exc), command=command)
+            sections = _load_sections_file(sections_path, command=command)
 
         if root is not None and not root.is_dir():
             _cli_usage(f"root does not exist: {root}")
@@ -1228,4 +1239,4 @@ def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str,
         serve(sys.stdin, sys.stdout)
         return 0
 
-    raise RuntimeError(f"unhandled command {command!r}")
+    raise TasksmithError(f"unhandled command {command!r}", hint="this is a bug in tasksmith; please report it")

@@ -6,6 +6,7 @@ import html
 import re
 
 from tasksmith import body as body_format
+from tasksmith.errors import InvalidValueError
 from tasksmith.language import SECTION_IDS, language
 from tasksmith.store import TaskStoreError
 
@@ -310,7 +311,10 @@ def body_to_html(body: str) -> str:
     """
     sections = body_format.parse_sections(body)
     if sections is None:
-        raise ValueError(body_format.NOT_CONTROLLED)
+        raise InvalidValueError(
+            body_format.NOT_CONTROLLED,
+            hint="run 'tasksmith show <gid>' to check the body; only bodies in the fixed format can be edited",
+        )
     parts = ["<body>"]
     headings = language().headings
     for sid in SECTION_IDS:

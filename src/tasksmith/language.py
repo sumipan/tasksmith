@@ -6,6 +6,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from string import Formatter
 
+from tasksmith.errors import InvalidValueError
+
 __all__ = [
     "LanguagePack",
     "SECTION_IDS",
@@ -135,7 +137,13 @@ def set_language(pack: LanguagePack | None) -> None:
     if pack is not None:
         problems = validate_pack(pack)
         if problems:
-            raise ValueError("\n".join(problems))
+            raise InvalidValueError(
+                "\n".join(problems),
+                hint=(
+                    "fix the listed problems in the language pack, "
+                    "or pass None to restore the built-in English pack"
+                ),
+            )
     _PACK = pack
 
 

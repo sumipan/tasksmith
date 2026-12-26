@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from tasksmith.errors import InvalidValueError
 from tasksmith.body import (
     is_controlled_notes,
     parse_meta_field,
@@ -28,9 +29,18 @@ def _normalize_tag_names(tags: Sequence[str]) -> list[str]:
     for raw in tags:
         name = (raw or "").strip()
         if not name:
-            raise ValueError("tag name must not be empty")
+            raise InvalidValueError(
+                "tag name must not be empty",
+                hint="pass a non-empty tag name",
+            )
         if "," in name or "\n" in name or "\r" in name:
-            raise ValueError(f"invalid tag name: {raw!r}")
+            raise InvalidValueError(
+                f"invalid tag name: {raw!r}",
+                hint=(
+                    "a tag name cannot contain a comma or a line break; "
+                    "pass each tag as its own --add-tag value"
+                ),
+            )
         if name not in seen:
             seen.add(name)
             out.append(name)

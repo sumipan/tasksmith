@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-__all__ = ["TasksmithError"]
+__all__ = ["InvalidValueError", "TasksmithError"]
 
 
 class TasksmithError(Exception):
@@ -21,3 +21,9 @@ class TasksmithError(Exception):
         self.message = message
         self.hint = hint
         self.details = details if details is not None else {}
+
+
+class InvalidValueError(TasksmithError, ValueError):
+    """A value passed to an operation is not valid."""
+
+    code = "INVALID_VALUE"

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from tasksmith.errors import TasksmithError
+
 __all__ = ["OPERATIONS"]
 
 _OPERATOR_REASON = "operator command; run by the scheduler, not by agents"
@@ -20,11 +22,20 @@ class Operation:
 
     def __post_init__(self) -> None:
         if self.kind not in ("read", "write", "destructive"):
-            raise ValueError(f"invalid kind for {self.name!r}: {self.kind!r}")
+            raise TasksmithError(
+                f"invalid kind for {self.name!r}: {self.kind!r}",
+                hint="this is a bug in tasksmith; please report it",
+            )
         if not self.cli:
-            raise ValueError(f"cli path must not be empty for {self.name!r}")
+            raise TasksmithError(
+                f"cli path must not be empty for {self.name!r}",
+                hint="this is a bug in tasksmith; please report it",
+            )
         if self.mcp is None and not self.not_on_mcp.strip():
-            raise ValueError(f"not_on_mcp is required when mcp is None for {self.name!r}")
+            raise TasksmithError(
+                f"not_on_mcp is required when mcp is None for {self.name!r}",
+                hint="this is a bug in tasksmith; please report it",
+            )
 
 
 OPERATIONS: tuple[Operation, ...] = (

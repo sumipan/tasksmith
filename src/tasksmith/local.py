@@ -102,14 +102,18 @@ class LocalTaskStore:
                 continue
             try:
                 story = json.loads(line)
-                if not isinstance(story, dict):
-                    raise ValueError("not a JSON object")
             except ValueError as exc:
                 raise TaskDataCorruptError(
                     f"comment file has invalid JSON at line {lineno}: {path}",
                     hint=f"repair or remove line {lineno} of the named comment file",
                     details={"gid": task_gid, "path": str(path), "line": lineno},
                 ) from exc
+            if not isinstance(story, dict):
+                raise TaskDataCorruptError(
+                    f"comment file has invalid JSON at line {lineno}: {path}",
+                    hint=f"repair or remove line {lineno} of the named comment file",
+                    details={"gid": task_gid, "path": str(path), "line": lineno},
+                )
             stories.append(story)
         return stories
 

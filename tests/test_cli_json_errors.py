@@ -61,7 +61,9 @@ def test_sections_missing_file_message_unchanged(tmp_path, capsys):
         ["--root", str(tmp_path), "section", "--sections-file", str(f), "--dry-run"]
     )
     assert code == 2
-    assert f"sections file not found: {f}" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert f"sections file not found: {f}" in err
+    assert "--sections-file" in err
 
 
 def _intake(tmp_path, items, *extra):

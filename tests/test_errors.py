@@ -66,17 +66,11 @@ def test_asana_api_error_keeps_status_and_body() -> None:
     assert (str(err), err.status_code, err.body) == ("x", 500, "b")
 
 
-def test_ops_and_transition_have_no_plain_value_errors() -> None:
-    root = Path(__file__).resolve().parent.parent / "src" / "tasksmith"
-    bad = []
-    for name in ("ops.py", "transition.py"):
-        tree = ast.parse((root / name).read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if isinstance(node, (ast.Raise, ast.Return)) and isinstance(node.exc if isinstance(node, ast.Raise) else node.value, ast.Call):
-                call = node.exc if isinstance(node, ast.Raise) else node.value
-                if isinstance(call.func, ast.Name) and call.func.id in ("ValueError", "RuntimeError"):
-                    bad.append(f"{name}:{node.lineno}")
-    assert bad == []
+def test_invalid_value_error_is_shared() -> None:
+    import tasksmith.errors
+    import tasksmith.transition
+
+    assert tasksmith.errors.InvalidValueError is tasksmith.transition.InvalidValueError
 
 
 def test_list_tasks_hints(tmp_path) -> None:

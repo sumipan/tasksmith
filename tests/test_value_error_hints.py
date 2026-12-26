@@ -29,16 +29,16 @@ def _store(tmp_path):
         runtime.set_human_channel(None)
 
 
-@pytest.mark.parametrize("name", ["fields.py", "external.py", "tick.py", "human.py"])
-def test_no_bare_value_or_runtime_error_raises(name):
-    tree = ast.parse((_SRC / name).read_text(encoding="utf-8"))
+def test_no_bare_value_or_runtime_error_raises():
     bare = []
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Raise) or node.exc is None:
-            continue
-        exc = node.exc.func if isinstance(node.exc, ast.Call) else node.exc
-        if isinstance(exc, ast.Name) and exc.id in {"ValueError", "RuntimeError"}:
-            bare.append(node.lineno)
+    for path in sorted(_SRC.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Raise) or node.exc is None:
+                continue
+            exc = node.exc.func if isinstance(node.exc, ast.Call) else node.exc
+            if isinstance(exc, ast.Name) and exc.id in {"ValueError", "RuntimeError"}:
+                bare.append(f"{path.relative_to(_SRC)}:{node.lineno}")
     assert bare == []
 
 
@@ -116,7 +116,6 @@ def test_new_errors_are_value_errors_with_hint():
         assert (err.code, err.hint) == ("INVALID_VALUE", "h")
 
 
-_GENERIC_HINT = "see 'tasksmith fields' for value formats"
 
 
 def _running_task(root) -> str:
@@ -132,7 +131,7 @@ def test_request_human_unformatted_body_hint(tmp_path, capsys):
     assert code == 1
     assert err["code"] == "INVALID_VALUE"
     assert err["message"] == "Body is not in the fixed format"
-    assert "tasksmith show" in err["hint"] and err["hint"] != _GENERIC_HINT
+    assert "tasksmith show" in err["hint"] and "tasksmith fields" not in err["hint"]
 
 
 def test_finish_node_missing_result_hint(tmp_path, capsys):
@@ -145,7 +144,7 @@ def test_finish_node_missing_result_hint(tmp_path, capsys):
     assert code == 1
     assert err["code"] == "INVALID_VALUE"
     assert err["message"].startswith("Result file missing:")
-    assert "--result" in err["hint"] and err["hint"] != _GENERIC_HINT
+    assert "--result" in err["hint"] and "tasksmith fields" not in err["hint"]
 
 
 def test_finish_node_missing_completion_marker_hint(tmp_path, capsys):
@@ -160,7 +159,7 @@ def test_finish_node_missing_completion_marker_hint(tmp_path, capsys):
     assert code == 1
     assert err["code"] == "INVALID_VALUE"
     assert err["message"] == "LLM job completion marker missing"
-    assert "done" in err["hint"] and err["hint"] != _GENERIC_HINT
+    assert "done" in err["hint"] and "tasksmith fields" not in err["hint"]
 
 
 def test_tick_negative_max_review_hint(tmp_path, capsys):
@@ -172,7 +171,7 @@ def test_tick_negative_max_review_hint(tmp_path, capsys):
     assert code == 1
     assert err["code"] == "INVALID_VALUE"
     assert err["message"] == "--max-review must be 0 or greater"
-    assert "--max-review" in err["hint"] and err["hint"] != _GENERIC_HINT
+    assert "--max-review" in err["hint"] and "tasksmith fields" not in err["hint"]
 
 
 def _waiting_task(root) -> str:
@@ -226,3 +225,47 @@ def test_next_generation_overflow():
         _next_generation("42", _Always())
     assert str(info.value) == "idempotency generation overflow for 42"
     assert info.value.hint
+
+
+def test_add_tag_with_comma_hint(tmp_path, capsys):
+    gid = _create_task(tmp_path)
+    runtime.set_task_store(None)
+    code, err = _cli_error(
+        capsys, ["--root", str(tmp_path), "update", gid, "--add-tag", "a,b", "--json"]
+    )
+    assert code == 1
+    assert err["code"] == "INVALID_VALUE"
+    assert err["message"] == "invalid tag name: 'a,b'"
+    assert "comma" in err["hint"]
+    assert "tasksmith fields" not in err["hint"]
+
+
+def test_missing_sections_file_hint(tmp_path, capsys):
+    missing = str(tmp_path / "missing.json")
+    code, err = _cli_error(
+        capsys,
+        ["--root", str(tmp_path), "section", "--sections-file", missing, "--dry-run", "--json"],
+    )
+    assert code == 2
+    assert err["code"] == "CLI_USAGE"
+    assert err["message"] == f"sections file not found: {missing}"
+    assert "--sections-file" in err["hint"]
+    assert "tasksmith fields" not in err["hint"]
+
+
+def test_nothing_installed_hints():
+    from tasksmith import execution
+    from tasksmith.runtime import NotConfiguredError
+    from tasksmith.settings import settings
+
+    set_settings(None)
+    execution.set_thinker(None)
+    execution.set_executor(None)
+    for fn, needle in (
+        (settings, "set_settings"),
+        (execution.thinker, "set_thinker"),
+        (execution.executor, "set_executor"),
+    ):
+        with pytest.raises(NotConfiguredError) as info:
+            fn()
+        assert needle in info.value.hint

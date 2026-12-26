@@ -20,7 +20,8 @@ from ghdag.pipeline import (
 )
 from ghdag.workflow import StepConfig
 
-from tasksmith.errors import TasksmithError
+from tasksmith.errors import InvalidValueError, TasksmithError
+from tasksmith.runtime import NotConfiguredError
 
 _EXECUTOR_REF_RE = re.compile(r"^([a-z][a-z0-9_-]*):(\S+)$")
 _log = logging.getLogger(__name__)
@@ -84,8 +85,11 @@ class Thinker(Protocol):
 def thinker() -> Thinker:
     if _thinker_override is not None:
         return _thinker_override
-    raise RuntimeError(
-        "tasksmith Thinker is not configured; call tasksmith.execution.set_thinker()"
+    raise NotConfiguredError(
+        "tasksmith Thinker is not configured; call tasksmith.execution.set_thinker()",
+        hint=(
+            "call tasksmith.execution.set_thinker(...) or pass --route on the CLI"
+        ),
     )
 
 
@@ -197,8 +201,11 @@ class Executor(Protocol):
 def executor() -> Executor:
     if _executor_override is not None:
         return _executor_override
-    raise RuntimeError(
-        "tasksmith Executor is not configured; call tasksmith.execution.set_executor()"
+    raise NotConfiguredError(
+        "tasksmith Executor is not configured; call tasksmith.execution.set_executor()",
+        hint=(
+            "call tasksmith.execution.set_executor(...) or pass --route on the CLI"
+        ),
     )
 
 
@@ -220,11 +227,15 @@ class GhdagExecutor:
         permission: str = "dangerous_full_access",
     ) -> None:
         if not route:
-            raise ValueError("route must not be empty")
+            raise InvalidValueError(
+                "route must not be empty",
+                hint="pass at least one (engine, model) pair, for example --route claude:MODEL",
+            )
         if permission not in PERMISSIONS:
-            raise ValueError(
+            raise InvalidValueError(
                 f"unknown permission {permission!r}; "
-                f"allowed: {', '.join(sorted(PERMISSIONS))}"
+                f"allowed: {', '.join(sorted(PERMISSIONS))}",
+                hint=f"use one of: {', '.join(sorted(PERMISSIONS))}",
             )
         self._permission = permission
         self._queue_dir = Path(queue_dir)
@@ -363,7 +374,10 @@ class GhdagThinker:
         light = routes.get("light") or ()
         heavy = routes.get("heavy") or ()
         if not light or not heavy:
-            raise ValueError("routes must include non-empty light and heavy")
+            raise InvalidValueError(
+                "routes must include non-empty light and heavy",
+                hint="pass routes with non-empty 'light' and 'heavy' lists",
+            )
         self._queue_dir = Path(queue_dir)
         self._state_dir = Path(state_dir)
         self._routes = {
@@ -383,7 +397,10 @@ class GhdagThinker:
 
     def ask(self, prompt: str, *, weight: str, timeout: float) -> str:
         if weight not in self._routes:
-            raise ValueError(f"weight must be light or heavy, got {weight!r}")
+            raise InvalidValueError(
+                f"weight must be light or heavy, got {weight!r}",
+                hint="pass weight='light' or weight='heavy'",
+            )
         engine, model = _pick_route(
             self._routes[weight],
             quota_state_path=self._quota_state_path,

@@ -164,13 +164,6 @@ def error_from_exception(
             hint=hint,
             details=exc.details,
         )
-    if isinstance(exc, ValueError):
-        return CliError(
-            "INVALID_VALUE",
-            str(exc),
-            hint="see 'tasksmith fields' for value formats",
-            details={},
-        )
     return CliError(
         "INTERNAL",
         f"{type(exc).__name__}: {exc}",

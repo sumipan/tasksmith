@@ -14,7 +14,7 @@ from tasksmith.body import (
     parse_sections,
     update_meta_field,
 )
-from tasksmith.errors import TasksmithError
+from tasksmith.errors import InvalidValueError, TasksmithError
 from tasksmith.gates import check_design_doc, format_violations_comment
 from tasksmith.language import language
 from tasksmith.model import PipelineState
@@ -54,12 +54,6 @@ class InvalidTaskStateError(TasksmithError, ValueError):
             hint=hint if hint is not None else "run 'tasksmith show <gid>' to check the current state",
             details={"gid": str(gid)} if gid is not None else {},
         )
-
-
-class InvalidValueError(TasksmithError, ValueError):
-    """A value passed to an operation is not valid."""
-
-    code = "INVALID_VALUE"
 
 
 _PIPELINE_STATUS_RE = re.compile(r"^PIPELINE_STATUS:(.*)$", re.M)

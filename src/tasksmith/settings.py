@@ -10,7 +10,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from tasksmith.errors import TasksmithError
+from tasksmith.errors import InvalidValueError, TasksmithError
+from tasksmith.runtime import NotConfiguredError
 
 if TYPE_CHECKING:
     from tasksmith.execution import ExecutorKind
@@ -39,7 +40,10 @@ class InvalidSettingsError(TasksmithError, ValueError):
 def parse_hhmm(s: str) -> tuple[int, int]:
     m = _QUIET_HOURS_TIME_RE.match(s.strip())
     if not m:
-        raise ValueError(f"Not in HH:MM format: {s!r}")
+        raise InvalidValueError(
+            f"Not in HH:MM format: {s!r}",
+            hint="use 24-hour HH:MM, for example 22:00",
+        )
     return int(m.group(1)), int(m.group(2))
 
 
@@ -126,8 +130,12 @@ class Settings:
 
 def settings() -> Settings:
     if _settings is None:
-        raise RuntimeError(
-            "tasksmith Settings is not set; call tasksmith.settings.set_settings(...) first."
+        raise NotConfiguredError(
+            "tasksmith Settings is not set; call tasksmith.settings.set_settings(...) first.",
+            hint=(
+                "call tasksmith.settings.set_settings(Settings(...)) "
+                "or pass --root on the CLI"
+            ),
         )
     return _settings
 

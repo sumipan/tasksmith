@@ -6,6 +6,7 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from tasksmith.errors import InvalidValueError
 from tasksmith.language import SECTION_IDS, language
 
 __all__ = [
@@ -222,7 +223,10 @@ def new_controlled_notes(*, objective: str, context: str = "") -> str:
 def _require_sections(body: str) -> dict[str, str]:
     sections = parse_sections(body)
     if sections is None or not is_controlled_notes(body):
-        raise ValueError(NOT_CONTROLLED)
+        raise InvalidValueError(
+            NOT_CONTROLLED,
+            hint="run 'tasksmith show <gid>' to check the body; only bodies in the fixed format can be edited",
+        )
     return sections
 
 
@@ -256,7 +260,10 @@ def update_meta_field(body: str, key: str, value: str, *, create: bool = False) 
             sections["control"] = "\n".join(meta_lines)
             return serialize_sections(sections)
     if not create:
-        raise ValueError(f"Control metadata has no {key}: line.")
+        raise InvalidValueError(
+            f"Control metadata has no {key}: line.",
+            hint=f"add a '- {key}: ...' line to the control section or pass create=True",
+        )
     meta_lines = [ln for ln in meta_lines if ln != ""] + [new_line]
     sections["control"] = "\n".join(meta_lines)
     return serialize_sections(sections)

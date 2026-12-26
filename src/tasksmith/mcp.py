@@ -10,6 +10,7 @@ from ghdag import GhdagError
 from ghdag.mcp import McpServer
 
 from tasksmith import __version__, ops
+from tasksmith.errors import TasksmithError
 from tasksmith.fields import FIELDS, Field
 from tasksmith.frontend import (
     CliError,
@@ -67,7 +68,10 @@ def _field_schema(field: Field) -> dict[str, Any]:
     elif kind in ("gid_list", "tag_list", "text_list"):
         schema = {"type": "array", "items": {"type": "string"}}
     else:
-        raise ValueError(f"unsupported field kind: {kind!r}")
+        raise TasksmithError(
+            f"unsupported field kind: {kind!r}",
+            hint="this is a bug in tasksmith; please report it",
+        )
     if field.description:
         schema["description"] = field.description
     return schema
