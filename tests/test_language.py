@@ -47,6 +47,30 @@ def test_extra_unused_prefix_key_is_ignored() -> None:
     assert validate_pack(_pack(add={"decompose.done_detail": "x"})) == []
 
 
+def test_pack_with_removed_keys_still_valid_and_installable() -> None:
+    messages = {
+        **EN.messages,
+        "elaborate.audit_detail": "x",
+        "judgment_replace.decided_plain": "x",
+    }
+    violations = {
+        **EN.violations,
+        "design.engine_error": "x",
+        "design.json_missing": "x",
+        "design_doc.content.executor_invalid": "x",
+        "elaborate.acceptance_criteria": "x",
+        "elaborate.deliverables": "x",
+        "elaborate.executor_missing": "x",
+        "elaborate.procedure": "x",
+    }
+    pack = replace(EN, messages=messages, violations=violations)
+    assert validate_pack(pack) == []
+    try:
+        set_language(pack)
+    finally:
+        set_language(None)
+
+
 def _wl(**kw):
     return replace(EN, word_lists={**EN.word_lists, **kw})
 

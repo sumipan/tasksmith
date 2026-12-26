@@ -34,7 +34,6 @@ _MESSAGES = {
     "digest.stale_suffix": ' stale {stale}d',
     "digest.title": '[tasksmith daily digest] {date}',
     "drift.notes_changed_by_non_ai": 'Body updated by non-AI: {name}',
-    "elaborate.audit_detail": 'elaborate: filled executor / deliverables / procedure / acceptance',
     "events.finish_node.done_summary": (
         'Executed with {executor_name} and completed. Outcome: {outcome} / AC done: {acs}'
     ),
@@ -79,7 +78,6 @@ _MESSAGES = {
     "human_request.recommendation": 'Recommended: {label}',
     "human_request.title": '[tasksmith request] {task_name}',
     "judgment_replace.decided": 'Decided: {choice}',
-    "judgment_replace.decided_plain": 'Decided',
     "metrics.tick_elapsed": 'tick elapsed p50/p95: {p50} s / {p95} s',
     "reconcile.completable_parent": 'All {count} direct children are DONE+completed',
     "reconcile.dependency_cycle": 'Dependency cycle: [{cycle}]',
@@ -141,13 +139,10 @@ _MESSAGES = {
     "tick.unsectioned_count": 'unsectioned: {count} (section unset or still on default lane)',
 }
 _VIOLATIONS = {
-    "design.engine_error": "LLM run failed: {error}",
-    "design.json_missing": "No JSON object found in output",
     "design_doc.ac_count": "Acceptance criteria count is out of range",
     "design_doc.ac_count.detail": "Acceptance criteria must be {min}-{max} items (currently {count}).",
     "design_doc.ac_vague_word": "Acceptance criteria contain vague wording",
     "design_doc.ac_vague_word.detail": "Acceptance criteria contain vague wording \"{word}\": {item}",
-    "design_doc.content.executor_invalid": "AI executor must be skill:<name>",
     "design_doc.deliverable_no_location": "Deliverable has no location specified",
     "design_doc.deliverable_no_location.empty": "No deliverables listed.",
     "design_doc.deliverable_no_location.item": "Deliverable has no location: {item}",
@@ -181,10 +176,6 @@ _VIOLATIONS = {
     "design_doc.section_missing.detail": "No section: in metadata. Specify a section lane.",
     "design_doc.section_unknown": "Section value is invalid",
     "design_doc.section_unknown.detail": "section: value {value!r} is not a known section id.",
-    "elaborate.acceptance_criteria": "acceptance_criteria must be a non-empty array of strings",
-    "elaborate.deliverables": "deliverables must be a non-empty array of strings",
-    "elaborate.executor_missing": "executor must be a non-empty string",
-    "elaborate.procedure": "procedure must be a non-empty array of strings",
     "human_reply.cascade_bool": "cascade must be a bool true/false",
     "human_reply.choice_not_in_options": "choice {choice!r} is not in options {choices}",
     "human_reply.choice_not_string": "choice must be a string",

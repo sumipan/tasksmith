@@ -29,8 +29,6 @@ EventKind = Literal[
     "human_requested",
     "review_requested",
     "human_reply",
-    "elaborated",
-    "template_created",
 ]
 
 EVENT_KINDS: tuple[str, ...] = (
@@ -40,8 +38,6 @@ EVENT_KINDS: tuple[str, ...] = (
     "human_requested",
     "review_requested",
     "human_reply",
-    "elaborated",
-    "template_created",
 )
 
 
