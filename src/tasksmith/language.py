@@ -70,6 +70,24 @@ def _reference_pack() -> LanguagePack:
     return EN
 
 
+def _example(ref_value: object) -> str:
+    if isinstance(ref_value, str):
+        text = ref_value
+        cut = text.split("\n", 1)[0]
+        if len(cut) > 60:
+            cut = cut[:60]
+        if cut != text:
+            return repr(cut) + "..."
+        return repr(text)
+    return ", ".join(repr(item) for item in list(ref_value)[:2])
+
+
+def _word_list_valid(value: object) -> bool:
+    if not isinstance(value, (list, tuple)) or not value:
+        return False
+    return all(isinstance(item, str) and item != "" for item in value)
+
+
 def validate_pack(pack: LanguagePack) -> list[str]:
     """Return one diagnostic line per pack problem against the built-in English pack."""
     ref = _reference_pack()
@@ -81,10 +99,21 @@ def validate_pack(pack: LanguagePack) -> list[str]:
             if key not in pack_map:
                 lines.append(f"missing {field}.{key}")
                 continue
-            if field == "word_lists":
-                continue
             ref_value = ref_map[key]
             pack_value = pack_map[key]
+            if field == "word_lists":
+                if not _word_list_valid(pack_value):
+                    lines.append(
+                        f"{field}.{key} is empty; for example: {_example(ref_value)}"
+                    )
+                continue
+            if field in ("messages", "violations", "prompts") and (
+                not isinstance(pack_value, str) or pack_value == ""
+            ):
+                lines.append(
+                    f"{field}.{key} is empty; for example: {_example(ref_value)}"
+                )
+                continue
             if not isinstance(ref_value, str) or not isinstance(pack_value, str):
                 continue
             ref_names = _placeholder_roots(ref_value)

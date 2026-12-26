@@ -45,3 +45,64 @@ def test_neither_key() -> None:
 
 def test_extra_unused_prefix_key_is_ignored() -> None:
     assert validate_pack(_pack(add={"decompose.done_detail": "x"})) == []
+
+
+def _wl(**kw):
+    return replace(EN, word_lists={**EN.word_lists, **kw})
+
+
+def test_empty_word_list_rejected() -> None:
+    from tasksmith.errors import InvalidValueError
+    from tasksmith.language import language
+
+    pack = _wl(ac_vague=())
+    expected = ["word_lists.ac_vague is empty; for example: 'works correctly', 'appropriately'"]
+    assert validate_pack(pack) == expected
+    with pytest.raises(InvalidValueError):
+        set_language(pack)
+    assert language() is EN
+
+
+@pytest.mark.parametrize(
+    ("pack", "prefix"),
+    [
+        (_wl(ac_vague=("ok", "")), "word_lists.ac_vague is empty; for example: "),
+        (_wl(recommend="recommend"), "word_lists.recommend is empty; for example: "),
+        (
+            replace(EN, prompts={**EN.prompts, next(iter(EN.prompts)): ""}),
+            f"prompts.{next(iter(EN.prompts))} is empty; for example: ",
+        ),
+        (
+            replace(EN, messages={**EN.messages, next(iter(EN.messages)): ""}),
+            f"messages.{next(iter(EN.messages))} is empty; for example: ",
+        ),
+        (
+            replace(EN, violations={**EN.violations, next(iter(EN.violations)): ""}),
+            f"violations.{next(iter(EN.violations))} is empty; for example: ",
+        ),
+    ],
+)
+def test_invalid_values_one_line(pack, prefix) -> None:
+    from tasksmith.errors import InvalidValueError
+
+    lines = validate_pack(pack)
+    assert len(lines) == 1
+    assert lines[0].startswith(prefix)
+    assert len(lines[0]) > len(prefix)
+    with pytest.raises(InvalidValueError):
+        set_language(pack)
+
+
+def test_valid_packs_accepted() -> None:
+    assert validate_pack(EN) == []
+    assert validate_pack(_wl(choice_label_lead=(" ",))) == []
+    assert validate_pack(_wl(ac_vague=("vague",), colons=(":", "\uff1a"))) == []
+
+
+def test_long_example_is_one_line() -> None:
+    key = max(EN.prompts, key=lambda k: len(EN.prompts[k]))
+    assert "\n" in EN.prompts[key] or len(EN.prompts[key]) > 60
+    (line,) = validate_pack(replace(EN, prompts={**EN.prompts, key: ""}))
+    example = line.split("for example: ", 1)[1]
+    assert "\n" not in example
+    assert example.endswith("...")

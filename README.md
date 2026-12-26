@@ -397,7 +397,7 @@ Controlled bodies are stored in `html_notes`; HTML over 60,000 characters (`MAX_
 
 ### Language packs
 
-The bundled pack is English (`tasksmith.language_en.EN`). Hosts provide other languages by building a `LanguagePack` and calling `tasksmith.language.set_language(pack)` (`None` resets to English). `set_language` calls `validate_pack` and raises `ValueError` with one line per problem when headings, messages, violations, word_lists keys, or format-string placeholders diverge from `language_en.EN`. A pack controls section headings and the strings tasksmith writes in comments and violation messages.
+The bundled pack is English (`tasksmith.language_en.EN`). Hosts provide other languages by building a `LanguagePack` and calling `tasksmith.language.set_language(pack)` (`None` resets to English). `set_language` calls `validate_pack` and raises `InvalidValueError` (a `ValueError`) with one line per problem when headings, messages, violations, word_lists keys, or format-string placeholders diverge from `language_en.EN`. Every `word_lists` entry must be a non-empty list or tuple of non-empty strings (a bare string is rejected), and every `messages`, `violations` and `prompts` value must be a non-empty string. A pack controls section headings and the strings tasksmith writes in comments and violation messages.
 
 ## Architecture
 
