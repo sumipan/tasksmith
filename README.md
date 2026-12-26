@@ -64,12 +64,12 @@ AI nodes (ghdag `Executor`) and human nodes (`HumanChannel`) are described in [C
 
 **Owners** (`model.OwnerType`): `HUMAN`, `AI`, `EXTERNAL`.
 
-**Flows** (`model.FLOW_DAG`, `model.FLOW_PERSONAL`): `dag` nodes form the dependency graph that `tick` drives; `personal` nodes only have their state synced.
+**Flows** (`dag` and `personal`): `dag` nodes form the dependency graph that `tick` drives; `personal` nodes only have their state synced.
 
 **External nodes** wait on an outside condition instead of an executor or a human reply. During `tick`, tasksmith probes nodes that are `flow: dag`, `state: READY`, and `owner: EXTERNAL` once their scheduled time has passed. The keys that configure them are listed in [Control metadata](#control-metadata).
 
-- **Built-in probes** (`external.BUILTIN_PROBES`): `time` marks the node `DONE` when due and uses its text parameter as the announcement body. `file_exists` completes when its path parameter exists (`~` is expanded).
-- **Host probes**: `Settings(probes={"name": probe})` where `probe(task: dict, params: dict[str, str]) -> ProbeResult`. `ProbeResult.status` is a `ProbeStatus` (strings `done`, `continue`, `speak` are accepted): `done` (complete), `continue` (poll again), or `speak` (announce `report`, then poll again); other values raise `ValueError` at construction. `ProbeResult.notify` (default `True`) controls whether tasksmith sends the report through the human channel. A built-in probe name in `Settings.probes` raises `InvalidSettingsError`, and `external.resolve_probe` always resolves built-in probes first.
+- **Built-in probes**: `time` marks the node `DONE` when due and uses its text parameter as the announcement body. `file_exists` completes when its path parameter exists (`~` is expanded).
+- **Host probes**: `Settings(probes={"name": probe})` where `probe(task: dict, params: dict[str, str]) -> ProbeResult`. `ProbeResult.status` is a `ProbeStatus` (strings `done`, `continue`, `speak` are accepted): `done` (complete), `continue` (poll again), or `speak` (announce `report`, then poll again); other values raise `ValueError` at construction. `ProbeResult.notify` (default `True`) controls whether tasksmith sends the report through the human channel. A built-in probe name in `Settings.probes` raises `InvalidSettingsError`, and built-in probe names are always resolved before host probes.
 - **Scheduling**: Outside the check window, the next check moves to the next window opening. During `Settings.quiet_hours`, probes are skipped unless the node opts in. Each `tick` runs at most `--max-external` nodes (default 3). Non-`done` outcomes and probe errors count as one check; when the count reaches the maximum, the node becomes `BLOCKED`. Invalid external settings or unknown probe names are sent to `REVIEW` by the design gate on `tick`.
 - **Notifications**: With a report target, `HumanChannel.follow_up`; otherwise `HumanChannel.announce(text)` (the bundled `FileChannel` appends to `.tasks/announcements.md`). The completion and exhaustion texts come from `language_en`.
 
@@ -277,31 +277,32 @@ Example client permissions (Claude Code, tool ids `mcp__tasksmith__<tool>`): `al
 
 ## Public API
 
-The modules and names in the table are the public API. Every other module, and every name not in the table (even when it is in a module's `__all__`), is internal. The task fields are listed by `python -m tasksmith fields`.
+The table below is the public API. Any module or name not listed is internal and may change or disappear between versions, even when it is in a module's `__all__`. The task fields are listed by `python -m tasksmith fields`.
 
 | Module | Names |
 |--------|-------|
 | `tasksmith` | `LocalTaskStore`, `TaskNotFoundError`, `TaskStore`, `TaskStoreError`, `TasksmithError`, `__version__` |
 | `tasksmith.asana` | `AsanaAPIError`, `AsanaClient`, `AsanaConfigError`, `AsanaError`, `AsanaRateLimitError`, `AsanaTaskStore` |
-| `tasksmith.body` | `FORMAT_MARKER`, `FORMAT_VERSION`, `build_controlled_notes`, `format_version`, `is_controlled_notes`, `new_controlled_notes`, `parse_meta_field`, `parse_sections`, `parse_start_on`, `remove_meta_field`, `replace_editable_sections`, `set_start_on`, `update_meta_field` |
+| `tasksmith.body` | `FORMAT_MARKER`, `FORMAT_VERSION`, `build_controlled_notes`, `format_version`, `is_controlled_notes`, `parse_meta_field`, `parse_sections`, `parse_start_on`, `set_start_on`, `update_meta_field` |
 | `tasksmith.cli` | `main` |
-| `tasksmith.events` | `EVENT_KINDS`, `EventKind`, `EventSink`, `NullSink`, `TasksmithEvent`, `first_line`, `safe_emit`, `utc_now_iso` |
+| `tasksmith.events` | `EventKind`, `EventSink`, `NullSink`, `TasksmithEvent`, `safe_emit`, `utc_now_iso` |
 | `tasksmith.execution` | `EngineFailed`, `EngineUnavailable`, `Executor`, `ExecutorKind`, `GhdagExecutor`, `GhdagThinker`, `QuotaSetupError`, `Thinker`, `executor`, `executor_kind`, `parse_executor`, `set_executor`, `set_thinker`, `thinker` |
-| `tasksmith.external` | `BUILTIN_PROBES`, `ExternalValueError`, `Probe`, `ProbeResult`, `ProbeStatus`, `new_external_body`, `parse_check_at`, `parse_check_params`, `resolve_probe` |
+| `tasksmith.external` | `ExternalValueError`, `Probe`, `ProbeResult`, `ProbeStatus`, `parse_check_at` |
+| `tasksmith.fields` | `FieldValueError` |
 | `tasksmith.file_channel` | `FileChannel` |
 | `tasksmith.gates` | `check_design_doc` |
 | `tasksmith.human` | `HumanChannel`, `RequestHumanResult`, `RecordHumanReplyResult`, `request_human`, `record_human_reply` |
-| `tasksmith.intake` | `IntakeInputError`, `IntakeResult`, `mark_seen`, `parse_due_on`, `register_items`, `result_payload`, `seen_ids`, `unseen`, `seen_lock` |
+| `tasksmith.intake` | `IntakeInputError`, `IntakeResult`, `mark_seen`, `register_items`, `seen_ids`, `unseen` |
 | `tasksmith.language` | `LanguagePack`, `SECTION_IDS`, `language`, `language_installed`, `set_language`, `validate_pack` |
 | `tasksmith.language_en` | `EN` |
-| `tasksmith.model` | `FLOW_DAG`, `FLOW_PERSONAL`, `FlowType`, `OwnerType`, `PipelineState`, `Violation` |
+| `tasksmith.model` | `FlowType`, `OwnerType`, `PipelineState`, `Violation` |
 | `tasksmith.reconcile` | `ReconcileCategory`, `ReconcileNode`, `ReconcileResult`, `reconcile` |
-| `tasksmith.runtime` | `NotConfiguredError`, `RemovedEnvError`, `RequestChannelNotConfiguredError`, `human_channel`, `human_channel_installed`, `reject_root_env`, `set_human_channel`, `set_task_store`, `task_store` |
-| `tasksmith.sections` | `ALLOWED_KEYS`, `ALLOWED_TOP_LEVEL_KEYS`, `SectionDef`, `SectionsConfig`, `classify_section`, `sections_config_from_mapping` |
-| `tasksmith.settings` | `InvalidSettingsError`, `Settings`, `local_today`, `local_tz`, `parse_hhmm`, `set_settings`, `settings`, `settings_installed` |
+| `tasksmith.runtime` | `NotConfiguredError`, `RemovedEnvError`, `RequestChannelNotConfiguredError`, `human_channel`, `human_channel_installed`, `set_human_channel`, `set_task_store`, `task_store` |
+| `tasksmith.sections` | `SectionDef`, `SectionsConfig`, `classify_section`, `sections_config_from_mapping` |
+| `tasksmith.settings` | `InvalidSettingsError`, `Settings`, `set_settings`, `settings`, `settings_installed` |
 | `tasksmith.tags` | `TagGroup`, `parse_tags`, `set_tags`, `summarize` |
 | `tasksmith.tick` | `AdoptResult`, `FinishNodeResult`, `FinishNodeStatus`, `RecoverResult`, `RecoverStatus`, `SectionAssignment`, `SectionOutcome`, `TickResult`, `TickStatus`, `adopt_completions`, `aggregate_metrics`, `assign_sections`, `finish_node`, `recover`, `tick` |
-| `tasksmith.transition` | `InvalidTaskStateError`, `InvalidValueError`, `RollupResult`, `finish_running_task`, `pipeline_status_comment`, `rollup_parent_of_task`, `transition_task` |
+| `tasksmith.transition` | `InvalidTaskStateError`, `InvalidValueError`, `pipeline_status_comment`, `transition_task` |
 
 ## Errors and exit codes
 
@@ -319,7 +320,7 @@ The modules and names in the table are the public API. Every other module, and e
 | `UNKNOWN_FIELD` | `update --set` names an unknown field or one not allowed on update (`details.fields`) | `1` |  |
 | `NOT_FOUND` | Task id does not exist (`details.gid`) | `1` | `tasksmith.TaskNotFoundError` |
 | `INVALID_STATE` | The command is not valid for the current task state, including a disallowed transition or a task without a state line or fixed-format body (`details.gid`) | `1` | `tasksmith.transition.InvalidTaskStateError` |
-| `INVALID_VALUE` | A field value has the wrong shape, such as a malformed due date, a broken `intake-seen.jsonl` line, a wrong `status` or `sort` for `list`, an `update` without changes, unusable `comment` text, a malformed subtask row, a negative `--max*` limit, a missing or unreadable result file, a missing LLM job completion marker, a tag name with a comma or line break, a body that is not in the fixed format, a time that is not `HH:MM`, a language pack with problems, an unknown schema name, or an executor/thinker route that is empty or has an unknown weight or permission | `1` | `tasksmith.intake.IntakeInputError`, `tasksmith.errors.InvalidValueError` (also importable from `tasksmith.transition`), `tasksmith.external.ExternalValueError`, `tasksmith.fields.FieldValueError` |
+| `INVALID_VALUE` | A field value has the wrong shape, such as a malformed due date, a broken `intake-seen.jsonl` line, a wrong `status` or `sort` for `list`, an `update` without changes, unusable `comment` text, a malformed subtask row, a negative `--max*` limit, a missing or unreadable result file, a missing LLM job completion marker, a tag name with a comma or line break, a body that is not in the fixed format, a time that is not `HH:MM`, a language pack with problems, an unknown schema name, or an executor/thinker route that is empty or has an unknown weight or permission | `1` | `tasksmith.intake.IntakeInputError`, `tasksmith.transition.InvalidValueError`, `tasksmith.external.ExternalValueError`, `tasksmith.fields.FieldValueError` |
 | `REMOVED_ENV` | `TASKSMITH_ROOT` is set; unset it and pass `--root DIR` | `2` | `tasksmith.runtime.RemovedEnvError` |
 | `NOT_CONFIGURED` | No task store, human channel, `Settings`, `Thinker` or `Executor` is installed, `Settings.request_channel_id` is not set, or an external check has no registered probe | `1` | `tasksmith.runtime.NotConfiguredError`, `tasksmith.runtime.RequestChannelNotConfiguredError` |
 | `STORE_ERROR` | A store failure that is not an Asana error | `1` | `tasksmith.TaskStoreError` |

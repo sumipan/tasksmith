@@ -19,25 +19,26 @@
 
 - `tasksmith` — LocalTaskStore, TaskNotFoundError, TaskStore, TaskStoreError, TasksmithError, __version__
 - `tasksmith.asana` — AsanaAPIError, AsanaClient, AsanaConfigError, AsanaError, AsanaRateLimitError, AsanaTaskStore
-- `tasksmith.body` — FORMAT_MARKER, FORMAT_VERSION, build_controlled_notes, format_version, is_controlled_notes, new_controlled_notes, parse_meta_field, parse_sections, parse_start_on, remove_meta_field, replace_editable_sections, set_start_on, update_meta_field
+- `tasksmith.body` — FORMAT_MARKER, FORMAT_VERSION, build_controlled_notes, format_version, is_controlled_notes, parse_meta_field, parse_sections, parse_start_on, set_start_on, update_meta_field
 - `tasksmith.cli` — main
-- `tasksmith.events` — EVENT_KINDS, EventKind, EventSink, NullSink, TasksmithEvent, first_line, safe_emit, utc_now_iso
+- `tasksmith.events` — EventKind, EventSink, NullSink, TasksmithEvent, safe_emit, utc_now_iso
 - `tasksmith.execution` — EngineFailed, EngineUnavailable, Executor, ExecutorKind, GhdagExecutor, GhdagThinker, QuotaSetupError, Thinker, executor, executor_kind, parse_executor, set_executor, set_thinker, thinker
-- `tasksmith.external` — BUILTIN_PROBES, Probe, ProbeResult, ProbeStatus, new_external_body, parse_check_at, parse_check_params, resolve_probe
+- `tasksmith.external` — ExternalValueError, Probe, ProbeResult, ProbeStatus, parse_check_at
+- `tasksmith.fields` — FieldValueError
 - `tasksmith.file_channel` — FileChannel
 - `tasksmith.gates` — check_design_doc
 - `tasksmith.human` — HumanChannel, RequestHumanResult, RecordHumanReplyResult, request_human, record_human_reply
-- `tasksmith.intake` — IntakeInputError, IntakeResult, mark_seen, parse_due_on, register_items, result_payload, seen_ids, unseen, seen_lock
+- `tasksmith.intake` — IntakeInputError, IntakeResult, mark_seen, register_items, seen_ids, unseen
 - `tasksmith.language` — LanguagePack, SECTION_IDS, language, language_installed, set_language, validate_pack
 - `tasksmith.language_en` — EN
-- `tasksmith.model` — FLOW_DAG, FLOW_PERSONAL, FlowType, OwnerType, PipelineState, Violation
+- `tasksmith.model` — FlowType, OwnerType, PipelineState, Violation
 - `tasksmith.reconcile` — ReconcileCategory, ReconcileNode, ReconcileResult, reconcile
-- `tasksmith.runtime` — NotConfiguredError, RemovedEnvError, RequestChannelNotConfiguredError, human_channel, human_channel_installed, reject_root_env, set_human_channel, set_task_store, task_store
-- `tasksmith.sections` — ALLOWED_KEYS, ALLOWED_TOP_LEVEL_KEYS, SectionDef, SectionsConfig, classify_section, sections_config_from_mapping
-- `tasksmith.settings` — InvalidSettingsError, Settings, local_today, local_tz, parse_hhmm, set_settings, settings, settings_installed
+- `tasksmith.runtime` — NotConfiguredError, RemovedEnvError, RequestChannelNotConfiguredError, human_channel, human_channel_installed, set_human_channel, set_task_store, task_store
+- `tasksmith.sections` — SectionDef, SectionsConfig, classify_section, sections_config_from_mapping
+- `tasksmith.settings` — InvalidSettingsError, Settings, set_settings, settings, settings_installed
 - `tasksmith.tags` — TagGroup, parse_tags, set_tags, summarize
 - `tasksmith.tick` — AdoptResult, FinishNodeResult, FinishNodeStatus, RecoverResult, RecoverStatus, SectionAssignment, SectionOutcome, TickResult, TickStatus, adopt_completions, aggregate_metrics, assign_sections, finish_node, recover, tick
-- `tasksmith.transition` — InvalidTaskStateError, InvalidValueError, RollupResult, finish_running_task, pipeline_status_comment, rollup_parent_of_task, transition_task
+- `tasksmith.transition` — InvalidTaskStateError, InvalidValueError, pipeline_status_comment, transition_task
 
 ## Quick start
 
