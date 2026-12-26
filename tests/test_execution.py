@@ -66,7 +66,12 @@ def test_permission_property_and_proxy(tmp_path):
     ex = GhdagExecutor(queue_dir=q, state_dir=tmp_path / "s", route=[("claude", "m")], finish_template="echo x")
     assert ex.permission == "readonly_observe"
     proxy = _DefaultSkillExecutorProxy()
-    set_executor(ex)
-    assert proxy.permission == "readonly_observe"
-    set_executor(object())
-    assert proxy.permission is None
+    try:
+        set_executor(ex)
+        assert proxy.permission == "readonly_observe"
+        set_executor(object())
+        assert proxy.permission is None
+        set_executor(None)
+        assert proxy.permission is None
+    finally:
+        set_executor(None)
