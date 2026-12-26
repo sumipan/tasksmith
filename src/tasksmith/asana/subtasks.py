@@ -47,14 +47,17 @@ def plan_order(rows: Sequence[dict[str, Any]]) -> tuple[str, ...]:
     return tuple(t[0] for t in sorted_rows)
 
 
+_GID_HINT = "each gid must appear once; current and target must hold the same gids"
+
+
 def plan_moves(current: Sequence[str], target: Sequence[str]) -> tuple[SubtaskMove, ...]:
     """Minimal moves from current to target order."""
     if len(current) != len(target):
-        raise InvalidValueError("current and target length mismatch", hint="each gid must appear once; current and target must hold the same gids")
+        raise InvalidValueError("current and target length mismatch", hint=_GID_HINT)
     if set(current) != set(target):
-        raise InvalidValueError("current and target gid sets differ", hint="each gid must appear once; current and target must hold the same gids")
+        raise InvalidValueError("current and target gid sets differ", hint=_GID_HINT)
     if len(current) != len(set(current)):
-        raise InvalidValueError("duplicate gid in current", hint="each gid must appear once; current and target must hold the same gids")
+        raise InvalidValueError("duplicate gid in current", hint=_GID_HINT)
 
     # Keep one longest common subsequence in place. Every other item must move at
     # least once, so emitting exactly one move per non-LCS item is minimal.

@@ -8,9 +8,9 @@ import pytest
 
 import tasksmith
 from tasksmith import LocalTaskStore, cli, mcp, runtime
+from tasksmith.body import new_controlled_notes, update_meta_field
 from tasksmith.external import ExternalValueError
 from tasksmith.fields import FieldValueError
-from tasksmith.body import new_controlled_notes, update_meta_field
 from tasksmith.settings import Settings, set_settings
 
 _SRC = Path(tasksmith.__file__).parent

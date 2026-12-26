@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from tasksmith.errors import InvalidValueError
 from tasksmith.body import (
     is_controlled_notes,
     parse_meta_field,
@@ -14,6 +13,7 @@ from tasksmith.body import (
     remove_meta_field,
     update_meta_field,
 )
+from tasksmith.errors import InvalidValueError
 
 __all__ = [
     "TagGroup",
