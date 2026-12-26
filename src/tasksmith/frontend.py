@@ -187,8 +187,6 @@ def filter_tag_groups(
     def _parse_instant(raw: str) -> datetime:
 
         text = raw.strip()
-        if text.endswith("Z"):
-            text = f"{text[:-1]}+00:00"
         dt = datetime.fromisoformat(text)
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=timezone.utc)

@@ -1992,8 +1992,6 @@ def _parse_metrics_timestamp(value: Any) -> datetime | None:
         return None
     text = value.strip()
     try:
-        if text.endswith("Z"):
-            return datetime.fromisoformat(text[:-1] + "+00:00")
         return datetime.fromisoformat(text)
     except ValueError:
         return None
