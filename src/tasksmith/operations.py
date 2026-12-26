@@ -9,6 +9,10 @@ from tasksmith.errors import TasksmithError
 __all__ = ["OPERATIONS"]
 
 _OPERATOR_REASON = "operator command; run by the scheduler, not by agents"
+_SCHEMA_REASON = (
+    "MCP callers get the item schema from tools/list; "
+    "the sections file is operator configuration"
+)
 
 
 @dataclass(frozen=True)
@@ -45,6 +49,22 @@ OPERATIONS: tuple[Operation, ...] = (
         kind="read",
         cli=("fields",),
         mcp="tasksmith_fields",
+    ),
+    Operation(
+        name="schema-list",
+        summary="List bundled JSON Schemas for hand-written input files (read-only).",
+        kind="read",
+        cli=("schema", "list"),
+        mcp=None,
+        not_on_mcp=_SCHEMA_REASON,
+    ),
+    Operation(
+        name="schema-show",
+        summary="Print one bundled JSON Schema (read-only).",
+        kind="read",
+        cli=("schema", "show"),
+        mcp=None,
+        not_on_mcp=_SCHEMA_REASON,
     ),
     Operation(
         name="list",

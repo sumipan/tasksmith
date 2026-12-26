@@ -10,8 +10,7 @@ from ghdag import GhdagError
 from ghdag.mcp import McpServer
 
 from tasksmith import __version__, ops
-from tasksmith.errors import TasksmithError
-from tasksmith.fields import FIELDS, Field
+from tasksmith.fields import FIELDS
 from tasksmith.frontend import (
     CliError,
     error_from_exception,
@@ -23,6 +22,7 @@ from tasksmith.intake import parse_due_on as parse_due_on_value
 from tasksmith.intake import register_items, result_payload
 from tasksmith.operations import OPERATIONS
 from tasksmith.runtime import task_store
+from tasksmith.schemas import field_schema, intake_item_schema
 from tasksmith.tags import summarize
 
 _INSTRUCTIONS = """\
@@ -57,46 +57,9 @@ _MCP_TOOL_NAMES = frozenset(op.mcp for op in OPERATIONS if op.mcp)
 _SCHEMA_HINT = "see the tool's inputSchema in tools/list"
 
 
-def _field_schema(field: Field) -> dict[str, Any]:
-    kind = field.kind
-    if kind in ("string", "gid", "text"):
-        schema: dict[str, Any] = {"type": "string"}
-    elif kind == "date":
-        schema = {"type": "string", "pattern": r"^\d{4}-\d{2}-\d{2}$"}
-    elif kind == "choice":
-        schema = {"type": "string", "enum": list(field.choices)}
-    elif kind in ("gid_list", "tag_list", "text_list"):
-        schema = {"type": "array", "items": {"type": "string"}}
-    else:
-        raise TasksmithError(
-            f"unsupported field kind: {kind!r}",
-            hint="this is a bug in tasksmith; please report it",
-        )
-    if field.description:
-        schema["description"] = field.description
-    return schema
-
-
-def _create_item_schema() -> dict[str, Any]:
-    props: dict[str, Any] = {}
-    for field in FIELDS:
-        if field.on_create and field.name != "name":
-            props[field.name] = _field_schema(field)
-    props["text"] = {"type": "string", "description": "Task title."}
-    props["source_id"] = {"type": "string", "description": "Optional intake source id."}
-    props["register"] = {"type": "boolean", "description": "When false, skip registration."}
-    props["reason"] = {"type": "string", "description": "Skip or failure reason."}
-    return {
-        "type": "object",
-        "properties": props,
-        "required": ["text"],
-        "additionalProperties": False,
-    }
-
-
 def _update_changes_schema() -> dict[str, Any]:
     props = {
-        field.name: _field_schema(field)
+        field.name: field_schema(field)
         for field in FIELDS
         if field.on_update
     }
@@ -184,7 +147,7 @@ def _input_schemas() -> dict[str, dict[str, Any]]:
         "properties": {
             "items": {
                 "type": "array",
-                "items": _create_item_schema(),
+                "items": intake_item_schema(include_name=False),
                 "description": "Intake items to register.",
             },
             "project": {"type": "string", "description": "Project GID."},

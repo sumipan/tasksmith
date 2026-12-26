@@ -185,11 +185,13 @@ python -m tasksmith [--root DIR] [--queue-dir DIR] [--route ENGINE[:MODEL]]... [
 | `--route` | Engine[:model] route (repeatable). Required for `tick` and `record-human-reply` with `--root` and no host-injected executor/thinker |
 | `--timezone` | IANA timezone for `Settings.timezone` with `--root` (default `UTC`) |
 
-`--timezone` and `--sections-file` require `--root`; `fields` does not. Every command except `mcp` accepts `--json`. `--dry-run` is accepted by the commands that write the store. `--project PROJECT_GID` is accepted by `list`, `tags`, `intake`, `add`, `external add`, `reconcile`, `tick`, `section`, `adopt`, `recover`, `request-human` and `record-human-reply`.
+`--timezone` and `--sections-file` require `--root`; `fields`, `schema list` and `schema show` do not. Every command except `mcp` accepts `--json`. `--dry-run` is accepted by the commands that write the store. `--project PROJECT_GID` is accepted by `list`, `tags`, `intake`, `add`, `external add`, `reconcile`, `tick`, `section`, `adopt`, `recover`, `request-human` and `record-human-reply`.
 
 | Command | Arguments (required flags) | What it does | Writes |
 |---------|----------------------------|--------------|--------|
 | `fields` | | List task field definitions | no |
+| `schema list` | | List bundled JSON Schema names | no |
+| `schema show` | `NAME` (`intake-items` or `sections`) | Print one bundled JSON Schema (draft 2020-12) for a hand-written input file | no |
 | `list` | | List tasks with filters | no |
 | `show` | `task_gid`; `--history N` (default `5`) | Show one task and its latest stories | no |
 | `tags` | `--finished-since`, `--finished-until` (ISO instants; `--finished-until` is exclusive) | Summarize tasks by tag | no |
@@ -216,7 +218,7 @@ python -m tasksmith [--root DIR] [--queue-dir DIR] [--route ENGINE[:MODEL]]... [
 |------|---------|---------|
 | `tick --max` | `1` when unset | Max concurrent AI runs (`>=0`) |
 | `tick --max-human` / `--max-review` / `--max-rollup` | `3` / `1` / `5` | Max human requests, review transitions, rollup actions |
-| `tick --max-adopt` / `--max-section` / `--max-external` | `10` / `5` / `3` | Max adoptions, section assignments, external probes. `--sections-file` takes section rules JSON |
+| `tick --max-adopt` / `--max-section` / `--max-external` | `10` / `5` / `3` | Max adoptions, section assignments, external probes. `--sections-file` takes section rules JSON (schema: `tasksmith schema show sections`) |
 | `list --status` / `--sort` | `open` / `due` | `open`, `done` or `all`; `due` or `id` |
 | `list --owner` / `--tag` / `--due-before` | none | Filter by owner, tag, due date before `YYYY-MM-DD` |
 | `list --executor` / `--overdue` | none / off | Exact-match executor such as `skill:demo`; only open tasks due before today in the configured timezone |
@@ -227,7 +229,7 @@ python -m tasksmith [--root DIR] [--queue-dir DIR] [--route ENGINE[:MODEL]]... [
 
 ### Intake items
 
-`--items` is a JSON file holding an array of objects.
+`--items` is a JSON file holding an array of objects. Print its JSON Schema with `tasksmith schema show intake-items`.
 
 | Key | Role |
 |-----|------|
@@ -316,7 +318,7 @@ The modules and names in the table are the public API. Every other module, and e
 | `UNKNOWN_FIELD` | `update --set` names an unknown field or one not allowed on update (`details.fields`) | `1` |  |
 | `NOT_FOUND` | Task id does not exist (`details.gid`) | `1` | `tasksmith.TaskNotFoundError` |
 | `INVALID_STATE` | The command is not valid for the current task state, including a disallowed transition or a task without a state line or fixed-format body (`details.gid`) | `1` | `tasksmith.transition.InvalidTaskStateError` |
-| `INVALID_VALUE` | A field value has the wrong shape, such as a malformed due date, a broken `intake-seen.jsonl` line, a wrong `status` or `sort` for `list`, an `update` without changes, unusable `comment` text, a malformed subtask row, a negative `--max*` limit, a missing or unreadable result file, a missing LLM job completion marker, a tag name with a comma or line break, a body that is not in the fixed format, a time that is not `HH:MM`, a language pack with problems, or an executor/thinker route that is empty or has an unknown weight or permission | `1` | `tasksmith.intake.IntakeInputError`, `tasksmith.errors.InvalidValueError` (also importable from `tasksmith.transition`), `tasksmith.external.ExternalValueError`, `tasksmith.fields.FieldValueError` |
+| `INVALID_VALUE` | A field value has the wrong shape, such as a malformed due date, a broken `intake-seen.jsonl` line, a wrong `status` or `sort` for `list`, an `update` without changes, unusable `comment` text, a malformed subtask row, a negative `--max*` limit, a missing or unreadable result file, a missing LLM job completion marker, a tag name with a comma or line break, a body that is not in the fixed format, a time that is not `HH:MM`, a language pack with problems, an unknown schema name, or an executor/thinker route that is empty or has an unknown weight or permission | `1` | `tasksmith.intake.IntakeInputError`, `tasksmith.errors.InvalidValueError` (also importable from `tasksmith.transition`), `tasksmith.external.ExternalValueError`, `tasksmith.fields.FieldValueError` |
 | `REMOVED_ENV` | `TASKSMITH_ROOT` is set; unset it and pass `--root DIR` | `2` | `tasksmith.runtime.RemovedEnvError` |
 | `NOT_CONFIGURED` | No task store, human channel, `Settings`, `Thinker` or `Executor` is installed, `Settings.request_channel_id` is not set, or an external check has no registered probe | `1` | `tasksmith.runtime.NotConfiguredError`, `tasksmith.runtime.RequestChannelNotConfiguredError` |
 | `STORE_ERROR` | A store failure that is not an Asana error | `1` | `tasksmith.TaskStoreError` |
@@ -404,7 +406,7 @@ Modules under `src/tasksmith/`, grouped by area; each appears in one row.
 | Area | Modules | Role |
 |------|---------|------|
 | Entry points | `__init__`, `__main__` | Package exports and `python -m tasksmith` |
-| Frontends | `cli`, `mcp`, `frontend`, `operations`, `ops` | CLI and MCP server over one command registry, shared error mapping, task operations on the field table |
+| Frontends | `cli`, `mcp`, `frontend`, `operations`, `ops`, `schemas` | CLI and MCP server over one command registry, shared error mapping, task operations on the field table |
 | Pipeline | `tick`, `transition`, `reconcile`, `gates`, `sections` | Advance nodes, state transitions and rollup, read-only classification, design gates, section assignment |
 | Human and external nodes | `human`, `file_channel`, `pending`, `external` | Human requests and replies, file-backed channel, pending ref map, EXTERNAL probes |
 | Intake | `intake` | Register tasks from line items with shared tags |

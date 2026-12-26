@@ -62,4 +62,4 @@
 
 Invoke as `python -m tasksmith`; there is no console script. Details in [README — CLI](README.md#cli).
 
-- Commands: `fields`, `list`, `show`, `tags`, `intake`, `add`, `intake-seen`, `external add`, `update`, `done`, `cancel`, `reopen`, `approve`, `comment`, `reconcile`, `tick`, `section`, `adopt`, `finish-node`, `recover`, `request-human`, `record-human-reply`, `metrics`, `mcp`
+- Commands: `fields`, `schema list`, `schema show`, `list`, `show`, `tags`, `intake`, `add`, `intake-seen`, `external add`, `update`, `done`, `cancel`, `reopen`, `approve`, `comment`, `reconcile`, `tick`, `section`, `adopt`, `finish-node`, `recover`, `request-human`, `record-human-reply`, `metrics`, `mcp`

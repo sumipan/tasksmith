@@ -36,6 +36,7 @@ from tasksmith.local import LocalTaskStore
 from tasksmith.operations import OPERATIONS
 from tasksmith.reconcile import ReconcileResult, reconcile
 from tasksmith.runtime import reject_root_env, set_human_channel, set_task_store, task_store
+from tasksmith.schemas import SCHEMA_NAMES, get_schema
 from tasksmith.sections import (
     ALLOWED_KEYS,
     ALLOWED_TOP_LEVEL_KEYS,
@@ -115,6 +116,18 @@ def _cmd_fields(args: argparse.Namespace) -> int:
                 f"{row['name']}  {row['kind']}{choices_part}  "
                 f"create={create_yes} update={update_yes}  {row['description']}"
             )
+    return 0
+
+
+def _cmd_schema(args: argparse.Namespace, command: str) -> int:
+    if command == "schema-list":
+        if args.json:
+            print(json.dumps(list(SCHEMA_NAMES), ensure_ascii=False))
+        else:
+            for name in SCHEMA_NAMES:
+                print(name)
+        return 0
+    print(json.dumps(get_schema(args.schema_name), ensure_ascii=False, indent=2))
     return 0
 
 
@@ -396,6 +409,15 @@ def _cli_args_fields(p: argparse.ArgumentParser) -> None:
     p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
 
 
+def _cli_args_schema_list(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
+
+
+def _cli_args_schema_show(p: argparse.ArgumentParser) -> None:
+    p.add_argument("schema_name", metavar="NAME", help="Schema name (see 'schema list').")
+    p.add_argument("--json", action="store_true", help="Accepted; output is always JSON.")
+
+
 def _cli_args_reconcile(p: argparse.ArgumentParser) -> None:
     p.add_argument("--project", dest="project_gid", default=None, help="Project GID filter.")
     p.add_argument("--json", action="store_true", help="Emit JSON on stdout.")
@@ -616,8 +638,15 @@ def _cli_args_mcp(p: argparse.ArgumentParser) -> None:
     return
 
 
+_GROUP_HELP = {
+    "external": "External-owner tasks.",
+    "schema": "JSON Schemas for hand-written input files.",
+}
+
 _CLI_ARGUMENTS: dict[str, Callable[[argparse.ArgumentParser], None]] = {
     "fields": _cli_args_fields,
+    "schema-list": _cli_args_schema_list,
+    "schema-show": _cli_args_schema_show,
     "list": _cli_args_list,
     "show": _cli_args_show,
     "tags": _cli_args_tags,
@@ -670,19 +699,20 @@ def _build_parser() -> _ArgParser:
     )
 
     subs = parser.add_subparsers(dest="command", required=True)
-    ext_sub = None
+    group_subs: dict[str, argparse._SubParsersAction] = {}
     covered: set[str] = set()
 
     for op in OPERATIONS:
         if len(op.cli) == 2:
-            if ext_sub is None:
-                ext = subs.add_parser(
-                    "external",
+            group = op.cli[0]
+            if group not in group_subs:
+                grp = subs.add_parser(
+                    group,
                     allow_abbrev=False,
-                    help="External-owner tasks.",
+                    help=_GROUP_HELP[group],
                 )
-                ext_sub = ext.add_subparsers(dest="external_command", required=True)
-            p = ext_sub.add_parser(op.cli[1], allow_abbrev=False, help=op.summary)
+                group_subs[group] = grp.add_subparsers(dest=f"{group}_command", required=True)
+            p = group_subs[group].add_parser(op.cli[1], allow_abbrev=False, help=op.summary)
         else:
             p = subs.add_parser(op.cli[0], allow_abbrev=False, help=op.summary)
         try:
@@ -712,8 +742,9 @@ def main(argv: list[str] | None = None) -> int:
 
     json_out = getattr(args, "json", False)
     command = args.command
-    if command == "external":
-        command = "external-add"
+    if command in _GROUP_HELP:
+        sub_name = getattr(args, f"{command}_command")
+        command = next(op.name for op in OPERATIONS if op.cli == (command, sub_name))
 
     try:
         reject_root_env()
@@ -739,6 +770,8 @@ def main(argv: list[str] | None = None) -> int:
                         )
                     )
             return _cmd_fields(args)
+        if command in ("schema-list", "schema-show"):
+            return _cmd_schema(args, command)
         root = _resolve_root(args)
         sections_path = getattr(args, "sections_file", None)
         if root is None and (args.timezone is not None or sections_path is not None):

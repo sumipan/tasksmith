@@ -6,6 +6,7 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 
 ### Added
 
+- New commands `tasksmith schema list` and `tasksmith schema show NAME` print bundled JSON Schemas (draft 2020-12) for the sections file (`sections`) and the intake items file (`intake-items`). They work without `--root`. The `tasksmith_create` tool output is unchanged.
 - New public name `tasksmith.transition.InvalidValueError` (code `INVALID_VALUE`, subclass of `TasksmithError` and `ValueError`), raised by `tasksmith.ops` for a wrong `list` status or sort, an `update` without changes, a task without a body and unusable `comment` text, and by `validate_subtask_row`. Each case carries its own hint; the `comment` hint no longer depends on the command name in the CLI and MCP layer.
 - New public names `tasksmith.fields.FieldValueError` and `tasksmith.external.ExternalValueError` (code `INVALID_VALUE`, subclasses of `TasksmithError` and `ValueError`), raised for wrong field and external-task values.
 - New public name `tasksmith.intake.IntakeInputError` (code `INVALID_VALUE`, subclass of `TasksmithError` and `ValueError`), raised for a malformed due date, a broken `intake-seen.jsonl` line, and bad `mark_seen` / `register_items` arguments.
