@@ -6,14 +6,12 @@ import contextlib
 import json
 import re
 from collections.abc import Sequence
-from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Iterator
 
-from tasksmith._filelock import file_lock
-from tasksmith.body import build_controlled_notes
+from tasksmith._filelock import seen_lock
+from tasksmith.body import build_controlled_notes, task_state
 from tasksmith.errors import TasksmithError
 from tasksmith.events import utc_now_iso
 from tasksmith.fields import FIELDS, apply, validate
@@ -101,21 +99,6 @@ def _resolve_seen_path(path: Path | None) -> Path:
     if path is not None:
         return path
     return settings().state_dir / "intake-seen.jsonl"
-
-
-def _lock_path(seen_path: Path) -> Path:
-    return Path(f"{seen_path}.lock")
-
-
-@contextmanager
-def seen_lock(seen_path: Path) -> Iterator[None]:
-    lock = _lock_path(seen_path)
-    with file_lock(
-        lock,
-        timeout=30.0,
-        error=lambda p: TimeoutError(f"timed out waiting for intake lock at {p}"),
-    ):
-        yield
 
 
 def _parse_record_line(line: str, line_no: int, seen_path: Path) -> dict:
@@ -594,8 +577,6 @@ def register_items(
 
 def result_payload(result: IntakeResult, *, store: TaskStore, dry_run: bool) -> dict:
     """JSON-ready intake outcome with enriched created rows."""
-    from tasksmith.ops import task_state
-
     created_rows: list[dict] = []
     for entry in result.created:
         if dry_run:

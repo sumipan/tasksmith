@@ -7,7 +7,7 @@ import uuid
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime, timedelta
 
-from tasksmith.body import is_controlled_notes, parse_meta_field, parse_sections, parse_state
+from tasksmith.body import is_controlled_notes, parse_meta_field, parse_sections, task_state
 from tasksmith.errors import TasksmithError
 from tasksmith.external import external_violations, new_external_body, parse_check_at
 from tasksmith.fields import apply, read, validate
@@ -69,10 +69,6 @@ def _flatten_tasks(rows: list[dict]) -> list[dict]:
                 seen.add(sgid)
                 out.append(sub)
     return out
-
-
-def task_state(task: dict) -> str | None:
-    return parse_state(task.get("body"))
 
 
 def _days_overdue(due_on: str | None, today: date) -> int | None:

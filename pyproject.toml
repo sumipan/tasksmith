@@ -70,6 +70,13 @@ forbidden_modules = [
   "tasksmith.frontend",
 ]
 
+[[tool.importlinter.contracts]]
+name = "Pending map and intake do not import operation layers"
+type = "forbidden"
+source_modules = ["tasksmith.pending", "tasksmith.intake"]
+forbidden_modules = ["tasksmith.ops", "tasksmith.human", "tasksmith.tick"]
+ignored_imports = ["tasksmith.runtime -> tasksmith.human"]
+
 [tool.hatch.metadata]
 allow-direct-references = true
 

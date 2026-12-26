@@ -12,8 +12,8 @@ from typing import Any
 
 from ghdag.io import atomic_write_text
 
+from tasksmith._filelock import seen_lock
 from tasksmith.errors import TasksmithError
-from tasksmith.intake import seen_lock
 from tasksmith.settings import settings
 
 _PENDING_HINT = "fix or move the file; a missing file is treated as empty"

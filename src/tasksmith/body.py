@@ -20,6 +20,7 @@ __all__ = [
     "parse_sections",
     "parse_start_on",
     "parse_state",
+    "task_state",
     "remove_meta_field",
     "replace_editable_sections",
     "section_items",
@@ -303,6 +304,10 @@ def parse_state(body: str | None) -> str | None:
     if sections is None:
         return None
     return parse_meta_field(sections, "state")
+
+
+def task_state(task: dict) -> str | None:
+    return parse_state(task.get("body"))
 
 
 def set_start_on(body: str, start_on: str | None) -> str:

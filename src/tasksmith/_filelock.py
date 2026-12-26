@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TypeVar
 
-__all__ = ["file_lock"]
+__all__ = ["file_lock", "seen_lock"]
 
 _clock = time.monotonic
 _sleep = time.sleep
@@ -55,3 +55,18 @@ def file_lock(
         if fd >= 0:
             fcntl.flock(fd, fcntl.LOCK_UN)
             os.close(fd)
+
+
+def _lock_path(seen_path: Path) -> Path:
+    return Path(f"{seen_path}.lock")
+
+
+@contextmanager
+def seen_lock(seen_path: Path) -> Iterator[None]:
+    lock = _lock_path(seen_path)
+    with file_lock(
+        lock,
+        timeout=30.0,
+        error=lambda p: TimeoutError(f"timed out waiting for intake lock at {p}"),
+    ):
+        yield
