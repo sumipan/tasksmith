@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from collections.abc import Iterable
@@ -133,14 +134,33 @@ def _junit_path_from_argv(argv: list[str]) -> Path | None:
     return None
 
 
+def _pytest_launcher() -> Path:
+    """The pytest console script next to the running interpreter (no resolve)."""
+    name = "pytest.exe" if os.name == "nt" else "pytest"
+    return Path(sys.executable).parent / name
+
+
 def run_pytest(root: Path, args: list[str]) -> int:
-    cmd = [sys.executable, "-m", "pytest", *args]
+    launcher = _pytest_launcher()
+    if not launcher.is_file():
+        print(
+            f"affected tests: pytest console script not found next to {sys.executable}",
+            file=sys.stderr,
+        )
+        return 2
+    cmd = [str(launcher), *args]
     try:
         proc = subprocess.run(cmd, cwd=root, timeout=TIMEOUT_SEC)
         return proc.returncode
     except subprocess.TimeoutExpired:
         print("affected tests exceeded 300s", file=sys.stderr)
         return 124
+
+
+def collect_all(root: Path, argv: list[str]) -> int:
+    """Import every test file under testpaths; exit 5 (nothing collected) is ok."""
+    code = run_pytest(root, [*argv, "--collect-only"])
+    return 0 if code == 5 else code
 
 
 def main(argv: list[str]) -> int:
@@ -155,6 +175,12 @@ def main(argv: list[str]) -> int:
         return 2
 
     selected = select_tests(root, changed)
+
+    collect_code = collect_all(root, argv)
+    if collect_code != 0:
+        print("affected tests: full collection failed", file=sys.stderr)
+        return collect_code
+
     if not selected:
         junit = _junit_path_from_argv(argv)
         if junit is not None:

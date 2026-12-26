@@ -5,6 +5,14 @@ setup:
   path: [.venv/bin]
 lint:
   command: [sh, -c, "ruff check src/ && lint-imports && mypy"]
+# The stage starts pytest with the `pytest` console script next to the running
+# interpreter, the same launch as CI, so the repository root is not on sys.path.
+# Before the affected tests it runs --collect-only over the whole testpaths, so
+# an import error in any test file fails the stage.
+# Remaining differences from CI, kept so the stage stays fast: the stage runs
+# only the affected tests and in one environment. CI runs the whole suite on
+# each Python version in its matrix, and outside pull requests once more
+# against the lowest supported ghdag.
 test:
   command:
     [python3, .issuesmith/affected_tests.py, -q, --junitxml=.issuesmith/junit.xml, -o, junit_family=xunit1]
