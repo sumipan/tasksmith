@@ -79,7 +79,9 @@ def _example(ref_value: object) -> str:
         if cut != text:
             return repr(cut) + "..."
         return repr(text)
-    return ", ".join(repr(item) for item in list(ref_value)[:2])
+    if isinstance(ref_value, (list, tuple)):
+        return ", ".join(repr(item) for item in ref_value[:2])
+    return repr(ref_value)
 
 
 def _word_list_valid(value: object) -> bool:
