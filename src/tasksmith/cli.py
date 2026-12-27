@@ -601,14 +601,14 @@ def _cli_args_list(p: argparse.ArgumentParser) -> None:
         choices=("open", "done", "all"),
         help="Status filter.",
     )
-    p.add_argument("--owner", default=None, help="Owner filter.")
+    p.add_argument("--owner", default=None, help="Owner filter: AI, HUMAN or EXTERNAL.")
     p.add_argument(
         "--executor",
         default=None,
         help="Executor filter (exact match, e.g. skill:demo).",
     )
     p.add_argument("--tag", default=None, help="Tag filter.")
-    p.add_argument("--due-before", dest="due_before", default=None, help="Due before YYYY-MM-DD.")
+    p.add_argument("--due-before", dest="due_before", default=None, help="Only tasks due before this date (YYYY-MM-DD).")
     p.add_argument(
         "--overdue",
         action="store_true",

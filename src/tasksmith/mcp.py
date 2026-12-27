@@ -73,7 +73,10 @@ def _input_schemas() -> dict[str, dict[str, Any]]:
                 "enum": ["open", "done", "all"],
                 "description": "Status filter.",
             },
-            "owner": {"type": "string", "description": "Owner filter."},
+            "owner": {
+                "type": "string",
+                "description": "Owner filter: AI, HUMAN or EXTERNAL.",
+            },
             "executor": {
                 "type": "string",
                 "description": "Executor filter (exact match, e.g. skill:demo).",
@@ -81,7 +84,7 @@ def _input_schemas() -> dict[str, dict[str, Any]]:
             "tag": {"type": "string", "description": "Tag filter."},
             "due_before": {
                 "type": "string",
-                "description": "Due before YYYY-MM-DD.",
+                "description": "Only tasks due before this date, a calendar date in YYYY-MM-DD form.",
             },
             "overdue": {
                 "type": "boolean",

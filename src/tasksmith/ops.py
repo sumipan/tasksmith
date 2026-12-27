@@ -12,7 +12,8 @@ from tasksmith.errors import TasksmithError
 from tasksmith.external import external_violations, new_external_body, parse_check_at
 from tasksmith.fields import apply, read, validate
 from tasksmith.gates import check_design_doc, format_violations_comment
-from tasksmith.model import PipelineState
+from tasksmith.intake import IntakeInputError, parse_due_on
+from tasksmith.model import OwnerType, PipelineState
 from tasksmith.pending import clear_review_request
 from tasksmith.runtime import task_store
 from tasksmith.settings import local_today, local_tz
@@ -176,6 +177,21 @@ def list_tasks(
             f"invalid sort: {sort!r}",
             hint="sort must be one of: due, id",
         )
+    if due_before is not None:
+        try:
+            parse_due_on(due_before)
+        except IntakeInputError as exc:
+            raise InvalidValueError(
+                f"invalid due_before: {due_before!r} (expected YYYY-MM-DD)",
+                hint="pass due_before as a calendar date in YYYY-MM-DD form, such as 2026-01-31",
+            ) from exc
+    if owner is not None:
+        owners = [o.value for o in OwnerType]
+        if owner not in owners:
+            raise InvalidValueError(
+                f"invalid owner: {owner!r}",
+                hint=f"owner must be one of: {', '.join(owners)}",
+            )
     store = task_store()
     today = local_today()
     today_s = today.isoformat()

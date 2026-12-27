@@ -292,3 +292,38 @@ def test_nothing_installed_hints():
         with pytest.raises(NotConfiguredError) as info:
             fn()
         assert needle in info.value.hint
+
+
+@pytest.mark.parametrize("value", ["tomorrow", "12/31", "2026-02-30"])
+def test_list_due_before_hint_in_cli_and_mcp(tmp_path, capsys, value):
+    code, err = _cli_error(
+        capsys, ["--root", str(tmp_path), "list", "--due-before", value, "--json"]
+    )
+    assert code == 1
+    assert err["code"] == "INVALID_VALUE"
+    assert "due_before" in err["message"]
+    assert "2026-01-31" in err["hint"]
+
+    runtime.set_task_store(LocalTaskStore(tmp_path))
+    result = _mcp("tasksmith_list", {"due_before": value})
+    assert result["isError"] is True
+    mcp_err = result["structuredContent"]["error"]
+    assert (mcp_err["code"], mcp_err["hint"]) == (err["code"], err["hint"])
+
+
+def test_list_owner_hint_in_cli_and_mcp(tmp_path, capsys):
+    from tasksmith.model import OwnerType
+
+    code, err = _cli_error(
+        capsys, ["--root", str(tmp_path), "list", "--owner", "nobody", "--json"]
+    )
+    assert code == 1
+    assert err["code"] == "INVALID_VALUE"
+    for member in OwnerType:
+        assert member.value in err["hint"]
+
+    runtime.set_task_store(LocalTaskStore(tmp_path))
+    result = _mcp("tasksmith_list", {"owner": "nobody"})
+    assert result["isError"] is True
+    mcp_err = result["structuredContent"]["error"]
+    assert (mcp_err["code"], mcp_err["hint"]) == (err["code"], err["hint"])

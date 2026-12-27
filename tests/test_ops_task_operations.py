@@ -311,6 +311,13 @@ def test_list_tasks_filters_status_owner_tag(_runtime) -> None:
     assert gids(tag="t1") == {open_ai}
 
 
+def test_list_tasks_owner_external(_runtime) -> None:
+    ai = _task(_runtime, name="ai")
+    ext = ops.external_add(title="wait", check=_PROBE, in_minutes=5)["gid"]
+    assert [r["gid"] for r in ops.list_tasks(owner="EXTERNAL")] == [ext]
+    assert ai not in {r["gid"] for r in ops.list_tasks(owner="EXTERNAL")}
+
+
 def test_list_tasks_sorts_by_due_or_id(_runtime) -> None:
     late = _task(_runtime, name="late")
     early = _task(_runtime, name="early")
