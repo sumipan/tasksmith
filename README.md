@@ -79,6 +79,35 @@ AI nodes (ghdag `Executor`) and human nodes (`HumanChannel`) are described in [C
 
 **Tags** (`tasksmith.tags`): comma-separated names (`tasksmith.tags.parse_tags` / `set_tags`) that group tasks that came from the same meeting or request. Sections differ from tags: sections are a small set of host-defined lanes with one section per task; tags grow at registration time and a task may carry several. A tag group is **finished** when `tasksmith.tags.summarize` finds at least one completed task and zero incomplete ones among parentless tasks and their direct children sharing that tag; `finished_at` is the maximum `completed_at` among completed tasks in the group.
 
+### Replies to a human request
+
+`record_human_reply` (CLI `record-human-reply`) accepts a reply only for a `WAITING_HUMAN` or `REVIEW` task, and only when the ref belongs to that task. The `Thinker` returns one JSON object with a decision, and fixed checks (`collect_human_reply_violations`) run before anything is written.
+
+| Decision | Effect |
+|----------|--------|
+| `approve`, `done` | Records the decision in `Working draft`, empties `Open decisions`, moves to `DONE` |
+| `revise` | Adds the instruction to `Working draft`, moves to `READY` |
+| `reject` | Adds the note to `Working draft`, moves to `BLOCKED` |
+| `fill` | Writes the non-empty answers (executor, deliverables, acceptance criteria, chosen option) into the body; moves to `READY` when no design gate violation is left, otherwise keeps the state and lists the remaining violations in a comment |
+| `replan` | Sets a new `due_on` (required, later than today), restarts `_waiting_since`, resets `_reminded_count` to 0, increases `_replan_count`; the state does not change. `cascade` (a boolean) is required |
+| `defer` | The same as `replan` without `cascade` and `split` |
+| `unclear` | Moves to `REVIEW` |
+
+- With `cascade`, `replan` also shifts tasks that depend directly on this one by the same number of days. This needs a `due_on` on the task. It skips tasks that are `DONE` or `BLOCKED`, tasks without a `due_on`, and tasks already due on or after the new date. With `split`, it creates one `HUMAN` subtask in `REVIEW` per title, due on the new date.
+- When the checks reject the interpretation, the task moves to `REVIEW`. For this case, for `unclear` and for an incomplete `fill`, tasksmith asks back once per request.
+- The original message and the interpretation are kept in a task comment.
+- When the `Thinker` fails, the state does not change, an installed human channel gets a notice, and the exception is raised, so the same reply can be recorded again.
+
+### Reminders
+
+`tick` reminds a `WAITING_HUMAN` task when the time since `_waiting_since` reaches `remind_after_hours * (2^(n+1) - 1)` hours, where `n` is the number of reminders already sent (`_reminded_count`). With the default of 24 hours that is 1, 3 and 7 days. After `remind_max_count` reminders (default 3), the next one that falls due moves the task to `REVIEW` instead. A task without `_waiting_since` is not reminded, and a task without a pending ref moves to `BLOCKED` when its reminder falls due. `_remind: off` in the body turns reminders off for that task.
+
+### Changes made by a person in the store
+
+- **Completed in the store**: a task whose body says `READY`, `REVIEW`, `WAITING_HUMAN` or `BLOCKED` becomes `DONE` on the next `tick`. A task in another state, such as `RUNNING`, is reported as `drift` instead, because its job still writes the body.
+- **Reopened in the store**: a task whose body says `DONE` but that is not completed in the store goes to `REVIEW` when it is `flow: dag`, and to `READY` otherwise.
+- **Body edited**: `reconcile` reports a body edit by an account that is not in `ai_actor_names()` as `drift` and never reverts it. This check covers only tasks that fall in no other category, mostly `RUNNING` ones, and is skipped when `ai_actor_names()` is empty.
+
 ## Control metadata
 
 Keys in the **Control metadata** section that the core reads (from `src/tasksmith/`). This table is the only place that explains external node keys.
@@ -424,6 +453,38 @@ Modules under `src/tasksmith/`, grouped by area; each appears in one row.
 | Asana | `asana` | Asana-backed store and REST helpers |
 | Host wiring | `settings`, `runtime`, `language`, `language_en` | Injected settings, port installation, language packs |
 | Errors and events | `errors`, `events` | `TasksmithError` base class, action events |
+
+### State transitions
+
+| From | To |
+|------|----|
+| `READY` | `RUNNING`, `WAITING_HUMAN`, `REVIEW`, `DONE`, `BLOCKED`, `CANCELLED` |
+| `RUNNING` | `REVIEW`, `BLOCKED` |
+| `WAITING_HUMAN` | `READY`, `REVIEW`, `DONE`, `BLOCKED`, `CANCELLED` |
+| `REVIEW` | `READY`, `REVIEW`, `DONE`, `BLOCKED`, `CANCELLED` |
+| `BLOCKED` | `READY`, `DONE`, `BLOCKED`, `CANCELLED` |
+| `DONE` | `READY`, `REVIEW` |
+| `CANCELLED` | `READY` |
+
+`transition_task` refuses any other change with `INVALID_STATE`. Only the code that ends a run (`finish_running_task`) may also move `RUNNING` to `DONE` and `DONE` to `BLOCKED`. Every move to `READY` runs the design gate (`check_design_doc`); with violations the task goes to `REVIEW` and the violations are listed in a comment. `DONE` and `CANCELLED` also mark the task completed in the store and roll up its parent.
+
+### Order of one tick
+
+1. Classify the incomplete tasks (`reconcile`). The later steps use this result.
+2. Assign sections to tasks without one (`--max-section`).
+3. Adopt completions and reopenings made in the store (`--max-adopt`).
+4. Move `RUNNING` AI nodes whose job failed to `BLOCKED`.
+5. Remind waiting humans.
+6. Move `RUNNING` parents whose direct subtasks are all `DONE` and completed to `DONE`.
+7. Run the design gate on `READY` nodes, and hold nodes whose `not_before` (for AI nodes also `start_on`) has not been reached.
+8. Probe EXTERNAL nodes that are due (`--max-external`).
+9. Move `REVIEW` AI nodes to `READY` when nothing needs an answer and no review was requested.
+10. Send review requests (`--max-review`), then the daily digest.
+11. Send one human request, unless `--max-human` tasks are already waiting or `request_channel_id` is not set.
+12. Submit one AI node, unless `--max` nodes are already running.
+13. Roll parent due dates up from their subtasks (`--max-rollup`). A tick that picks an AI node in step 12 ends before this step.
+
+During `quiet_hours`, steps 10 and 11 are skipped, and step 8 probes only nodes with `check_in_quiet: yes`. Without an installed human channel (and without `--dry-run`), steps 5, 8, 10 and 11 are skipped. The reasons are in the `message` of the result.
 
 ## Troubleshooting
 
