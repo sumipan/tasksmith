@@ -302,6 +302,7 @@ class GhdagExecutor:
             "queue_dir": str(self._queue_dir),
             "permission": self._permission,
         }
+        self._queue_dir.mkdir(parents=True, exist_ok=True)
         records_json = self._queue.enqueue(
             steps,
             base_context,
@@ -429,6 +430,7 @@ class GhdagThinker:
                 permission="text_only",
             ),
         ]
+        self._queue_dir.mkdir(parents=True, exist_ok=True)
         records_json = self._queue.enqueue(
             steps,
             {},

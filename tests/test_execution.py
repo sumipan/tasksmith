@@ -75,3 +75,25 @@ def test_permission_property_and_proxy(tmp_path):
         assert proxy.permission is None
     finally:
         set_executor(None)
+
+
+def test_ghdag_executor_submit_creates_missing_queue_dir(tmp_path):
+    from tasksmith.execution import GhdagExecutor
+    q = tmp_path / "a" / "jobs"
+    ex = GhdagExecutor(queue_dir=q, state_dir=tmp_path / "s", route=[("claude", "m")], finish_template="echo x")
+    assert not q.exists()
+    assert ex.submit("t", "p", idempotency_key="k1", meta_digest="d")
+    assert q.is_dir() and ex._queue.find_records_by_idempotency_key("k1")
+    assert ex.submit("t", "p", idempotency_key="k2", meta_digest="d")
+    assert ex._queue.find_records_by_idempotency_key("k2")
+
+
+def test_ghdag_thinker_ask_creates_missing_queue_dir(tmp_path):
+    from tasksmith.execution import GhdagThinker
+    q = tmp_path / "a" / "jobs"
+    routes = {"light": [("claude", "m")], "heavy": [("claude", "m")]}
+    th = GhdagThinker(queue_dir=q, state_dir=tmp_path / "s", routes=routes)
+    assert not q.exists()
+    with pytest.raises(TimeoutError):
+        th.ask("p", weight="light", timeout=0)
+    assert q.is_dir() and list(q.glob("*-order-*.md"))

@@ -14,6 +14,10 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 - New public name `tasksmith.intake.IntakeInputError` (code `INVALID_VALUE`, subclass of `TasksmithError` and `ValueError`), raised for a malformed due date, a broken `intake-seen.jsonl` line, and bad `mark_seen` / `register_items` arguments.
 - New public name `tasksmith.runtime.RequestChannelNotConfiguredError` (code `NOT_CONFIGURED`, subclass of `NotConfiguredError` and `ValueError`), raised by `request_human` and `request_review` when `Settings.request_channel_id` is not set.
 
+### Fixed
+
+- `GhdagExecutor.submit` and `GhdagThinker.ask` create the queue directory (with parents) before they enqueue, so the first AI `tick` and `record-human-reply` no longer fail with `FileNotFoundError` when `<root>/jobs` (or `--queue-dir`) does not exist.
+
 ### Changed
 
 - The `YYYY-MM-DD` pattern now lives in `tasksmith._dates`, and the timestamp parsers rely on `datetime.fromisoformat` to read a trailing `Z` instead of replacing it with `+00:00`.
