@@ -131,7 +131,7 @@ Settings come from one of two sources, and the later `set_settings` call replace
 | `remind_max_count` | no | `3` | Max reminders per wait; `int` >= 0 |
 | `review_daily_cap` | no | `3` | Max review requests sent per day (`request_review_batch`; one tick sends at most the smaller of `--max-review` and the rest of the cap). The day changes at the end of `quiet_hours`, or at 08:00 in `timezone` when `quiet_hours` is not set. Does not affect the daily review digest; `int` >= 0 |
 | `quiet_hours` | no | `None` | `(start, end)` `HH:MM` pair in `timezone`; `None` or a tuple / list of exactly two `HH:MM` strings |
-| `digest_at` | no | `None` | Review digest schedule hint; `None` or one `HH:MM` string |
+| `digest_at` | no | `None` | Earliest local time for the daily review digest (REVIEW, overdue, inverted periods). The digest is posted once per day, on the first tick at or after this time in `timezone`; `None` means no waiting for a time, so the first tick of the day with something to report posts it. `None` or one `HH:MM` string |
 | `probes` | no | `{}` | Custom external probes |
 
 A value of the wrong shape (including a `bool` for the integer fields, `skill` in `executor_kinds` or a built-in name in `probes`) raises `tasksmith.settings.InvalidSettingsError` when `Settings` is constructed.
