@@ -109,6 +109,29 @@ def test_external_add_bad_at_hint_in_cli_and_mcp(tmp_path, capsys):
     assert (mcp_err["code"], mcp_err["hint"]) == (err["code"], err["hint"])
 
 
+def test_external_add_seconds_hint_in_cli_and_mcp(tmp_path, capsys):
+    code, err = _cli_error(
+        capsys,
+        [
+            "--root", str(tmp_path), "external", "add", "--title", "t",
+            "--check", "time", "--at", "2030-01-01T10:00:30", "--json",
+        ],
+    )
+    assert code == 2
+    assert err["code"] == "CLI_USAGE"
+    assert "--at" not in err["message"]
+    assert "2026-01-31T09:00" in err["hint"]
+
+    runtime.set_task_store(LocalTaskStore(tmp_path))
+    result = _mcp(
+        "tasksmith_external_add",
+        {"title": "t", "check": "time", "at": "2030-01-01T10:00:30"},
+    )
+    assert result["isError"] is True
+    mcp_err = result["structuredContent"]["error"]
+    assert (mcp_err["code"], mcp_err["hint"]) == (err["code"], err["hint"])
+
+
 def test_new_errors_are_value_errors_with_hint():
     for cls in (FieldValueError, ExternalValueError):
         err = cls("boom", hint="h")

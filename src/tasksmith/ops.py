@@ -41,6 +41,15 @@ __all__ = [
 ]
 
 _AT_HAS_SECONDS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:")
+_AT_EXAMPLE = "2026-01-31T09:00"
+_EXTERNAL_VIOLATION_HINTS = {
+    "design_doc.external_check_unknown": "set check to a registered probe name, for example time",
+    "design_doc.external_meta_invalid": (
+        "fix check_every (1 or more, for example 60), check_window "
+        "(HH:MM-HH:MM, for example 09:00-18:00) and params (key=value strings)"
+    ),
+}
+_EXTERNAL_VIOLATION_FALLBACK_HINT = "check, check_every, check_window and params"
 
 
 class ExternalInputError(TasksmithError, ValueError):
@@ -466,15 +475,30 @@ def external_add(
     dry_run: bool = False,
 ) -> dict:
     if at is not None and in_minutes is not None:
-        raise ExternalInputError("at and in_minutes are mutually exclusive")
+        raise ExternalInputError(
+            "at and in_minutes are mutually exclusive",
+            hint=f"pass only one of at (for example {_AT_EXAMPLE}) or in_minutes (for example 30)",
+        )
     if at is None and in_minutes is None:
-        raise ExternalInputError("at or in_minutes is required")
+        raise ExternalInputError(
+            "at or in_minutes is required",
+            hint=f"pass at (for example {_AT_EXAMPLE}) or in_minutes (for example 30)",
+        )
     if at is not None and _AT_HAS_SECONDS_RE.match(at.strip()):
-        raise ExternalInputError("--at must not include seconds")
+        raise ExternalInputError(
+            "at must not include seconds",
+            hint=f"write at as YYYY-MM-DDTHH:MM, for example {_AT_EXAMPLE}",
+        )
     if in_minutes is not None and in_minutes < 0:
-        raise ExternalInputError("--in must be non-negative")
+        raise ExternalInputError(
+            "in_minutes must be non-negative",
+            hint="pass in_minutes as 0 or more, for example 30",
+        )
     if check_max < 1:
-        raise ExternalInputError("check_max must be at least 1")
+        raise ExternalInputError(
+            "check_max must be at least 1",
+            hint="pass check_max as 1 or more, for example 5",
+        )
     tz = local_tz()
     if in_minutes is not None:
         check_at = datetime.now(tz) + timedelta(minutes=in_minutes)
@@ -496,7 +520,12 @@ def external_add(
     ext_secs = parse_sections(body)
     violations = external_violations(ext_secs) if ext_secs else []
     if violations:
-        raise ExternalInputError(violations[0].message)
+        raise ExternalInputError(
+            violations[0].message,
+            hint=_EXTERNAL_VIOLATION_HINTS.get(
+                violations[0].rule_id, _EXTERNAL_VIOLATION_FALLBACK_HINT
+            ),
+        )
     if dry_run:
         return {"dry_run": True, "title": title}
     field_values: dict[str, object] = {}

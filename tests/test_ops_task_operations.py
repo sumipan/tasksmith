@@ -257,6 +257,32 @@ def test_external_add_rejects_bad_input(_runtime, kwargs) -> None:
     assert _runtime.list_tasks() == []
 
 
+@pytest.mark.parametrize(
+    ("kwargs", "expected"),
+    [
+        ({"at": "2030-01-01T10:00", "in_minutes": 5}, ["at", "in_minutes", "2026-01-31T09:00"]),
+        ({}, ["at", "in_minutes", "2026-01-31T09:00"]),
+        ({"at": "2030-01-01T10:00:30"}, ["YYYY-MM-DDTHH:MM", "2026-01-31T09:00"]),
+        ({"in_minutes": -1}, ["in_minutes"]),
+        ({"in_minutes": 1, "check_max": 0}, ["check_max"]),
+        ({"in_minutes": 1, "check": "no-such-probe"}, ["registered probe", "time"]),
+        ({"in_minutes": 1, "check_every": 0}, ["check_every", "check_window", "params"]),
+    ],
+)
+def test_external_add_argument_errors_carry_hint(_runtime, kwargs, expected) -> None:
+    kwargs = {"check": _PROBE, **kwargs}
+    with pytest.raises(ops.ExternalInputError) as info:
+        ops.external_add(title="w", **kwargs)
+    exc = info.value
+    assert exc.code == "CLI_USAGE"
+    assert isinstance(exc.hint, str) and exc.hint
+    for part in expected:
+        assert part in exc.hint
+    assert "--at" not in str(exc)
+    assert "--in" not in str(exc)
+    assert _runtime.list_tasks() == []
+
+
 def test_external_add_dry_run_creates_nothing(_runtime) -> None:
     result = ops.external_add(title="w", check=_PROBE, in_minutes=1, dry_run=True)
     assert result["dry_run"] is True
