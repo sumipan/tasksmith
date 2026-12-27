@@ -106,7 +106,7 @@ Keys in the **Control metadata** section that the core reads (from `src/tasksmit
 | `_reminded_count` | Core | Human reminder count |
 | `_request_id` | Core | Human channel request ref |
 | `_andon_id` | Host / human channel | Andon ref; an error is raised if it is set without `_request_id` |
-| `_review_requested` | Core | Review digest timestamp |
+| `_review_requested` | Core | ISO timestamp when the review was requested (written by `request_review`) |
 | `_replan_count` | Core | Human replan generation |
 | `_section_unresolved` | Core | Section assignment failure marker |
 
@@ -129,7 +129,7 @@ Settings come from one of two sources, and the later `set_settings` call replace
 | `sections` | no | `None` | `SectionsConfig` for `assign_sections` |
 | `remind_after_hours` | no | `24` | First human reminder threshold; `int` >= 1 |
 | `remind_max_count` | no | `3` | Max reminders per wait; `int` >= 0 |
-| `review_daily_cap` | no | `3` | Cap review digest entries per day; `int` >= 0 |
+| `review_daily_cap` | no | `3` | Max review requests sent per day (`request_review_batch`; one tick sends at most the smaller of `--max-review` and the rest of the cap). The day changes at the end of `quiet_hours`, or at 08:00 in `timezone` when `quiet_hours` is not set. Does not affect the daily review digest; `int` >= 0 |
 | `quiet_hours` | no | `None` | `(start, end)` `HH:MM` pair in `timezone`; `None` or a tuple / list of exactly two `HH:MM` strings |
 | `digest_at` | no | `None` | Review digest schedule hint; `None` or one `HH:MM` string |
 | `probes` | no | `{}` | Custom external probes |
