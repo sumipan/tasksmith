@@ -6,6 +6,7 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 
 ### Added
 
+- Each `failed` entry of `intake`, `add` and `tasksmith_create` now carries `code` and `hint` next to `text` and `error`: field checks pass on their code and hint, an unknown item key lists close matches or the accepted keys, and the other item errors say how to fix the item. `text` and `error` are unchanged.
 - New skill `tasksmith-mcp` (`tasksmith/skills/tasksmith-mcp/SKILL.md`, shipped in the wheel and the sdist) with the full guidance for MCP clients: read before a change, what belongs in a task, how to create one, what not to do and how to proceed after an error. The README and `llms.txt` name it.
 - New global flag `--permission NAME` (a name from `ghdag.llm.PERMISSIONS`) sets the permission of the `llm` step. The RUNNING comment and the `enqueued` tick message show the permission name, and BLOCKED comments of a failed job or a result without status marker add a line with the name and how to allow writing. `finish_node` takes an optional `permission` keyword for that line.
 - New commands `tasksmith schema list` and `tasksmith schema show NAME` print bundled JSON Schemas (draft 2020-12) for the sections file (`sections`) and the intake items file (`intake-items`). They work without `--root`. The `tasksmith_create` tool output is unchanged.

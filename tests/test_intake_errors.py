@@ -137,3 +137,90 @@ def test_cli_intake_seen_broken_ledger(tmp_path, capsys):
     hint = next(line for line in err.splitlines() if line.strip().startswith("hint:"))
     assert str(ledger) in hint
     assert "line 1" in hint
+
+
+def _failed_for(tmp_path, item):
+    result = register_items(
+        [item],
+        project_id=None,
+        tags=["x"],
+        store=LocalTaskStore(tmp_path),
+        seen_path=tmp_path / "seen.jsonl",
+        dry_run=True,
+    )
+    assert len(result.failed) == 1
+    return result.failed[0]
+
+
+@pytest.mark.parametrize(
+    ("item", "error", "hint_part"),
+    [
+        ({"text": "a", "owner": "ME"}, "invalid owner: 'ME'", "HUMAN"),
+        ({"text": "a", "owner": "ME"}, "invalid owner: 'ME'", "AI"),
+        ({"text": "a", "executer": "shell"}, "unknown keys: executer", "executor"),
+        ({"text": "a", "zzzzzz": 1}, "unknown keys: zzzzzz", "accepted keys:"),
+        ({"text": "a", "not_before": "9am"}, "invalid not_before: '9am'", "YYYY-MM-DDTHH:MM"),
+        ("nope", "item must be a JSON object", "JSON object"),
+        ({"text": "x", "source_id": 99}, "invalid source_id", "source_id"),
+    ],
+)
+def test_failed_entry_has_code_and_hint(tmp_path, item, error, hint_part):
+    row = _failed_for(tmp_path, item)
+    assert set(row) == {"text", "error", "code", "hint"}
+    assert row["error"] == error
+    assert row["code"] == "INVALID_VALUE"
+    assert row["hint"]
+    assert hint_part in row["hint"]
+
+
+def test_unknown_key_without_match_lists_accepted_keys(tmp_path):
+    row = _failed_for(tmp_path, {"text": "a", "zzzzzz": 1})
+    assert row["hint"].startswith("accepted keys:")
+    assert "text" in row["hint"]
+
+
+def test_unknown_key_with_match_points_to_schema(tmp_path):
+    row = _failed_for(tmp_path, {"text": "a", "executer": "shell"})
+    assert row["hint"].startswith("did you mean: executer -> executor")
+    assert row["hint"].endswith("see 'tasksmith schema show intake-items'")
+
+
+def test_mcp_create_failed_has_code_and_hint():
+    request = {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+            "name": "tasksmith_create",
+            "arguments": {"items": [{"text": "a", "owner": "ME"}], "tags": ["x"], "dry_run": True},
+        },
+    }
+    out = io.StringIO()
+    mcp.serve(io.StringIO(json.dumps(request) + "\n"), out)
+    result = json.loads(out.getvalue().strip())["result"]
+    assert result["isError"] is True
+    row = result["structuredContent"]["failed"][0]
+    assert row["code"] == "INVALID_VALUE"
+    assert row["hint"]
+
+
+def test_cli_intake_failed_has_hint_on_stdout_only(tmp_path, capsys):
+    items = tmp_path / "items.json"
+    items.write_text(json.dumps([{"text": "a", "owner": "ME"}]))
+    code = cli.main(["--root", str(tmp_path), "intake", "--items", str(items), "--tag", "x", "--json", "--dry-run"])
+    assert code == 1
+    captured = capsys.readouterr()
+    row = json.loads(captured.out)["failed"][0]
+    assert row["code"] == "INVALID_VALUE"
+    assert row["hint"]
+    assert row["hint"] not in captured.err
+
+
+def test_cli_intake_failed_stderr_has_no_hint(tmp_path, capsys):
+    items = tmp_path / "items.json"
+    items.write_text(json.dumps([{"text": "a", "owner": "ME"}]))
+    code = cli.main(["--root", str(tmp_path), "intake", "--items", str(items), "--tag", "x", "--dry-run"])
+    assert code == 1
+    err = capsys.readouterr().err
+    assert "failed: a invalid owner: 'ME'" in err
+    assert "pass owner=" not in err

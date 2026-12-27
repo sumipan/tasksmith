@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import difflib
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -58,16 +59,67 @@ _KNOWN_ITEM_KEYS = _CREATE_FIELD_NAMES | frozenset(
 )
 
 
-def _validate_item(item: object) -> tuple[dict | None, str | None]:
+@dataclass(frozen=True)
+class _ItemFailure:
+    error: str
+    code: str
+    hint: str
+
+
+def _failure_from_exc(exc: Exception) -> _ItemFailure:
+    if isinstance(exc, TasksmithError):
+        return _ItemFailure(str(exc), exc.code, exc.hint or "")
+    return _ItemFailure(str(exc), "INVALID_VALUE", "")
+
+
+def _failed_row(text: str, failure: _ItemFailure) -> dict:
+    return {
+        "text": text,
+        "error": failure.error,
+        "code": failure.code,
+        "hint": failure.hint,
+    }
+
+
+def _unknown_keys_hint(unknown: list[str]) -> str:
+    known = sorted(_KNOWN_ITEM_KEYS)
+    parts = []
+    for key in unknown:
+        matches = difflib.get_close_matches(key, known, n=3, cutoff=0.6)
+        if matches:
+            parts.append(f"{key} -> {', '.join(matches)}")
+    if parts:
+        return (
+            f"did you mean: {'; '.join(parts)}; "
+            "see 'tasksmith schema show intake-items'"
+        )
+    return f"accepted keys: {', '.join(known)}"
+
+
+def _validate_item(item: object) -> tuple[dict | None, _ItemFailure | None]:
     if not isinstance(item, dict):
-        return None, "item must be a JSON object"
+        return None, _ItemFailure(
+            "item must be a JSON object",
+            "INVALID_VALUE",
+            "pass each item as a JSON object with a text key",
+        )
     unknown = sorted(k for k in item if k not in _KNOWN_ITEM_KEYS)
     if unknown:
-        return None, f"unknown keys: {', '.join(unknown)}"
+        return None, _ItemFailure(
+            f"unknown keys: {', '.join(unknown)}",
+            "INVALID_VALUE",
+            _unknown_keys_hint(unknown),
+        )
     if not isinstance(item.get("text"), str):
-        return None, "text must be a string"
+        return None, _ItemFailure(
+            "text must be a string", "INVALID_VALUE", "pass text as a string"
+        )
     if "register" in item and not isinstance(item.get("register"), bool):
-        return None, "register must be a boolean"
+        return None, _ItemFailure(
+            "register must be a boolean",
+            "INVALID_VALUE",
+            "pass register as true or false",
+        )
     return item, None
 
 
@@ -251,8 +303,8 @@ def _create_task_from_item(
     project_id: str | None,
     reference: str | None,
     dry_run: bool,
-) -> tuple[str | None, dict | None, str | None]:
-    """Return (task_gid, created_task_row, error_message)."""
+) -> tuple[str | None, dict | None, _ItemFailure | None]:
+    """Return (task_gid, created_task_row, failure)."""
     text = str(item.get("text", "")).strip()
     field_values = _item_field_values(item)
     if "name" not in field_values:
@@ -260,7 +312,7 @@ def _create_task_from_item(
     try:
         validated = validate(field_values, for_create=True, store=store)
     except ValueError as exc:
-        return None, None, str(exc)
+        return None, None, _failure_from_exc(exc)
 
     name = str(validated["name"])
     parent_gid = validated.get("parent")
@@ -318,7 +370,7 @@ def _create_task_from_item(
                 due_on=due_on if isinstance(due_on, str) else None,
             )
     except TaskStoreError as exc:
-        return None, None, str(exc)
+        return None, None, _failure_from_exc(exc)
 
     return task_gid, store.get_task(task_gid), None
 
@@ -373,7 +425,7 @@ def _process_plain_item(
         seen_texts.add(text)
         return
 
-    task_gid, row, err = _create_task_from_item(
+    task_gid, row, failure = _create_task_from_item(
         item,
         normalized_tags=normalized_tags,
         existing=existing,
@@ -382,8 +434,8 @@ def _process_plain_item(
         reference=reference,
         dry_run=dry_run,
     )
-    if err is not None:
-        failed.append({"text": text, "error": err})
+    if failure is not None:
+        failed.append(_failed_row(text, failure))
         return
     if dry_run:
         created.append(str(task_gid))
@@ -445,7 +497,7 @@ def _process_seen_item(
             seen_in_call.add(source_id)
             return
 
-        task_gid, row, err = _create_task_from_item(
+        task_gid, row, failure = _create_task_from_item(
             item,
             normalized_tags=normalized_tags,
             existing=existing,
@@ -454,8 +506,8 @@ def _process_seen_item(
             reference=reference,
             dry_run=dry_run,
         )
-        if err is not None:
-            failed.append({"text": text, "error": err})
+        if failure is not None:
+            failed.append(_failed_row(text, failure))
             return
         if dry_run:
             created.append(str(task_gid))
@@ -520,7 +572,7 @@ def register_items(
                 text_hint = str(item.get("text", ""))
             else:
                 text_hint = repr(item)[:80]
-            failed.append({"text": text_hint, "error": val_err})
+            failed.append(_failed_row(text_hint, val_err))
             continue
         assert validated is not None
         item = validated
@@ -528,7 +580,16 @@ def register_items(
         sid = _source_id_value(item) if use_seen else None
         if use_seen and sid is False:
             text = str(item.get("text", "")).strip() or str(item.get("text", ""))
-            failed.append({"text": text, "error": "invalid source_id"})
+            failed.append(
+                _failed_row(
+                    text,
+                    _ItemFailure(
+                        "invalid source_id",
+                        "INVALID_VALUE",
+                        "pass source_id as a non-empty string, or omit it",
+                    ),
+                )
+            )
             continue
 
         if use_seen and isinstance(sid, str):

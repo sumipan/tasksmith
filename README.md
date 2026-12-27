@@ -270,11 +270,11 @@ python -m tasksmith [--root DIR] [--queue-dir DIR] [--route ENGINE[:MODEL]]... [
 | `source_id` | Optional stable id for the intake-seen ledger |
 | `name`, `due_on`, `section`, `executor`, `depends_on`, `start_on`, `not_before`, `location`, `tags`, `objective`, `deliverables`, `procedure`, `acceptance`, `judgments`, `references`, `parent` | Same fields as `update --set` (list them with `fields`) |
 
-Created tasks use `state: REVIEW`; `HUMAN` gets `flow: personal`, `AI` gets `flow: dag`. Duplicate suppression: among parentless tasks in the same project (including completed ones), no task is created when one with the same `text` already carries one of the given tags; a repeated `text` within one call is skipped too (reason `already registered`). `intake` exits `0` when `failed` is empty, `1` otherwise, and `2` when `--items` or `--tag` is missing or the items file is invalid. Each failed item is printed on stderr as `failed: <text> <reason>`.
+Created tasks use `state: REVIEW`; `HUMAN` gets `flow: personal`, `AI` gets `flow: dag`. Duplicate suppression: among parentless tasks in the same project (including completed ones), no task is created when one with the same `text` already carries one of the given tags; a repeated `text` within one call is skipped too (reason `already registered`). `intake` exits `0` when `failed` is empty, `1` otherwise, and `2` when `--items` or `--tag` is missing or the items file is invalid. Each entry of `failed` is `{"text", "error", "code", "hint"}`: `code` is an error code from the error-code table and `hint` says how to fix the item (close matches for an unknown key, or the accepted keys). Each failed item is printed on stderr as `failed: <text> <reason>`, without the hint.
 
 ### JSON output
 
-With `--json`, `reconcile`, `show` and `list` identify tasks by `gid`; `tick` and `recover` use `task_gid`. `intake` and `add` print `{"created", "skipped", "failed"}`, `external add` prints `{"gid": ...}`, and `intake-seen` prints `{"count": n}` or, with `--unseen`, a list. Failures print the error object described in [Errors and exit codes](#errors-and-exit-codes).
+With `--json`, `reconcile`, `show` and `list` identify tasks by `gid`; `tick` and `recover` use `task_gid`. `intake` and `add` print `{"created", "skipped", "failed"}` (each `failed` entry is `{"text", "error", "code", "hint"}`), `external add` prints `{"gid": ...}`, and `intake-seen` prints `{"count": n}` or, with `--unseen`, a list. Failures print the error object described in [Errors and exit codes](#errors-and-exit-codes).
 
 ## MCP server
 
