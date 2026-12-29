@@ -4,6 +4,8 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 
 ## Unreleased
 
+## [0.16.0] - 2026-12-29
+
 ### Added
 
 - Each `failed` entry of `intake`, `add` and `tasksmith_create` now carries `code` and `hint` next to `text` and `error`: field checks pass on their code and hint, an unknown item key lists close matches or the accepted keys, and the other item errors say how to fix the item. `text` and `error` are unchanged.
@@ -14,10 +16,27 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 - New public names `tasksmith.fields.FieldValueError` and `tasksmith.external.ExternalValueError` (code `INVALID_VALUE`, subclasses of `TasksmithError` and `ValueError`), raised for wrong field and external-task values.
 - New public name `tasksmith.intake.IntakeInputError` (code `INVALID_VALUE`, subclass of `TasksmithError` and `ValueError`), raised for a malformed due date, a broken `intake-seen.jsonl` line, and bad `mark_seen` / `register_items` arguments.
 - New public name `tasksmith.runtime.RequestChannelNotConfiguredError` (code `NOT_CONFIGURED`, subclass of `NotConfiguredError` and `ValueError`), raised by `request_human` and `request_review` when `Settings.request_channel_id` is not set.
+- fields: add field-specific hints to wrong field and external values
+- errors: raise InvalidValueError and InvalidTaskStateError from ops and transition with hints
+- errors: raise InvalidValueError and NotConfiguredError from tick and human with hints
+- errors: raise coded errors with hints from the remaining modules
+- schemas: add schema list and schema show commands for input file schemas
+- language: reject empty word lists and strings in validate_pack
+- execution: default to readonly_observe and show the permission in comments
+- mcp: ship the tasksmith-mcp skill and shorten server instructions
+- ops: add hints to external add argument errors
+- intake: add code and hint to failed entries
+- ops: reject invalid due_before and owner in list
 
 ### Fixed
 
 - `GhdagExecutor.submit` and `GhdagThinker.ask` create the queue directory (with parents) before they enqueue, so the first AI `tick` and `record-human-reply` no longer fail with `FileNotFoundError` when `<root>/jobs` (or `--queue-dir`) does not exist.
+- cli: reject removed TASKSMITH_ROOT in fields and detect private module attributes
+- store: report damaged comment, sections and pending entries with their own errors
+- cli: mark _cli_usage as NoReturn
+- language: narrow word list type in _example for mypy
+- issuesmith: launch pytest like CI and collect all tests before affected run
+- execution: create the queue directory before enqueueing
 
 ### Changed
 
@@ -67,6 +86,25 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 - The minimum ghdag version is now 0.168.0 (`ghdag>=0.168.0`); earlier versions send `structuredContent` for array tool results, which the MCP server tests reject.
 - README: `reconcile --json` converts the reconcile field `task_gid` to `gid` (`tasksmith.cli.result_to_dict`); `tick --json` and `recover --json` still use `task_gid` on the top-level object. Documentation only; no behavior change.
 - README: when a custom language pack lacks a renamed key but still has its old name, the `validate_pack` diagnostic line names both keys. Documentation only; no behavior change.
+- readme: reorder sections into configuration, CLI, API and extending
+- readme: rewrite intro, install and quick start as a runnable walkthrough
+- readme: dedupe concepts, control metadata and configuration, and document precedence
+- readme: merge external control metadata rows
+- readme: restore check_every and check_max row, drop duplicate check_window row
+- readme: rewrite CLI and MCP server sections from the code
+- readme: rewrite Public API intro and errors and exit codes sections
+- readme: add architecture, troubleshooting, versioning and license; rebuild llms.txt from the README
+- errors: neutral names, shared unformatted-body error, utc_now_iso takes a time
+- layers: move seen_lock to _filelock and task_state to body, add import contract
+- layers: move shared helpers down and add layers import contract
+- io: use ghdag atomic_write_text and file_lock
+- api: narrow the README Public API table to user-facing names
+- language: remove unused language-pack keys and event kinds
+- dates: let fromisoformat read a trailing Z in timestamp parsers
+- dates: share one DATE_RE and drop manual Z replacement
+- readme: describe review_daily_cap and _review_requested accurately
+- readme: describe digest_at as the earliest time for the daily digest
+- readme: describe replies, reminders, store changes, transitions and tick order
 
 ## 0.15.0 - 2026-12-25
 
