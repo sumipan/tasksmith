@@ -148,16 +148,23 @@ def test_unknown_engine_refused_and_hint_lists_engines(tmp_path):
         GhdagThinker(**kw, routes={"light": [("claude", "")], "heavy": [("nosuchengine", "")]})
 
 
-def test_registered_engine_and_empty_model_accepted(tmp_path, monkeypatch):
-    from ghdag.llm import ENGINE_SPECS
+def test_registered_engine_and_empty_model_accepted(tmp_path):
+    import dataclasses
+
+    from ghdag.llm import ENGINE_SPECS, engines as engines_mod, register_engine
     from tasksmith.execution import GhdagExecutor, GhdagThinker
 
     kw = _route_kwargs(tmp_path)
-    monkeypatch.setitem(ENGINE_SPECS, "fake-engine", ENGINE_SPECS["claude"])
-    ex = GhdagExecutor(**kw, route=[["fake-engine", ""], ("claude", "")], finish_template="x")
-    assert ex.route == (("fake-engine", ""), ("claude", ""))
-    th = GhdagThinker(**kw, routes={"light": [("fake-engine", "m")], "heavy": [("claude", "")]})
-    assert th.routes["light"] == (("fake-engine", "m"),)
+    register_engine(dataclasses.replace(ENGINE_SPECS["claude"], name="fake-engine"))
+    try:
+        ex = GhdagExecutor(**kw, route=[["fake-engine", ""], ("claude", "")], finish_template="x")
+        assert ex.route == (("fake-engine", ""), ("claude", ""))
+        th = GhdagThinker(**kw, routes={"light": [("fake-engine", "m")], "heavy": [("claude", "")]})
+        assert th.routes["light"] == (("fake-engine", "m"),)
+    finally:
+        ENGINE_SPECS.pop("fake-engine", None)
+        engines_mod.ENGINE_DEFAULTS.pop("fake-engine", None)
+        engines_mod._ENGINE_MODELS = None
 
 
 def test_cli_route_with_bare_engine_still_works(tmp_path):

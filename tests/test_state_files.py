@@ -178,4 +178,6 @@ def test_legacy_and_extra_task_keys_still_load(tmp_path) -> None:
         data[key] = text
         data["extra_key"] = {"x": 1}
         path.write_text(json.dumps(data), encoding="utf-8")
-        assert store.get_task(gid)["gid"] == gid
+        task = store.get_task(gid)
+        assert task["gid"] == gid
+        assert task["body"] == text
