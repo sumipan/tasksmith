@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
+from datetime import date
 from typing import Any
 
 from tasksmith._dates import DATE_RE
@@ -160,6 +161,15 @@ def _enum_value(x: Any) -> str:
     return str(getattr(x, "value", x))
 
 
+_EXECUTOR_REF_RE = re.compile(r"^([a-z][a-z0-9_-]*):(\S+)$")
+_CHECK_AT_RE = re.compile(
+    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})?$"
+)
+_DATE_HINT = "pass a calendar date in YYYY-MM-DD form, such as 2026-01-31"
+_CHECK_AT_HINT = (
+    "pass a local time in YYYY-MM-DDTHH:MM form, such as 2026-01-31T09:00, "
+    "optionally with Z or +HH:MM"
+)
 _CHECKED_KEYS = frozenset({"state", "owner", "flow", "executor", "start_on", "not_before"})
 
 
@@ -180,26 +190,20 @@ def _check_meta_value(key: str, value: object) -> None:
     if not text.strip():
         return
     if key == "executor":
-        from tasksmith.execution import parse_executor
-
-        if parse_executor(text) is None:
+        if not _EXECUTOR_REF_RE.fullmatch(text.strip()):
             raise InvalidValueError(
                 message, hint="use the form <kind>:<name>, such as skill:review"
             )
     elif key == "start_on":
-        from tasksmith.intake import IntakeInputError, parse_due_on
-
         try:
-            parse_due_on(text)
-        except IntakeInputError as exc:
-            raise InvalidValueError(message, hint=exc.hint) from exc
-    else:
-        from tasksmith.external import ExternalValueError, parse_check_at
+            valid = bool(DATE_RE.match(text)) and bool(date.fromisoformat(text))
+        except ValueError:
+            valid = False
+        if not valid:
+            raise InvalidValueError(message, hint=_DATE_HINT)
+    elif not _CHECK_AT_RE.match(text.strip()):
+        raise InvalidValueError(message, hint=_CHECK_AT_HINT)
 
-        try:
-            parse_check_at(text)
-        except ExternalValueError as exc:
-            raise InvalidValueError(message, hint=exc.hint) from exc
 
 
 def control_problem(sections: Mapping[str, str]) -> str | None:
