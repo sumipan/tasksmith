@@ -280,6 +280,8 @@ With `--json`, `reconcile`, `show` and `list` identify tasks by `gid`; `tick` an
 
 Start with `python -m tasksmith --root DIR mcp`; the global options from [CLI](#cli) apply. The server speaks newline-delimited JSON-RPC 2.0 on stdio with `protocolVersion` `2025-06-18`. Methods: `initialize`, `ping`, `tools/list`, `tools/call`; notifications get no response.
 
+Embedding applications call `tasksmith.mcp.serve(stdin, stdout, *, extra_instructions=None)`. With `extra_instructions`, the `initialize` instructions are the bundled text, a blank line, then the given text (stripped); a `None` or blank value leaves the bundled text unchanged.
+
 The full guidance for clients is the skill `tasksmith-mcp`, shipped in the package as `tasksmith/skills/tasksmith-mcp/SKILL.md` (in the sdist under `src/`). The `initialize` instructions keep only the safety rules and give the absolute path of that file. Print the path with:
 
 ```
@@ -330,9 +332,10 @@ The table below is the public API. Any module or name not listed is internal and
 | `tasksmith.intake` | `IntakeInputError`, `IntakeResult`, `mark_seen`, `register_items`, `seen_ids`, `unseen` |
 | `tasksmith.language` | `LanguagePack`, `SECTION_IDS`, `language`, `language_installed`, `set_language`, `validate_pack` |
 | `tasksmith.language_en` | `EN` |
+| `tasksmith.mcp` | `serve` |
 | `tasksmith.model` | `FlowType`, `OwnerType`, `PipelineState`, `Violation` |
 | `tasksmith.reconcile` | `ReconcileCategory`, `ReconcileNode`, `ReconcileResult`, `reconcile` |
-| `tasksmith.runtime` | `NotConfiguredError`, `RemovedEnvError`, `RequestChannelNotConfiguredError`, `human_channel`, `human_channel_installed`, `set_human_channel`, `set_task_store`, `task_store` |
+| `tasksmith.runtime` | `NotConfiguredError`, `RemovedEnvError`, `RequestChannelNotConfiguredError`, `event_sink`, `human_channel`, `human_channel_installed`, `set_event_sink`, `set_human_channel`, `set_task_store`, `task_store` |
 | `tasksmith.sections` | `SectionDef`, `SectionsConfig`, `classify_section`, `sections_config_from_mapping` |
 | `tasksmith.settings` | `InvalidSettingsError`, `Settings`, `set_settings`, `settings`, `settings_installed` |
 | `tasksmith.tags` | `TagGroup`, `parse_tags`, `set_tags`, `summarize` |
@@ -405,7 +408,7 @@ error[NOT_FOUND]: task not found: 999
 `GhdagExecutor` runs the `llm` step with ghdag permission `readonly_observe` by default; pass `permission=` (a name from `ghdag.llm.PERMISSIONS`) to choose another, for example `permission="dangerous_full_access"` to restore the earlier behavior for tasks that must write. The permission name shows in the RUNNING comment, and in the BLOCKED comment when a run fails. Other extension points:
 - `Probe`: a callable returning `ProbeResult` (`status` as `ProbeStatus`, optional `report`, `notify`), registered in `Settings.probes` (see [Control metadata](#control-metadata)).
 - `ExecutorKind`: `exists`, `executor` and optional `names`, registered in `Settings.executor_kinds` for non-`skill` executors.
-- `EventSink`: accepts `TasksmithEvent` records (`tasksmith.events.EventSink`).
+- `EventSink`: accepts `TasksmithEvent` records (`tasksmith.events.EventSink`). Install it with `tasksmith.runtime.set_event_sink(sink)`; `tasksmith.cli.main`, the MCP tools and the library functions then send their events to it. The `event_sink=` keyword overrides it per call, and `NullSink()` silences one call. The registration is per process, so an entry point that runs `finish-node` in a separate process must install the sink there too.
 
 ### Asana as a task store
 

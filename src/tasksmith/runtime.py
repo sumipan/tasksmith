@@ -6,6 +6,7 @@ import os
 from typing import TYPE_CHECKING
 
 from tasksmith.errors import TasksmithError
+from tasksmith.events import EventSink
 from tasksmith.store import TaskStore
 
 if TYPE_CHECKING:
@@ -16,8 +17,11 @@ __all__ = [
     "RequestChannelNotConfiguredError",
     "RemovedEnvError",
     "human_channel",
+    "event_sink",
     "human_channel_installed",
     "reject_root_env",
+    "resolve_event_sink",
+    "set_event_sink",
     "set_human_channel",
     "set_task_store",
     "task_store",
@@ -39,6 +43,7 @@ class RequestChannelNotConfiguredError(NotConfiguredError, ValueError):
 
 _override: TaskStore | None = None
 _human_channel_override: HumanChannel | None = None
+_event_sink_override: EventSink | None = None
 
 
 def reject_root_env() -> None:
@@ -86,3 +91,21 @@ def set_human_channel(channel: HumanChannel | None) -> None:
 
 def human_channel_installed() -> bool:
     return _human_channel_override is not None
+
+
+def set_event_sink(sink: EventSink | None) -> None:
+    """Install the event sink used when no `event_sink=` keyword is given; None removes it."""
+    global _event_sink_override
+    _event_sink_override = sink
+
+
+def event_sink() -> EventSink | None:
+    """Return the installed event sink, or None when none is installed."""
+    return _event_sink_override
+
+
+def resolve_event_sink(sink: EventSink | None) -> EventSink | None:
+    """Return `sink` when given, otherwise the installed sink."""
+    if sink is not None:
+        return sink
+    return event_sink()

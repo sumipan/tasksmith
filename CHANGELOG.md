@@ -4,6 +4,11 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 
 ## Unreleased
 
+### Added
+
+- `tasksmith.runtime.set_event_sink` installs an `EventSink` once, and `tasksmith.runtime.event_sink` returns it. `tick`, `finish-node`, `request-human` and `record-human-reply` send events to it when no `event_sink=` keyword is given, including through `tasksmith.cli.main` and the MCP tools.
+- `tasksmith.mcp.serve(stdin, stdout, *, extra_instructions=None)` appends the given text to the bundled `initialize` instructions after a blank line.
+
 ## [0.16.0] - 2026-12-29
 
 ### Added

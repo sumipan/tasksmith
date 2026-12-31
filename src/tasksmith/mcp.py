@@ -39,6 +39,12 @@ _INSTRUCTIONS = (
 
 __all__ = ["serve"]
 
+
+def _instructions(extra: str | None) -> str:
+    if extra is None or not extra.strip():
+        return _INSTRUCTIONS
+    return _INSTRUCTIONS.rstrip("\n") + "\n\n" + extra.strip()
+
 _MCP_TOOL_NAMES = frozenset(op.mcp for op in OPERATIONS if op.mcp)
 
 _SCHEMA_HINT = "see the tool's inputSchema in tools/list"
@@ -610,11 +616,14 @@ class _ToolRegistry:
         raise _ToolResultError("INTAKE_FAILED", f"{count} item(s) failed", None, payload)
 
 
-def serve(stdin: IO[str], stdout: IO[str]) -> None:
-    """Read newline-delimited JSON-RPC requests until EOF."""
+def serve(stdin: IO[str], stdout: IO[str], *, extra_instructions: str | None = None) -> None:
+    """Read newline-delimited JSON-RPC requests until EOF.
+
+    `extra_instructions` is appended to the bundled instructions after a blank line.
+    """
     McpServer(
         _ToolRegistry(),
         name="tasksmith",
         version=__version__,
-        instructions=_INSTRUCTIONS,
+        instructions=_instructions(extra_instructions),
     ).serve(stdin, stdout)

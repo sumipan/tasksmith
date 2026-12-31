@@ -44,6 +44,7 @@ from tasksmith.runtime import (
     RequestChannelNotConfiguredError,
     human_channel,
     human_channel_installed,
+    resolve_event_sink,
     task_store,
 )
 from tasksmith.settings import local_today, parse_hhmm, settings
@@ -338,7 +339,7 @@ def request_human(
     loops_pending.register(ref, f"tasksmith:{task_gid}")
     loops_pending.set_question(ref, task_gid)
     emit_event(
-        event_sink,
+        resolve_event_sink(event_sink),
         "human_requested",
         task_gid=task_gid,
         task_name=task.get("name"),
@@ -581,7 +582,7 @@ def request_review(
     loops_pending.set_question(ref, task_gid)
     channel_id, _, thread_ts = ref.partition(":")
     emit_event(
-        event_sink,
+        resolve_event_sink(event_sink),
         "review_requested",
         task_gid=task_gid,
         task_name=task.get("name"),
@@ -986,7 +987,7 @@ def record_human_reply(
     ) -> RecordHumanReplyResult:
         if not dry_run:
             emit_event(
-                event_sink,
+                resolve_event_sink(event_sink),
                 "human_reply",
                 task_gid=task_gid,
                 task_name=task.get("name"),

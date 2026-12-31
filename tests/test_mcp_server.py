@@ -71,3 +71,12 @@ def test_create_dry_run_returns_result_payload():
 
 def test_unknown_tool_is_invalid_params():
     assert _tool("tasksmith_nope", {})["error"]["code"] == -32602
+
+
+def test_initialize_appends_extra_instructions():
+    request = {"jsonrpc": "2.0", "id": 1, "method": "initialize"}
+    out = io.StringIO()
+    mcp.serve(io.StringIO(json.dumps(request) + "\n"), out, extra_instructions="Ask Bob first.")
+    text = json.loads(out.getvalue().strip())["result"]["instructions"]
+    assert text.startswith(mcp._INSTRUCTIONS.rstrip("\n"))
+    assert text.endswith("\n\nAsk Bob first.")

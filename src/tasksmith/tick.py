@@ -65,7 +65,7 @@ from tasksmith.reconcile import (
     reconcile,
     resolve_project_gid,
 )
-from tasksmith.runtime import NotConfiguredError, task_store
+from tasksmith.runtime import NotConfiguredError, resolve_event_sink, task_store
 from tasksmith.settings import local_tz as tz
 from tasksmith.settings import parse_hhmm, settings
 from tasksmith.transition import (
@@ -1791,7 +1791,7 @@ def finish_node(
             if executor_name:
                 summary += language().messages["events.finish_node.executor_suffix"].format(executor_name=executor_name)
         emit_event(
-            event_sink,
+            resolve_event_sink(event_sink),
             kind,
             task_gid=task_gid,
             task_name=task_meta.get("name"),
