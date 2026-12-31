@@ -52,7 +52,6 @@ from tasksmith.settings import local_today, parse_hhmm, settings
 from tasksmith.settings import local_tz as tz
 from tasksmith.transition import (
     InvalidTaskStateError,
-    InvalidValueError,
     parse_pipeline_status,
     pipeline_status_comment,
     transition_task,
