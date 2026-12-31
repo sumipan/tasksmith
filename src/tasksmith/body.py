@@ -9,11 +9,13 @@ from typing import Any
 from tasksmith._dates import DATE_RE
 from tasksmith.errors import InvalidValueError
 from tasksmith.language import SECTION_IDS, language
+from tasksmith.model import FlowType, OwnerType, PipelineState
 
 __all__ = [
     "FORMAT_MARKER",
     "FORMAT_VERSION",
     "build_controlled_notes",
+    "control_problem",
     "format_version",
     "is_controlled_notes",
     "new_controlled_notes",
@@ -83,13 +85,38 @@ def parse_sections(body: str | None) -> dict[str, str] | None:
     return {name: "\n".join(chunk).strip("\n") for name, chunk in zip(names, chunks)}
 
 
+def _escape_headings(text: str, known: frozenset[str]) -> str:
+    """Put a backslash before section heading lines outside code fences."""
+    out: list[str] = []
+    fence_len = 0
+    for line in text.split("\n"):
+        fence_m = _FENCE_RE.match(line)
+        if fence_m:
+            n = len(fence_m.group(1))
+            if fence_len == 0:
+                fence_len = n
+            elif n >= fence_len and line.strip() == "`" * n:
+                fence_len = 0
+        elif fence_len == 0:
+            head = _HEADING_LINE_RE.match(line)
+            if head and head.group(1) in known:
+                line = "\\" + line
+        out.append(line)
+    return "\n".join(out)
+
+
 def serialize_sections(sections: dict[str, str]) -> str:
-    """Turn a section-id keyed dict into a body (sections in :data:`SECTION_IDS` order)."""
+    """Turn a section-id keyed dict into a body (sections in :data:`SECTION_IDS` order).
+
+    Lines in a section text that would read as a section heading are escaped
+    with a backslash, so they stay text when the body is parsed again.
+    """
     headings = language().headings
+    known = frozenset(headings.values())
     parts: list[str] = []
     for sid in SECTION_IDS:
         heading = headings[sid]
-        text = (sections.get(sid) or "").strip("\n")
+        text = _escape_headings((sections.get(sid) or "").strip("\n"), known)
         parts.append(f"## {heading}\n{text}" if text else f"## {heading}")
     return "\n\n".join(parts) + "\n"
 
@@ -131,6 +158,62 @@ def section_items(section_text: str | None) -> list[str]:
 
 def _enum_value(x: Any) -> str:
     return str(getattr(x, "value", x))
+
+
+_CHECKED_KEYS = frozenset({"state", "owner", "flow", "executor", "start_on", "not_before"})
+
+
+def _check_meta_value(key: str, value: object) -> None:
+    """Raise InvalidValueError when a checked control key gets a bad value."""
+    if key not in _CHECKED_KEYS:
+        return
+    text = _enum_value(value)
+    message = f"invalid {key}: {text!r}"
+    if key in ("state", "owner", "flow"):
+        enum = {"state": PipelineState, "owner": OwnerType, "flow": FlowType}[key]
+        allowed = [m.value for m in enum]
+        if text not in allowed:
+            raise InvalidValueError(
+                message, hint=f"{key} must be one of: {', '.join(allowed)}"
+            )
+        return
+    if not text.strip():
+        return
+    if key == "executor":
+        from tasksmith.execution import parse_executor
+
+        if parse_executor(text) is None:
+            raise InvalidValueError(
+                message, hint="use the form <kind>:<name>, such as skill:review"
+            )
+    elif key == "start_on":
+        from tasksmith.intake import IntakeInputError, parse_due_on
+
+        try:
+            parse_due_on(text)
+        except IntakeInputError as exc:
+            raise InvalidValueError(message, hint=exc.hint) from exc
+    else:
+        from tasksmith.external import ExternalValueError, parse_check_at
+
+        try:
+            parse_check_at(text)
+        except ExternalValueError as exc:
+            raise InvalidValueError(message, hint=exc.hint) from exc
+
+
+def control_problem(sections: Mapping[str, str]) -> str | None:
+    """Describe a bad ``state`` or ``owner`` in the control section, or return None."""
+    parts: list[str] = []
+    for key in ("state", "owner"):
+        value = parse_meta_field(sections, key)
+        if not value:
+            continue
+        try:
+            _check_meta_value(key, value)
+        except InvalidValueError as exc:
+            parts.append(f"{exc.message} ({exc.hint})")
+    return "; ".join(parts) if parts else None
 
 
 def _checklist(items: Sequence[str]) -> str:
@@ -181,6 +264,12 @@ def build_controlled_notes(
     location: str | None = None,
 ) -> str:
     """Build a body in the fixed ``tasksmith/v1`` format."""
+    _check_meta_value("state", state)
+    _check_meta_value("owner", owner)
+    if flow is not None:
+        _check_meta_value("flow", flow)
+    if executor:
+        _check_meta_value("executor", _one_line(executor))
     meta_lines = [
         language().meta_tip,
         f"- {FORMAT_MARKER}",
@@ -252,6 +341,7 @@ def replace_editable_sections(
 def update_meta_field(body: str, key: str, value: str, *, create: bool = False) -> str:
     """Replace only the ``- key: ...`` line of the control metadata with a new value."""
     sections = _require_sections(body)
+    _check_meta_value(key, _one_line(_enum_value(value)))
     meta_lines = (sections["control"]).split("\n")
     new_line = f"- {key}: {_one_line(value)}".rstrip()
     for i, line in enumerate(meta_lines):

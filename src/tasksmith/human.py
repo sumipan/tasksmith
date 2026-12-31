@@ -25,12 +25,13 @@ from tasksmith.body import (
     serialize_sections,
     update_meta_field,
 )
+from tasksmith.errors import InvalidValueError
 from tasksmith.events import EventSink, emit_event, execution_id, first_line, utc_now_iso
 from tasksmith.execution import thinker
 from tasksmith.gates import check_design_doc, format_violations_comment
 from tasksmith.language import language
 from tasksmith.metrics import append_metrics
-from tasksmith.model import HUMAN_DECISIONS, FlowType, OwnerType, PipelineState
+from tasksmith.model import HUMAN_DECISIONS, FlowType, OwnerType, PipelineState, Violation
 from tasksmith.pending import clear_review_request
 from tasksmith.reconcile import (
     ReconcileNode,
@@ -1165,12 +1166,17 @@ def record_human_reply(
             interpretation=payload,
         )
 
+    bad_executor: list[str] = []
+
     def _apply_fill_notes(base_notes: str) -> str:
         """Apply only the non-empty fields of the fill payload to the body."""
         updated = base_notes
         executor_raw = payload.get("executor")
         if isinstance(executor_raw, str) and executor_raw.strip():
-            updated = update_meta_field(updated, "executor", executor_raw.strip())
+            try:
+                updated = update_meta_field(updated, "executor", executor_raw.strip())
+            except InvalidValueError:
+                bad_executor.append(executor_raw.strip())
         deliverables_raw = payload.get("deliverables")
         if isinstance(deliverables_raw, list):
             items = [str(x).strip() for x in deliverables_raw if str(x).strip()]
@@ -1223,6 +1229,15 @@ def record_human_reply(
         design_violations = check_design_doc(
             filled_sections, body=filled_notes, is_subtask=is_subtask
         )
+        if bad_executor and not any(
+            v.rule_id == "design_doc.executor_not_found" for v in design_violations
+        ):
+            design_violations.append(
+                Violation(
+                    rule_id="design_doc.executor_not_found",
+                    message=language().violations["design_doc.executor_not_found.bad_format"],
+                )
+            )
         if dry_run:
             target = (
                 PipelineState.READY.value

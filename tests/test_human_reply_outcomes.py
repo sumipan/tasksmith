@@ -207,6 +207,21 @@ def test_fill_leaving_choices_open_stays_in_review_with_violations(thinker):
     assert _state(gid) == "WAITING_HUMAN"
 
 
+def test_fill_with_malformed_executor_reports_violation_without_raising(thinker):
+    gid, ref = _waiting_task()
+    task, _ = _read(gid)
+    ai_body = task["body"].replace("- owner: HUMAN", "- owner: AI")
+    runtime.task_store().update_task(gid, body=ai_body)
+    thinker.says(decision="fill", judgment_choice="B", executor="not an executor")
+
+    result = _reply(gid, ref)
+
+    assert result.transitioned_to == "REVIEW"
+    assert any(v.startswith("design_doc.executor_not_found") for v in result.violations)
+    _, sections = _read(gid)
+    assert parse_meta_field(sections, "executor") != "not an executor"
+
+
 @pytest.mark.parametrize(
     "reply",
     ["no json here", json.dumps({"decision": "maybe"}), json.dumps({"decision": "done", "choice": "Z"})],

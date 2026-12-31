@@ -129,3 +129,8 @@ def test_body_outside_fixed_format_is_rejected() -> None:
 def test_oversized_html_is_rejected() -> None:
     with pytest.raises(TaskStoreError):
         body_to_html(_body(objective="x" * MAX_HTML_CHARS))
+
+
+def test_heading_line_in_objective_survives_html_round_trip() -> None:
+    body = build_controlled_notes(objective="a\n## References\nb", procedure="## Objective")
+    assert html_to_body(body_to_html(body)) == body

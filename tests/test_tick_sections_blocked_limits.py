@@ -142,10 +142,12 @@ def body(
         owner=owner,
         state=state,
         flow="dag",
-        executor=executor,
+        executor="skill:writer",
     )
+    # write the control lines raw, so a malformed value can be tested
+    text = text.replace("- executor: skill:writer", f"- executor: {executor}")
     for key, value in fields.items():
-        text = update_meta_field(text, key, value, create=True)
+        text = text.replace("- inputs:", f"- {key}: {value}\n- inputs:", 1)
     return text
 
 

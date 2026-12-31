@@ -113,15 +113,17 @@ def env(tmp_path: Path):
 
 
 def _dag_body(state: PipelineState, *, flow: str = "dag") -> str:
-    return build_controlled_notes(
+    text = build_controlled_notes(
         objective="Write the weekly report",
         acceptance=["report.md lists every merged change"],
         deliverables="- `docs/report.md`",
         owner=OwnerType.AI,
         state=state,
-        flow=flow,
+        flow="dag",
         executor="skill:writer",
     )
+    # write the flow line raw, so a malformed value can be tested
+    return text.replace("- flow: dag", f"- flow: {flow}")
 
 
 # 1. due selection and limit

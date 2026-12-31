@@ -175,7 +175,7 @@ def _direct_cases(tmp_path):
         yield func, _make_task(tmp_path, state)
     for func in refused:
         yield func, str(store.create_task("no state", body="plain"))
-        bogus = update_meta_field(new_controlled_notes(objective="o"), "state", "BOGUS")
+        bogus = new_controlled_notes(objective="o").replace("- state: REVIEW", "- state: BOGUS")
         yield func, str(store.create_task("bogus", body=bogus))
 
 
