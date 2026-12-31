@@ -136,11 +136,11 @@ def body_meta(body: str | None) -> tuple[str | None, str | None]:
     return parse_meta_field(sections, "state"), parse_meta_field(sections, "owner")
 
 
-def _problem_warning(gid: str, problem: str) -> str:
+def _problem_warning(gid: str, problem: str, state: str | None, owner: str | None) -> str:
     fixes: list[str] = []
-    if "invalid owner:" in problem:
+    if owner and owner not in {m.value for m in OwnerType}:
         fixes.append(f"fix with 'tasksmith update {gid} --set owner=HUMAN' (or owner=AI)")
-    if "invalid state:" in problem:
+    if state and state not in {m.value for m in PipelineState}:
         fixes.append("correct the '- state:' line in the control metadata")
     return f"task {gid}: {problem}; {' and '.join(fixes)}"
 
@@ -457,7 +457,7 @@ def reconcile(
                 categorized["overdue"].append(
                     node(ReconcileCategory.OVERDUE, language().messages["reconcile.overdue_unmanaged"].format(due_s=due_s))
                 )
-            warnings.append(_problem_warning(gid, problem))
+            warnings.append(_problem_warning(gid, problem, state, owner))
             continue
         dep_block_reason = None
         for dep_gid in deps_map.get(gid, []):

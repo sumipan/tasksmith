@@ -1,7 +1,7 @@
-import re
 """CLI flow commands: sections, adopt, reconcile, metrics, intake and human steps."""
 
 import json
+import re
 
 import pytest
 

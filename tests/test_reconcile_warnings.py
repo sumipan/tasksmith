@@ -81,4 +81,28 @@ def test_tick_reports_the_same_warnings(tmp_path) -> None:
     finally:
         runtime.set_task_store(None)
         set_settings(None)
-    assert ids and all(w in res.warnings for w in expected if w.startswith("task "))
+    task_lines = [w for w in expected if w.startswith("task ")]
+    assert ids and len(task_lines) == len(ids)
+    for line in task_lines:
+        assert line in res.warnings
+        assert line in res.message.splitlines()
+
+
+def test_tick_json_reports_the_same_warnings(tmp_path, capsys) -> None:
+    import json
+
+    from tasksmith import cli
+
+    ids = _unreadable(tmp_path)
+    try:
+        expected = [w for w in reconcile().warnings if w.startswith("task ")]
+    finally:
+        runtime.set_task_store(None)
+        set_settings(None)
+    code = cli.main(["--root", str(tmp_path), "--route", "claude", "tick", "--dry-run", "--json"])
+    out = capsys.readouterr().out
+    assert code == 0
+    payload = json.loads(out)
+    assert ids and len(expected) == len(ids)
+    for line in expected:
+        assert line in payload["warnings"]
