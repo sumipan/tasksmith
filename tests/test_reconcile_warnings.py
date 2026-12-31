@@ -1,3 +1,4 @@
+import re
 from tasksmith import runtime
 from tasksmith.language import language
 from tasksmith.reconcile import reconcile
@@ -33,3 +34,51 @@ def test_warns_when_no_ai_actor(tmp_path) -> None:
 def test_no_warning_with_ai_actor(tmp_path) -> None:
     text = language().messages["reconcile.warning.ai_actor_unknown"]
     assert text not in _warnings(tmp_path, frozenset({"bot"}))
+
+
+def _unreadable(tmp_path, **kw):
+    from tasksmith.body import new_controlled_notes, update_meta_field
+    from tasksmith.local import LocalTaskStore
+
+    store = LocalTaskStore(tmp_path)
+    dep = str(store.create_task("dep", body=new_controlled_notes(objective="o")))
+    ids = {}
+    for name, line in (("owner", "- owner: HUMNA"), ("state", "- state: REDAY")):
+        body = update_meta_field(new_controlled_notes(objective="o"), "state", "READY")
+        body = update_meta_field(body, "owner", "AI")
+        body = update_meta_field(body, "depends_on", dep, create=True)
+        body = re.sub(rf"^- {name}: .*$", line, body, flags=re.M)
+        ids[name] = str(store.create_task(name, body=body, due_on="2000-01-01"))
+    set_settings(Settings(state_dir=tmp_path, project_id=None, executor_exists=lambda _k, _n: True))
+    runtime.set_task_store(store)
+    return ids
+
+
+def test_unreadable_owner_and_state_are_unmanaged_with_warning_despite_pending_dependency(tmp_path) -> None:
+    ids = _unreadable(tmp_path)
+    try:
+        result = reconcile()
+    finally:
+        runtime.set_task_store(None)
+        set_settings(None)
+    unmanaged = {n.task_gid: n.reason for n in result.unmanaged}
+    assert set(unmanaged) == set(ids.values())
+    assert "'HUMNA'" in unmanaged[ids["owner"]] and "AI, HUMAN, EXTERNAL" in unmanaged[ids["owner"]]
+    assert "'REDAY'" in unmanaged[ids["state"]]
+    assert {n.task_gid for n in result.overdue} >= set(ids.values())
+    by_gid = {w.split(":")[0]: w for w in result.warnings if w.startswith("task ")}
+    assert f"tasksmith update {ids['owner']} --set owner=HUMAN" in by_gid[f"task {ids['owner']}"]
+    assert "correct the '- state:' line" in by_gid[f"task {ids['state']}"]
+
+
+def test_tick_reports_the_same_warnings(tmp_path) -> None:
+    from tasksmith.tick import tick
+
+    ids = _unreadable(tmp_path)
+    try:
+        expected = reconcile().warnings
+        res = tick(dry_run=True)
+    finally:
+        runtime.set_task_store(None)
+        set_settings(None)
+    assert ids and all(w in res.warnings for w in expected if w.startswith("task "))

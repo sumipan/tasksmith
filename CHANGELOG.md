@@ -4,7 +4,15 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 
 ## Unreleased
 
+### Changed
+
+- BREAKING: `tasksmith.body.build_controlled_notes`, `update_meta_field` and `set_start_on` check the values of the keys `state`, `owner`, `flow`, `executor`, `start_on` and `not_before` and raise `InvalidValueError` (with a hint) for a bad one. Other keys are written unchanged.
+- `serialize_sections` escapes a line of a section text that would read as a section heading.
+
 ### Added
+
+- `reconcile` lists a fixed-format task whose `owner` or `state` is not a known value as `unmanaged`, even with a pending dependency, and adds one warning line with the fix. `tick` passes the lines on in its messages and `warnings`; the `reconcile` text output prints them as `warning:` lines.
+- Each row of `list` (CLI JSON, text and the MCP tool) has a `problem` key with the same text, or `null`.
 
 - New schema `human-reply` (`tasksmith schema show human-reply`) describes the JSON object a `Thinker` returns to `record_human_reply`; its examples pass `collect_human_reply_violations`. The decision and key names are shared constants in `tasksmith.model`.
 - `tasksmith.external.new_external_body`, `tasksmith.external.parse_check_params`, `tasksmith.body.parse_state` and `tasksmith.body.task_state` are now listed in the public API table and have full docstrings.

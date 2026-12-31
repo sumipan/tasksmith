@@ -11,6 +11,7 @@ from typing import Any
 
 from tasksmith.body import (
     FORMAT_VERSION,
+    control_problem,
     format_version,
     is_controlled_notes,
     parse_meta_field,
@@ -133,6 +134,15 @@ def body_meta(body: str | None) -> tuple[str | None, str | None]:
     if sections is None:
         return None, None
     return parse_meta_field(sections, "state"), parse_meta_field(sections, "owner")
+
+
+def _problem_warning(gid: str, problem: str) -> str:
+    fixes: list[str] = []
+    if "invalid owner:" in problem:
+        fixes.append(f"fix with 'tasksmith update {gid} --set owner=HUMAN' (or owner=AI)")
+    if "invalid state:" in problem:
+        fixes.append("correct the '- state:' line in the control metadata")
+    return f"task {gid}: {problem}; {' and '.join(fixes)}"
 
 
 def body_depends_on(body: str | None) -> list[str]:
@@ -353,10 +363,16 @@ def reconcile(
     flow_by_gid: dict[str, FlowType | None] = {}
     location_by_gid: dict[str, str | None] = {}
     controlled_by_gid: dict[str, bool] = {}
+    problem_by_gid: dict[str, str] = {}
     for gid, task in by_gid.items():
         body = task.get("body")
         notes_s = body if isinstance(body, str) else None
         controlled_by_gid[gid] = is_controlled_notes(notes_s)
+        if controlled_by_gid[gid]:
+            problem_sections = parse_sections(notes_s)
+            problem = control_problem(problem_sections) if problem_sections else None
+            if problem:
+                problem_by_gid[gid] = problem
         state, owner = body_meta(notes_s)
         state_by_gid[gid] = state
         owner_by_gid[gid] = owner
@@ -433,6 +449,15 @@ def reconcile(
             continue
         if state == PipelineState.BLOCKED.value:
             categorized["blocked"].append(node(ReconcileCategory.BLOCKED, "PipelineState=BLOCKED"))
+            continue
+        problem = problem_by_gid.get(gid)
+        if controlled and problem:
+            categorized["unmanaged"].append(node(ReconcileCategory.UNMANAGED, problem))
+            if due_s and due_s < today and not task.get("completed"):
+                categorized["overdue"].append(
+                    node(ReconcileCategory.OVERDUE, language().messages["reconcile.overdue_unmanaged"].format(due_s=due_s))
+                )
+            warnings.append(_problem_warning(gid, problem))
             continue
         dep_block_reason = None
         for dep_gid in deps_map.get(gid, []):

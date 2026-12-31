@@ -7,7 +7,7 @@ import uuid
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime, timedelta
 
-from tasksmith.body import is_controlled_notes, parse_meta_field, parse_sections, task_state
+from tasksmith.body import control_problem, is_controlled_notes, parse_meta_field, parse_sections, task_state
 from tasksmith.errors import TasksmithError
 from tasksmith.external import external_violations, new_external_body, parse_check_at
 from tasksmith.fields import apply, read, validate
@@ -114,6 +114,11 @@ def _list_row(task: dict, *, today: date) -> dict:
         "section": task.get("section_gid"),
         "parent": parent_gid,
         "executor": fields.get("executor"),
+        "problem": (
+            control_problem(sections)
+            if sections is not None and is_controlled_notes(body)
+            else None
+        ),
     }
 
 

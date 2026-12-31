@@ -1,3 +1,4 @@
+import re
 import pytest
 
 from tasksmith import ops, runtime
@@ -355,3 +356,24 @@ def test_comment_appears_in_show_history_and_rejects_bad_text(_runtime) -> None:
         ops.comment(gid, "   ")
     with pytest.raises(ValueError, match="PIPELINE_STATUS"):
         ops.comment(gid, "x\nPIPELINE_STATUS: DONE")
+
+
+def _raw_task(store, line: str, *, name: str, due_on: str | None = None, depends_on: str | None = None) -> str:
+    body = update_meta_field(new_controlled_notes(objective="o"), "state", "READY")
+    body = update_meta_field(body, "owner", "AI")
+    key = line.split(":")[0].removeprefix("- ")
+    body = re.sub(rf"^- {key}: .*$", line, body, flags=re.M)
+    if depends_on:
+        body = update_meta_field(body, "depends_on", depends_on, create=True)
+    kwargs = {"due_on": due_on} if due_on else {}
+    return str(store.create_task(name, body=body, **kwargs))
+
+
+def test_list_rows_report_problem_only_for_bad_owner_or_state(_runtime) -> None:
+    good = _task(_runtime)
+    bad_owner = _raw_task(_runtime, "- owner: HUMNA", name="bo")
+    bad_state = _raw_task(_runtime, "- state: REDAY", name="bs")
+    rows = {r["gid"]: r for r in ops.list_tasks()}
+    assert rows[good]["problem"] is None
+    assert "invalid owner: 'HUMNA'" in rows[bad_owner]["problem"]
+    assert "invalid state: 'REDAY'" in rows[bad_state]["problem"]

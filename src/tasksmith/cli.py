@@ -410,6 +410,8 @@ def _format_reconcile_text(result: ReconcileResult) -> str:
     ]
     for node in result.ready:
         lines.append(f"  ready: {node.task_gid} {node.name!r}")
+    for warning in result.warnings:
+        lines.append(f"  warning: {warning}")
     return "\n".join(lines)
 
 
@@ -961,7 +963,10 @@ def _run_command(args: argparse.Namespace, command: str, routes: list[tuple[str,
             print(json.dumps(rows, ensure_ascii=False, indent=2))
         else:
             for row in rows:
-                print(f"{row['gid']} {row.get('state')} {row.get('name')!r}")
+                line = f"{row['gid']} {row.get('state')} {row.get('name')!r}"
+                if row.get("problem"):
+                    line += f"  problem: {row['problem']}"
+                print(line)
         return 0
 
     if command == "update":

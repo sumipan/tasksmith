@@ -112,6 +112,8 @@ AI nodes (ghdag `Executor`) and human nodes (`HumanChannel`) are described in [C
 
 Keys in the **Control metadata** section that the core reads (from `src/tasksmith/`). This table is the only place that explains external node keys.
 
+`state`, `owner`, `flow`, `executor`, `start_on` and `not_before` are checked when written through the Python functions (`build_controlled_notes`, `update_meta_field`, `set_start_on`); a bad value raises `InvalidValueError`. A task whose `owner` or `state` line already holds an unknown value is listed by `reconcile` as `unmanaged` with a warning that names the fix; the text output of `reconcile` prints each warning as a `warning:` line.
+
 | Key | Who sets | Meaning |
 |-----|----------|---------|
 | `format` | Core / templates | `tasksmith/v1` marker |
@@ -300,6 +302,8 @@ python -m tasksmith [--root DIR] [--queue-dir DIR] [--route ENGINE[:MODEL]]... [
 Created tasks use `state: REVIEW`; `HUMAN` gets `flow: personal`, `AI` gets `flow: dag`. Duplicate suppression: among parentless tasks in the same project (including completed ones), no task is created when one with the same `text` already carries one of the given tags; a repeated `text` within one call is skipped too (reason `already registered`). `intake` exits `0` when `failed` is empty, `1` otherwise, and `2` when `--items` or `--tag` is missing or the items file is invalid. Each entry of `failed` is `{"text", "error", "code", "hint"}`: `code` is an error code from the error-code table and `hint` says how to fix the item (close matches for an unknown key, or the accepted keys). Each failed item is printed on stderr as `failed: <text> <reason>`, without the hint.
 
 ### JSON output
+
+Each row of `list` has a `problem` key: the text describing an unknown `owner` or `state` value, or `null`. The text output of `list` appends it as `problem: ...` to such lines.
 
 With `--json`, `reconcile`, `show` and `list` identify tasks by `gid`; `tick` and `recover` use `task_gid`. `intake` and `add` print `{"created", "skipped", "failed"}` (each `failed` entry is `{"text", "error", "code", "hint"}`), `external add` prints `{"gid": ...}`, and `intake-seen` prints `{"count": n}` or, with `--unseen`, a list. Failures print the error object described in [Errors and exit codes](#errors-and-exit-codes).
 

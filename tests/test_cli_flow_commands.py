@@ -1,3 +1,4 @@
+import re
 """CLI flow commands: sections, adopt, reconcile, metrics, intake and human steps."""
 
 import json
@@ -343,3 +344,34 @@ def test_recover_not_blocked_is_invalid_state(tmp_path, capsys):
     code, _, err = run(tmp_path, capsys, "recover", gid)
     assert code == 1
     assert "error[INVALID_STATE]" in err
+
+
+def _raw_task(store, line: str, *, name: str, due_on: str | None = None, depends_on: str | None = None) -> str:
+    body = update_meta_field(new_controlled_notes(objective="o"), "state", "READY")
+    body = update_meta_field(body, "owner", "AI")
+    key = line.split(":")[0].removeprefix("- ")
+    body = re.sub(rf"^- {key}: .*$", line, body, flags=re.M)
+    if depends_on:
+        body = update_meta_field(body, "depends_on", depends_on, create=True)
+    kwargs = {"due_on": due_on} if due_on else {}
+    return str(store.create_task(name, body=body, **kwargs))
+
+
+def test_reconcile_and_list_text_show_unreadable_owner_and_state(tmp_path, capsys):
+    store = LocalTaskStore(tmp_path)
+    ok = add(tmp_path, capsys, "fine")
+    bad_owner = _raw_task(store, "- owner: HUMNA", name="bo")
+    bad_state = _raw_task(store, "- state: REDAY", name="bs")
+    code, out, _ = run(tmp_path, capsys, "reconcile")
+    assert code == 0
+    assert f"  warning: task {bad_owner}: invalid owner: 'HUMNA'" in out
+    assert f"  warning: task {bad_state}: invalid state: 'REDAY'" in out
+    payload = run_json(tmp_path, capsys, "reconcile")
+    assert sorted(n["gid"] for n in payload["unmanaged"]) == sorted([bad_owner, bad_state])
+    code, out, _ = run(tmp_path, capsys, "list")
+    with_problem = [ln for ln in out.splitlines() if "problem:" in ln]
+    assert len(with_problem) == 2
+    assert not any(ln.startswith(ok) and "problem:" in ln for ln in out.splitlines())
+    rows = {r["gid"]: r for r in run_json(tmp_path, capsys, "list")}
+    assert rows[ok]["problem"] is None
+    assert rows[bad_owner]["problem"] and rows[bad_state]["problem"]
