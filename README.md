@@ -165,6 +165,33 @@ Settings come from one of two sources, and the later `set_settings` call replace
 
 A value of the wrong shape (including a `bool` for the integer fields, `skill` in `executor_kinds` or a built-in name in `probes`) raises `tasksmith.settings.InvalidSettingsError` when `Settings` is constructed.
 
+### Settings file
+
+A library host that keeps settings in a JSON file reads it with `load_settings_file`:
+
+```json
+{
+  "state_dir": ".tasks/state",
+  "project_id": "1200000000000000",
+  "timezone": "Asia/Tokyo",
+  "quiet_hours": ["22:00", "08:00"],
+  "digest_at": "09:00",
+  "review_daily_cap": 5
+}
+```
+
+```python
+from tasksmith.settings import load_settings_file, set_settings
+
+set_settings(load_settings_file(path, executor_exists=my_executor_exists))
+```
+
+- Allowed keys are `SETTINGS_FILE_KEYS`: `state_dir`, `project_id`, `request_channel_id`, `timezone`, `remind_after_hours`, `remind_max_count`, `review_daily_cap`, `quiet_hours`, `digest_at`. `executor_exists` is required; `executor_kinds`, `probes` and `sections` are keyword arguments, not file keys.
+- An unknown key or a value of the wrong shape raises `InvalidSettingsError` (code `INVALID_SETTINGS`); nothing falls back to a default. Omitted keys take the `Settings` defaults.
+- `state_dir` is given either in the file or with the `state_dir` keyword, not both and not neither. A relative path in the file is resolved against the directory of the file.
+- `load_settings_file` returns the `Settings` and does not install it. Hosts that parse their own format call `settings_from_mapping(mapping, executor_exists=..., base_dir=...)`.
+- Print the JSON Schema with `tasksmith schema show settings`.
+
 ### Time and timezones
 
 | Input | Zone |
@@ -221,7 +248,7 @@ python -m tasksmith [--root DIR] [--queue-dir DIR] [--route ENGINE[:MODEL]]... [
 |---------|----------------------------|--------------|--------|
 | `fields` | | List task field definitions | no |
 | `schema list` | | List bundled JSON Schema names | no |
-| `schema show` | `NAME` (`intake-items` or `sections`) | Print one bundled JSON Schema (draft 2020-12) for a hand-written input file | no |
+| `schema show` | `NAME` (`intake-items`, `sections` or `settings`) | Print one bundled JSON Schema (draft 2020-12) for a hand-written input file | no |
 | `list` | | List tasks with filters | no |
 | `show` | `task_gid`; `--history N` (default `5`) | Show one task and its latest stories | no |
 | `tags` | `--finished-since`, `--finished-until` (ISO instants; `--finished-until` is exclusive) | Summarize tasks by tag | no |
@@ -337,7 +364,7 @@ The table below is the public API. Any module or name not listed is internal and
 | `tasksmith.reconcile` | `ReconcileCategory`, `ReconcileNode`, `ReconcileResult`, `reconcile` |
 | `tasksmith.runtime` | `NotConfiguredError`, `RemovedEnvError`, `RequestChannelNotConfiguredError`, `event_sink`, `human_channel`, `human_channel_installed`, `set_event_sink`, `set_human_channel`, `set_task_store`, `task_store` |
 | `tasksmith.sections` | `SectionDef`, `SectionsConfig`, `classify_section`, `sections_config_from_mapping` |
-| `tasksmith.settings` | `InvalidSettingsError`, `Settings`, `set_settings`, `settings`, `settings_installed` |
+| `tasksmith.settings` | `HHMM_PATTERN`, `InvalidSettingsError`, `SETTINGS_FILE_KEYS`, `Settings`, `load_settings_file`, `set_settings`, `settings`, `settings_from_mapping`, `settings_installed` |
 | `tasksmith.tags` | `TagGroup`, `parse_tags`, `set_tags`, `summarize` |
 | `tasksmith.tick` | `AdoptResult`, `FinishNodeResult`, `FinishNodeStatus`, `RecoverResult`, `RecoverStatus`, `SectionAssignment`, `SectionOutcome`, `TickResult`, `TickStatus`, `adopt_completions`, `aggregate_metrics`, `assign_sections`, `finish_node`, `recover`, `tick` |
 | `tasksmith.transition` | `InvalidTaskStateError`, `InvalidValueError`, `pipeline_status_comment`, `transition_task` |
@@ -370,7 +397,7 @@ The table below is the public API. Any module or name not listed is internal and
 | `ENGINE_UNAVAILABLE` | No engine is available now; retry later | `1` | `tasksmith.execution.EngineUnavailable` |
 | `ENGINE_FAILED` | The LLM job failed or returned an empty result | `1` | `tasksmith.execution.EngineFailed` |
 | `QUOTA_SETUP` | `ghdag.quota.QuotaGate` or its `snapshot` cannot be used | `1` | `tasksmith.execution.QuotaSetupError` |
-| `INVALID_SETTINGS` | `Settings(...)` got a value of the wrong shape (`details.field`, `details.value`) | `1` | `tasksmith.settings.InvalidSettingsError` |
+| `INVALID_SETTINGS` | `Settings(...)`, `settings_from_mapping` or `load_settings_file` got a value of the wrong shape, an unknown key, or an unreadable file (`details.field`, `details.value`; file errors add `details.path`) | `1` | `tasksmith.settings.InvalidSettingsError` |
 | `PENDING_STATE` | `pending.json` exists but cannot be read, is not JSON, is not an object, or holds a damaged entry (not an object, no `loop_id`, or a `question_id` that is neither string nor null; `details.path`, `details.key`, `details.reason`) | `1` |  |
 | `INTERNAL` | Any exception not mapped to the codes above | `1` |  |
 | `TOOL_FAILED` | Returned only by the MCP server: a tool error payload had no `code` | none (MCP only) |  |

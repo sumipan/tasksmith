@@ -11,7 +11,7 @@ from tasksmith.intake import _KNOWN_ITEM_KEYS, register_items
 from tasksmith.local import LocalTaskStore
 from tasksmith.schemas import SCHEMA_NAMES, get_schema
 from tasksmith.sections import ALLOWED_KEYS, ALLOWED_TOP_LEVEL_KEYS, sections_config_from_mapping
-from tasksmith.settings import Settings, set_settings
+from tasksmith.settings import SETTINGS_FILE_KEYS, InvalidSettingsError, Settings, set_settings, settings_from_mapping
 
 
 @pytest.fixture
@@ -44,9 +44,9 @@ def _register(items, tmp_path):
 
 def test_schema_list(capsys):
     assert cli.main(["schema", "list"]) == 0
-    assert capsys.readouterr().out.split() == ["intake-items", "sections"]
+    assert capsys.readouterr().out.split() == ["intake-items", "sections", "settings"]
     assert cli.main(["schema", "list", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out) == ["intake-items", "sections"]
+    assert json.loads(capsys.readouterr().out) == ["intake-items", "sections", "settings"]
 
 
 @pytest.mark.parametrize("name", SCHEMA_NAMES)
@@ -63,7 +63,7 @@ def test_unknown_schema(capsys):
     assert cli.main(["schema", "show", "nope", "--json"]) == 1
     err = json.loads(capsys.readouterr().out)["error"]
     assert err["code"] == "INVALID_VALUE"
-    assert "intake-items" in err["hint"] and "sections" in err["hint"]
+    assert "intake-items" in err["hint"] and "sections" in err["hint"] and "settings" in err["hint"]
 
 
 def test_help_lists_schema(capsys):
@@ -72,7 +72,7 @@ def test_help_lists_schema(capsys):
     assert "schema" in capsys.readouterr().out
 
 
-def test_examples_valid(installed):
+def test_examples_valid(installed, tmp_path):
     for name in SCHEMA_NAMES:
         examples = get_schema(name)["examples"]
         assert examples
@@ -81,6 +81,8 @@ def test_examples_valid(installed):
             if name == "sections":
                 _, violations = sections_config_from_mapping(example)
                 assert violations == []
+            elif name == "settings":
+                settings_from_mapping(example, executor_exists=lambda _: True, base_dir=tmp_path)
             else:
                 assert _register(example, installed).failed == []
 
@@ -125,7 +127,29 @@ def test_intake_rejections(items, installed):
     assert not _validator("intake-items").is_valid(items)
 
 
+BAD_SETTINGS = [
+    {"state_dir": "s", "remind_after_hours": "24"},
+    {"state_dir": "s", "timezon": "UTC"},
+    {"state_dir": "s", "project_id": 1},
+    {"state_dir": "s", "quiet_hours": ["25:00", "08:00"]},
+    {"state_dir": "s", "digest_at": "9am"},
+    {"state_dir": "s", "review_daily_cap": True},
+    {"state_dir": ""},
+]
+
+
+@pytest.mark.parametrize("raw", BAD_SETTINGS)
+def test_settings_rejections(raw):
+    with pytest.raises(InvalidSettingsError) as info:
+        settings_from_mapping(copy.deepcopy(raw), executor_exists=lambda _: True)
+    assert info.value.code == "INVALID_SETTINGS"
+    assert not _validator("settings").is_valid(raw)
+
+
 def test_key_parity():
+    props = get_schema("settings")
+    assert list(props["properties"]) == list(SETTINGS_FILE_KEYS)
+    assert props["additionalProperties"] is False
     sections = get_schema("sections")
     assert set(sections["properties"]) == ALLOWED_TOP_LEVEL_KEYS
     assert set(sections["properties"]["sections"]["items"]["properties"]) == ALLOWED_KEYS

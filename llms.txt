@@ -10,6 +10,7 @@
 - [README — CLI](README.md#cli)
 - [README — MCP server](README.md#mcp-server)
 - [README — Settings](README.md#settings)
+- [README — Settings file](README.md#settings-file)
 - [README — Errors and exit codes](README.md#errors-and-exit-codes)
 - [README — On-disk layout](README.md#on-disk-layout)
 - [README — Asana as a task store](README.md#asana-as-a-task-store)
@@ -37,7 +38,7 @@
 - `tasksmith.reconcile` — ReconcileCategory, ReconcileNode, ReconcileResult, reconcile
 - `tasksmith.runtime` — NotConfiguredError, RemovedEnvError, RequestChannelNotConfiguredError, event_sink, human_channel, human_channel_installed, set_event_sink, set_human_channel, set_task_store, task_store
 - `tasksmith.sections` — SectionDef, SectionsConfig, classify_section, sections_config_from_mapping
-- `tasksmith.settings` — InvalidSettingsError, Settings, set_settings, settings, settings_installed
+- `tasksmith.settings` — HHMM_PATTERN, InvalidSettingsError, SETTINGS_FILE_KEYS, Settings, load_settings_file, set_settings, settings, settings_from_mapping, settings_installed
 - `tasksmith.tags` — TagGroup, parse_tags, set_tags, summarize
 - `tasksmith.tick` — AdoptResult, FinishNodeResult, FinishNodeStatus, RecoverResult, RecoverStatus, SectionAssignment, SectionOutcome, TickResult, TickStatus, adopt_completions, aggregate_metrics, assign_sections, finish_node, recover, tick
 - `tasksmith.transition` — InvalidTaskStateError, InvalidValueError, pipeline_status_comment, transition_task

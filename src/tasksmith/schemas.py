@@ -8,12 +8,13 @@ from tasksmith._dates import DATE_PATTERN
 from tasksmith.errors import InvalidValueError, TasksmithError
 from tasksmith.fields import FIELDS, Field
 from tasksmith.sections import ALLOWED_KEYS, ALLOWED_TOP_LEVEL_KEYS
+from tasksmith.settings import HHMM_PATTERN, SETTINGS_FILE_KEYS
 
 __all__ = ["SCHEMA_NAMES", "field_schema", "get_schema", "intake_item_schema"]
 
 _DRAFT = "https://json-schema.org/draft/2020-12/schema"
 
-SCHEMA_NAMES: tuple[str, ...] = ("intake-items", "sections")
+SCHEMA_NAMES: tuple[str, ...] = ("intake-items", "sections", "settings")
 
 
 def field_schema(field: Field) -> dict[str, Any]:
@@ -145,7 +146,79 @@ def _intake_items_schema() -> dict[str, Any]:
     }
 
 
+_SETTINGS_PROPERTY_SCHEMAS: dict[str, dict[str, Any]] = {
+    "state_dir": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Directory for pending.json, metrics.jsonl, digest.json, intake-seen.jsonl.",
+    },
+    "project_id": {"type": ["string", "null"], "description": "Default project id (may be null locally)."},
+    "request_channel_id": {"type": ["string", "null"], "description": "Channel id for human requests."},
+    "timezone": {
+        "type": "string",
+        "description": "IANA zone for local timestamps and external scheduling (default UTC).",
+    },
+    "remind_after_hours": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "First human reminder threshold in hours (default 24).",
+    },
+    "remind_max_count": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "Max reminders per wait (default 3).",
+    },
+    "review_daily_cap": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "Max review requests sent per day (default 3).",
+    },
+    "quiet_hours": {
+        "type": ["array", "null"],
+        "items": {"type": "string", "pattern": HHMM_PATTERN},
+        "minItems": 2,
+        "maxItems": 2,
+        "description": "Start and end HH:MM pair in the time zone, or null.",
+    },
+    "digest_at": {
+        "type": ["string", "null"],
+        "pattern": HHMM_PATTERN,
+        "description": "Earliest local HH:MM for the daily review digest, or null.",
+    },
+}
+
+
+def _settings_schema() -> dict[str, Any]:
+    return {
+        "$schema": _DRAFT,
+        "title": "tasksmith settings file",
+        "description": (
+            "JSON settings file read by tasksmith.settings.load_settings_file. "
+            "Rules JSON Schema cannot express: the time zone name must be one zoneinfo loads; "
+            "state_dir must be given either in the file or by the state_dir keyword, not both; "
+            "a relative state_dir is resolved against the directory of the file; "
+            "executor_exists, executor_kinds, probes and sections are keyword arguments of "
+            "load_settings_file, not file keys."
+        ),
+        "type": "object",
+        "properties": {k: _SETTINGS_PROPERTY_SCHEMAS[k] for k in SETTINGS_FILE_KEYS},
+        "additionalProperties": False,
+        "examples": [
+            {
+                "state_dir": ".tasks/state",
+                "project_id": "1200000000000000",
+                "timezone": "Asia/Tokyo",
+                "quiet_hours": ["22:00", "08:00"],
+                "digest_at": "09:00",
+                "review_daily_cap": 5,
+            }
+        ],
+    }
+
+
 def get_schema(name: str) -> dict[str, Any]:
+    if name == "settings":
+        return _settings_schema()
     if name == "sections":
         return _sections_schema()
     if name == "intake-items":
