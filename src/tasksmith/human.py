@@ -1385,7 +1385,7 @@ def record_human_reply(
         draft = _append_draft(draft, note or language().messages["human_reply.revise_note"])
         updated_notes = replace_editable_sections(body, draft=draft)
         task_store().update_task(task_gid, body=updated_notes)
-        transition_task(
+        stored = transition_task(
             task_gid,
             state=PipelineState.READY,
             actor="tasksmith-record-human-reply",
@@ -1400,7 +1400,7 @@ def record_human_reply(
                 decision=decision,
                 choice=choice,
                 note=note,
-                transitioned_to=PipelineState.READY.value,
+                transitioned_to=stored.value,
             ),
             interpretation=payload,
         )

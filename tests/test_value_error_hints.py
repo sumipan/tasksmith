@@ -327,3 +327,12 @@ def test_list_owner_hint_in_cli_and_mcp(tmp_path, capsys):
     assert result["isError"] is True
     mcp_err = result["structuredContent"]["error"]
     assert (mcp_err["code"], mcp_err["hint"]) == (err["code"], err["hint"])
+
+
+def test_unknown_route_engine_hint(tmp_path, capsys):
+    code, err = _cli_error(
+        capsys, ["--root", str(tmp_path), "--route", "nosuchengine", "list", "--json"]
+    )
+    assert code == 1
+    assert err["code"] == "INVALID_VALUE"
+    assert "claude" in err["hint"]

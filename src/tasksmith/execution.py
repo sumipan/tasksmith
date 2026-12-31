@@ -104,6 +104,20 @@ class ExecutorKind:
     executor: Executor
     names: Callable[[], Sequence[str]] | None = None
 
+    def __post_init__(self) -> None:
+        if not callable(self.exists):
+            raise InvalidValueError(
+                f"ExecutorKind.exists must be callable, got {self.exists!r}",
+                hint="pass exists(name: str) -> bool",
+                details={"field": "exists"},
+            )
+        if self.names is not None and not callable(self.names):
+            raise InvalidValueError(
+                f"ExecutorKind.names must be callable, got {self.names!r}",
+                hint="pass names() -> Sequence[str], or leave names as None",
+                details={"field": "names"},
+            )
+
     def __new__(cls, *args: object, **kwargs: object) -> ExecutorKind:
         if "relaxed_design_doc" in kwargs or (
             len(args) >= 3 and isinstance(args[2], bool)
@@ -114,6 +128,42 @@ class ExecutorKind:
                 "instead"
             )
         return object.__new__(cls)
+
+
+def _check_route(
+    entries: Sequence[tuple[str, str]], *, where: str
+) -> tuple[tuple[str, str], ...]:
+    """Check each route entry is an (engine, model) pair with a registered engine."""
+    from ghdag.llm import ENGINE_SPECS
+
+    checked: list[tuple[str, str]] = []
+    for i, entry in enumerate(entries):
+        if (
+            not isinstance(entry, (tuple, list))
+            or len(entry) != 2
+            or not all(isinstance(item, str) for item in entry)
+            or not entry[0].strip()
+        ):
+            raise InvalidValueError(
+                f"{where}[{i}] must be an (engine, model) pair of strings, got {entry!r}",
+                hint=(
+                    'write each entry as ("ENGINE", "MODEL"), or --route '
+                    'ENGINE[:MODEL] on the CLI; the model may be ""'
+                ),
+                details={"field": where, "index": i},
+            )
+        engine, model = entry
+        if engine not in ENGINE_SPECS:
+            raise InvalidValueError(
+                f"{where}[{i}]: unknown engine {engine!r}",
+                hint=(
+                    f"registered engines: {', '.join(sorted(ENGINE_SPECS))}; "
+                    "add others with ghdag engine_modules or register_engine"
+                ),
+                details={"field": where, "index": i, "value": engine},
+            )
+        checked.append((engine, model))
+    return tuple(checked)
 
 
 def parse_executor(raw: str) -> tuple[str, str] | None:
@@ -249,7 +299,7 @@ class GhdagExecutor:
         self._permission = permission
         self._queue_dir = Path(queue_dir)
         self._state_dir = Path(state_dir)
-        self._route = tuple(route)
+        self._route = _check_route(route, where="route")
         self._finish_template = finish_template
         self._queue = TaskQueue(
             state_dir=self._state_dir,
@@ -393,11 +443,13 @@ class GhdagThinker:
                 "routes must include non-empty light and heavy",
                 hint="pass routes with non-empty 'light' and 'heavy' lists",
             )
+        checked_light = _check_route(light, where="routes['light']")
+        checked_heavy = _check_route(heavy, where="routes['heavy']")
         self._queue_dir = Path(queue_dir)
         self._state_dir = Path(state_dir)
         self._routes = {
-            "light": tuple(light),
-            "heavy": tuple(heavy),
+            "light": checked_light,
+            "heavy": checked_heavy,
         }
         self._quota_state_path = quota_state_path
         self._queue = TaskQueue(

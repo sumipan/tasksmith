@@ -33,15 +33,50 @@ def _raw_body(raw: dict) -> str:
     return ""
 
 
+_STR: tuple[type, ...] = (str,)
+_STR_OR_NULL: tuple[type, ...] = (str, type(None))
+_TASK_KEY_TYPES: dict[str, tuple[tuple[type, ...], str]] = {
+    "gid": (_STR, "a string"),
+    "name": (_STR, "a string"),
+    **{
+        key: (_STR_OR_NULL, "a string or null")
+        for key in (
+            "body", "html_notes", "notes", "completed_at", "due_on", "project",
+            "section", "parent", "created_at", "modified_at",
+        )
+    },
+    "completed": ((bool, type(None)), "a boolean or null"),
+}
+
+
+def _check_task_shape(raw: Any, path: Path, task_gid: str) -> dict:
+    details = {"gid": task_gid, "path": str(path)}
+    if not isinstance(raw, dict):
+        raise TaskDataCorruptError(
+            f"task file is not a JSON object: {path}",
+            hint="repair or replace the named task file",
+            details={**details, "expected": "object"},
+        )
+    for key, (types, expected) in _TASK_KEY_TYPES.items():
+        if key in raw and not isinstance(raw[key], types):
+            raise TaskDataCorruptError(
+                f"task file key {key} must be {expected}, got {type(raw[key]).__name__}: {path}",
+                hint=f"repair the value of {key} in the named task file",
+                details={**details, "key": key, "expected": expected},
+            )
+    return raw
+
+
 def _load_task_json(path: Path, task_gid: str) -> dict:
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        raw = json.loads(path.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
         raise TaskDataCorruptError(
             f"task file is not valid JSON: {path}",
             hint="repair or replace the named task file",
             details={"gid": task_gid, "path": str(path)},
         ) from exc
+    return _check_task_shape(raw, path, task_gid)
 
 
 class LocalTaskStore:

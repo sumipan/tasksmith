@@ -153,8 +153,8 @@ Settings come from one of two sources, and the later `set_settings` call replace
 |-------|----------|---------|-----|
 | `state_dir` | yes | — | Directory for `pending.json`, `metrics.jsonl`, `digest.json`, `intake-seen.jsonl` |
 | `project_id` | yes | — | Default project id (may be `None` locally) |
-| `executor_exists` | yes | — | Callable checking executor name availability |
-| `executor_kinds` | no | `{}` | Map kind name → `ExecutorKind` |
+| `executor_exists` | yes | — | Callable `exists(name: str) -> bool` checking executor name availability |
+| `executor_kinds` | no | `{}` | Map kind name → `ExecutorKind` (a mapping; every value an `ExecutorKind`) |
 | `request_channel_id` | no | `None` | Channel id for human requests |
 | `timezone` | no | `"UTC"` | IANA zone for local timestamps and external scheduling; a `str` that `zoneinfo.ZoneInfo` loads |
 | `sections` | no | `None` | `SectionsConfig` for `assign_sections` |
@@ -165,7 +165,7 @@ Settings come from one of two sources, and the later `set_settings` call replace
 | `digest_at` | no | `None` | Earliest local time for the daily review digest (REVIEW, overdue, inverted periods). The digest is posted once per day, on the first tick at or after this time in `timezone`; `None` means no waiting for a time, so the first tick of the day with something to report posts it. `None` or one `HH:MM` string |
 | `probes` | no | `{}` | Custom external probes |
 
-A value of the wrong shape (including a `bool` for the integer fields, `skill` in `executor_kinds` or a built-in name in `probes`) raises `tasksmith.settings.InvalidSettingsError` when `Settings` is constructed.
+A value of the wrong shape (including a `bool` for the integer fields, a non-callable `executor_exists`, `executor_kinds` or `probes` that is not a mapping, a value in `executor_kinds` that is not an `ExecutorKind`, a non-callable value in `probes`, `skill` in `executor_kinds` or a built-in name in `probes`) raises `tasksmith.settings.InvalidSettingsError` when `Settings` is constructed.
 
 ### Settings file
 
@@ -389,11 +389,11 @@ The table below is the public API. Any module or name not listed is internal and
 | `UNKNOWN_FIELD` | `update --set` names an unknown field or one not allowed on update (`details.fields`) | `1` |  |
 | `NOT_FOUND` | Task id does not exist (`details.gid`) | `1` | `tasksmith.TaskNotFoundError` |
 | `INVALID_STATE` | The command is not valid for the current task state, including a disallowed transition or a task without a state line or fixed-format body (`details.gid`) | `1` | `tasksmith.transition.InvalidTaskStateError` |
-| `INVALID_VALUE` | A field value has the wrong shape, such as a malformed due date, a broken `intake-seen.jsonl` line, a wrong `status`, `sort`, `due_before` or `owner` for `list`, an `update` without changes, unusable `comment` text, a malformed subtask row, a negative `--max*` limit, a missing or unreadable result file, a missing LLM job completion marker, a tag name with a comma or line break, a body that is not in the fixed format, a time that is not `HH:MM`, a language pack with problems, an unknown schema name, or an executor/thinker route that is empty or has an unknown weight or permission | `1` | `tasksmith.intake.IntakeInputError`, `tasksmith.transition.InvalidValueError`, `tasksmith.external.ExternalValueError`, `tasksmith.fields.FieldValueError` |
+| `INVALID_VALUE` | A field value has the wrong shape, such as a malformed due date, a broken `intake-seen.jsonl` line, a wrong `status`, `sort`, `due_before` or `owner` for `list`, an `update` without changes, unusable `comment` text, a malformed subtask row, a negative `--max*` limit, a missing or unreadable result file, a missing LLM job completion marker, a tag name with a comma or line break, a body that is not in the fixed format, a time that is not `HH:MM`, a language pack with problems, an unknown schema name, an executor/thinker route that is empty, has an unknown weight or permission, has an entry that is not an (engine, model) pair of strings, or names an engine ghdag does not know, an `ExecutorKind` whose `exists` or `names` is not callable, or a `TasksmithEvent` with an unknown `kind` | `1` | `tasksmith.intake.IntakeInputError`, `tasksmith.transition.InvalidValueError`, `tasksmith.external.ExternalValueError`, `tasksmith.fields.FieldValueError` |
 | `REMOVED_ENV` | `TASKSMITH_ROOT` is set; unset it and pass `--root DIR` | `2` | `tasksmith.runtime.RemovedEnvError` |
 | `NOT_CONFIGURED` | No task store, human channel, `Settings`, `Thinker` or `Executor` is installed, `Settings.request_channel_id` is not set, or an external check has no registered probe | `1` | `tasksmith.runtime.NotConfiguredError`, `tasksmith.runtime.RequestChannelNotConfiguredError` |
 | `STORE_ERROR` | A store failure that is not an Asana error | `1` | `tasksmith.TaskStoreError` |
-| `STORE_CORRUPT` | A local task file or its comment file exists but is not valid JSON or UTF-8; a comment file error also names the damaged line (`details.gid`, `details.path`, and `details.line` for a comment line) | `1` |  |
+| `STORE_CORRUPT` | A local task file or its comment file exists but is not valid JSON or UTF-8, or is valid JSON of the wrong shape (not an object, or a known key with the wrong type; `details.key` and `details.expected` name it); a comment file error also names the damaged line (`details.gid`, `details.path`, and `details.line` for a comment line) | `1` |  |
 | `ASANA_ERROR` | Generic error from the Asana store | `1` | `tasksmith.asana.AsanaError` |
 | `ASANA_CONFIG` | Invalid Asana client configuration | `1` | `tasksmith.asana.AsanaConfigError` |
 | `ASANA_API` | HTTP error or malformed Asana API response | `1` | `tasksmith.asana.AsanaAPIError` |
@@ -401,7 +401,7 @@ The table below is the public API. Any module or name not listed is internal and
 | `ENGINE_UNAVAILABLE` | No engine is available now; retry later | `1` | `tasksmith.execution.EngineUnavailable` |
 | `ENGINE_FAILED` | The LLM job failed or returned an empty result | `1` | `tasksmith.execution.EngineFailed` |
 | `QUOTA_SETUP` | `ghdag.quota.QuotaGate` or its `snapshot` cannot be used | `1` | `tasksmith.execution.QuotaSetupError` |
-| `INVALID_SETTINGS` | `Settings(...)`, `settings_from_mapping` or `load_settings_file` got a value of the wrong shape, an unknown key, or an unreadable file (`details.field`, `details.value`; file errors add `details.path`) | `1` | `tasksmith.settings.InvalidSettingsError` |
+| `INVALID_SETTINGS` | `Settings(...)`, `settings_from_mapping` or `load_settings_file` got a value of the wrong shape, an unknown key, or an unreadable file (`details.field`, `details.value`; the `executor_kinds` and `probes` value errors add `details.key`; file errors add `details.path`) | `1` | `tasksmith.settings.InvalidSettingsError` |
 | `PENDING_STATE` | `pending.json` exists but cannot be read, is not JSON, is not an object, or holds a damaged entry (not an object, no `loop_id`, or a `question_id` that is neither string nor null; `details.path`, `details.key`, `details.reason`) | `1` |  |
 | `INTERNAL` | Any exception not mapped to the codes above | `1` |  |
 | `TOOL_FAILED` | Returned only by the MCP server: a tool error payload had no `code` | none (MCP only) |  |
@@ -437,9 +437,9 @@ error[NOT_FOUND]: task not found: 999
 | Thinker | `tasksmith.execution.Thinker`: `ask` | `GhdagThinker` | `tasksmith.execution.set_thinker` | `ask(prompt, *, weight, timeout) -> str`; core uses `weight="light"`, `timeout=600`; the reply to `record_human_reply` must contain one JSON object matching `tasksmith schema show human-reply` |
 
 `GhdagExecutor` runs the `llm` step with ghdag permission `readonly_observe` by default; pass `permission=` (a name from `ghdag.llm.PERMISSIONS`) to choose another, for example `permission="dangerous_full_access"` to restore the earlier behavior for tasks that must write. The permission name shows in the RUNNING comment, and in the BLOCKED comment when a run fails. Other extension points:
-- `Probe`: a callable returning `ProbeResult` (`status` as `ProbeStatus`, optional `report`, `notify`), registered in `Settings.probes` (see [Control metadata](#control-metadata)).
-- `ExecutorKind`: `exists`, `executor` and optional `names`, registered in `Settings.executor_kinds` for non-`skill` executors.
-- `EventSink`: accepts `TasksmithEvent` records (`tasksmith.events.EventSink`). Install it with `tasksmith.runtime.set_event_sink(sink)`; `tasksmith.cli.main`, the MCP tools and the library functions then send their events to it. The `event_sink=` keyword overrides it per call, and `NullSink()` silences one call. The registration is per process, so an entry point that runs `finish-node` in a separate process must install the sink there too.
+- `Probe`: a callable returning `ProbeResult` (`status` as `ProbeStatus`, optional `report`, `notify`), registered in `Settings.probes`, which must be a mapping of callables (see [Control metadata](#control-metadata)).
+- `ExecutorKind`: `exists` (callable `exists(name: str) -> bool`), `executor` and optional `names` (`None` or callable `names() -> Sequence[str]`), checked when built and registered in `Settings.executor_kinds` for non-`skill` executors.
+- `EventSink`: accepts `TasksmithEvent` records (`tasksmith.events.EventSink`); a `TasksmithEvent` refuses a `kind` that is not in `EVENT_KINDS`. Install it with `tasksmith.runtime.set_event_sink(sink)`; `tasksmith.cli.main`, the MCP tools and the library functions then send their events to it. The `event_sink=` keyword overrides it per call, and `NullSink()` silences one call. The registration is per process, so an entry point that runs `finish-node` in a separate process must install the sink there too.
 
 ### Asana as a task store
 

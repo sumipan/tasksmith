@@ -123,17 +123,26 @@ def test_revise_returns_to_ready_with_note_in_draft(thinker):
     assert pending.lookup(ref) is None
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="revise reports READY, but the READY gate rejects the still-open judgments and stores REVIEW",
-)
-def test_revise_with_open_judgments_is_stored_as_reported(thinker):
+def test_revise_with_open_judgments_is_stored_as_reported(thinker, tmp_path):
     gid, ref = _waiting_task()
     thinker.says(decision="revise", note="add the rollback plan")
+    events = []
 
-    result = _reply(gid, ref)
+    class _Sink:
+        def emit(self, event):
+            events.append(event)
 
-    assert _state(gid) == result.transitioned_to
+    metrics = tmp_path / "metrics.jsonl"
+
+    result = _reply(gid, ref, event_sink=_Sink(), metrics_path=metrics)
+
+    stored = _state(gid)
+    assert stored == result.transitioned_to
+    records = [json.loads(line) for line in metrics.read_text(encoding="utf-8").splitlines()]
+    reply = [r for r in records if r["kind"] == "tasksmith_human_reply"]
+    assert reply[-1]["transitioned_to"] == stored
+    human_reply = [e for e in events if e.kind == "human_reply"]
+    assert human_reply and stored in human_reply[-1].summary
 
 
 def test_defer_keeps_waiting_and_applies_due_date(thinker):

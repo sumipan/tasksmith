@@ -62,6 +62,9 @@ _ACCEPTED: dict[str, str] = {
     "review_daily_cap": "an integer >= 0 (not a bool)",
     "quiet_hours": 'null or a list of two 24-hour "HH:MM" strings, for example ["22:00", "08:00"]',
     "digest_at": 'null or one 24-hour "HH:MM" string',
+    "executor_exists": "a callable exists(name: str) -> bool",
+    "executor_kinds": "a mapping of kind name to ExecutorKind",
+    "probes": "a mapping of probe name to a callable",
 }
 
 
@@ -103,14 +106,15 @@ class Settings:
 
     Accepted shapes:
 
-    - ``executor_kinds``: no ``"skill"`` key.
+    - ``executor_exists``: a callable.
+    - ``executor_kinds``: a mapping of ``ExecutorKind`` values; no ``"skill"`` key.
     - ``timezone``: a ``str`` that ``zoneinfo.ZoneInfo`` loads.
     - ``remind_after_hours``: ``int`` (not ``bool``) >= 1.
     - ``remind_max_count``: ``int`` (not ``bool``) >= 0.
     - ``review_daily_cap``: ``int`` (not ``bool``) >= 0.
     - ``quiet_hours``: ``None`` or a tuple / list of two ``HH:MM`` strings.
     - ``digest_at``: ``None`` or one ``HH:MM`` string.
-    - ``probes``: no built-in probe name.
+    - ``probes``: a mapping of callables; no built-in probe name.
     """
 
     state_dir: Path
@@ -128,6 +132,31 @@ class Settings:
     probes: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        from tasksmith.execution import ExecutorKind
+
+        if not callable(self.executor_exists):
+            raise _invalid(
+                "executor_exists", self.executor_exists,
+                f"must be callable, got {self.executor_exists!r}",
+            )
+        for name in ("executor_kinds", "probes"):
+            value = getattr(self, name)
+            if not isinstance(value, Mapping):
+                raise _invalid(name, value, f"must be a mapping, got {type(value).__name__}")
+        for key, kind in self.executor_kinds.items():
+            if not isinstance(kind, ExecutorKind):
+                raise InvalidSettingsError(
+                    f"executor_kinds[{key!r}]: must be an ExecutorKind, got {type(kind).__name__}",
+                    hint=_ACCEPTED["executor_kinds"],
+                    details={"field": "executor_kinds", "key": key, "value": kind},
+                )
+        for key, probe in self.probes.items():
+            if not callable(probe):
+                raise InvalidSettingsError(
+                    f"probes[{key!r}]: must be callable, got {type(probe).__name__}",
+                    hint=_ACCEPTED["probes"],
+                    details={"field": "probes", "key": key, "value": probe},
+                )
         if "skill" in self.executor_kinds:
             raise InvalidSettingsError(
                 "executor_kinds must not contain 'skill': it is built in and cannot be "

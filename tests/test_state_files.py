@@ -144,3 +144,38 @@ def test_pending_damaged_entry(tmp_path) -> None:
         assert lookup("r") is None
     finally:
         set_settings(None)
+
+
+@pytest.mark.parametrize("argv_tail", ("list", "show"))
+@pytest.mark.parametrize(("content", "key"), (("[]", None), ('{"name": 1}', "name")))
+def test_wrong_shape_task_file_cli(tmp_path, capsys, argv_tail, content, key) -> None:
+    from tasksmith import cli, runtime
+
+    store, gid, _ = _cli_store(tmp_path)
+    path = tmp_path / ".tasks" / "tasks" / f"{gid}.json"
+    path.write_text(content, encoding="utf-8")
+    try:
+        argv = ["--root", str(tmp_path), "list"] if argv_tail == "list" else ["--root", str(tmp_path), "show", gid]
+        assert cli.main(argv) == 1
+        err = capsys.readouterr().err
+        assert "error[STORE_CORRUPT]" in err and str(path) in err and "INTERNAL" not in err
+        if key:
+            assert key in err
+    finally:
+        runtime.set_task_store(None)
+        runtime.set_human_channel(None)
+
+
+def test_legacy_and_extra_task_keys_still_load(tmp_path) -> None:
+    import json
+
+    store, gid, _ = _cli_store(tmp_path)
+    path = tmp_path / ".tasks" / "tasks" / f"{gid}.json"
+    base = json.loads(path.read_text(encoding="utf-8"))
+    base.pop("body", None)
+    for key, text in (("html_notes", "<body>h</body>"), ("notes", "plain")):
+        data = {k: v for k, v in base.items() if k not in ("html_notes", "notes")}
+        data[key] = text
+        data["extra_key"] = {"x": 1}
+        path.write_text(json.dumps(data), encoding="utf-8")
+        assert store.get_task(gid)["gid"] == gid

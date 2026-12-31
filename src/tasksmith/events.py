@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Literal, Protocol
 
+from tasksmith.errors import InvalidValueError
+
 __all__ = [
     "EVENT_KINDS",
     "EventKind",
@@ -51,6 +53,14 @@ class TasksmithEvent:
     execution_id: str  # execution_id created once per call
     actor: str  # same value as the actor passed to transition_task
     ts: str  # ISO8601 (UTC)
+
+    def __post_init__(self) -> None:
+        if self.kind not in EVENT_KINDS:
+            raise InvalidValueError(
+                f"unknown event kind {self.kind!r}",
+                hint=f"use one of: {', '.join(EVENT_KINDS)}",
+                details={"field": "kind", "value": self.kind},
+            )
 
 
 class EventSink(Protocol):

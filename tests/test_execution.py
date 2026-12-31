@@ -97,3 +97,89 @@ def test_ghdag_thinker_ask_creates_missing_queue_dir(tmp_path):
     with pytest.raises(TimeoutError):
         th.ask("p", weight="light", timeout=0)
     assert q.is_dir() and list(q.glob("*-order-*.md"))
+
+
+def _route_kwargs(tmp_path):
+    q = tmp_path / "q"
+    q.mkdir()
+    return dict(queue_dir=q, state_dir=tmp_path / "s")
+
+
+_BAD_ENTRIES = ("claude", ("claude", "m", "x"), ("claude", 1), ("", "m"), ("  ", "m"))
+
+
+@pytest.mark.parametrize("entry", _BAD_ENTRIES)
+def test_executor_route_shape_refused(tmp_path, entry):
+    from tasksmith.errors import InvalidValueError
+    from tasksmith.execution import GhdagExecutor
+
+    kw = _route_kwargs(tmp_path)
+    with pytest.raises(InvalidValueError, match=r"route\[1\]") as ei:
+        GhdagExecutor(**kw, route=[("claude", "m"), entry], finish_template="x")
+    assert ei.value.hint
+    assert not any(kw["queue_dir"].iterdir())
+
+
+@pytest.mark.parametrize("entry", _BAD_ENTRIES)
+@pytest.mark.parametrize("weight", ("light", "heavy"))
+def test_thinker_route_shape_refused(tmp_path, entry, weight):
+    from tasksmith.errors import InvalidValueError
+    from tasksmith.execution import GhdagThinker
+
+    kw = _route_kwargs(tmp_path)
+    routes = {"light": [("claude", "m")], "heavy": [("claude", "m")]}
+    routes[weight] = [entry]
+    with pytest.raises(InvalidValueError, match=rf"routes\['{weight}'\]\[0\]") as ei:
+        GhdagThinker(**kw, routes=routes)
+    assert ei.value.hint
+    assert not any(kw["queue_dir"].iterdir())
+
+
+def test_unknown_engine_refused_and_hint_lists_engines(tmp_path):
+    from ghdag.llm import ENGINE_SPECS
+    from tasksmith.errors import InvalidValueError
+    from tasksmith.execution import GhdagExecutor, GhdagThinker
+
+    kw = _route_kwargs(tmp_path)
+    with pytest.raises(InvalidValueError, match="nosuchengine") as ei:
+        GhdagExecutor(**kw, route=[("nosuchengine", "")], finish_template="x")
+    assert all(name in ei.value.hint for name in ENGINE_SPECS)
+    with pytest.raises(InvalidValueError, match="nosuchengine"):
+        GhdagThinker(**kw, routes={"light": [("claude", "")], "heavy": [("nosuchengine", "")]})
+
+
+def test_registered_engine_and_empty_model_accepted(tmp_path, monkeypatch):
+    from ghdag.llm import ENGINE_SPECS
+    from tasksmith.execution import GhdagExecutor, GhdagThinker
+
+    kw = _route_kwargs(tmp_path)
+    monkeypatch.setitem(ENGINE_SPECS, "fake-engine", ENGINE_SPECS["claude"])
+    ex = GhdagExecutor(**kw, route=[["fake-engine", ""], ("claude", "")], finish_template="x")
+    assert ex.route == (("fake-engine", ""), ("claude", ""))
+    th = GhdagThinker(**kw, routes={"light": [("fake-engine", "m")], "heavy": [("claude", "")]})
+    assert th.routes["light"] == (("fake-engine", "m"),)
+
+
+def test_cli_route_with_bare_engine_still_works(tmp_path):
+    from tasksmith import cli, runtime
+
+    runtime.set_task_store(None)
+    runtime.set_human_channel(None)
+    try:
+        assert cli.main(["--root", str(tmp_path), "--route", "claude", "list"]) == 0
+    finally:
+        runtime.set_task_store(None)
+        runtime.set_human_channel(None)
+
+
+def test_executor_kind_callable_checks():
+    from tasksmith.errors import InvalidValueError
+
+    with pytest.raises(InvalidValueError) as ei:
+        ExecutorKind(exists="no", executor=object())
+    assert ei.value.hint and ei.value.details["field"] == "exists"
+    with pytest.raises(InvalidValueError) as ei:
+        ExecutorKind(exists=lambda _: True, executor=object(), names=["a"])
+    assert ei.value.hint and ei.value.details["field"] == "names"
+    ExecutorKind(exists=lambda _: True, executor=object(), names=None)
+    ExecutorKind(exists=lambda _: True, executor=object(), names=lambda: ["a"])

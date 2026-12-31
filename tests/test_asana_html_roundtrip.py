@@ -59,9 +59,6 @@ def test_balanced_parens_stay_inside_link() -> None:
     assert out.endswith(">https://example.com/x_(y)</a>")
 
 
-@pytest.mark.xfail(
-    reason="linkify_text wraps the bare scheme 'http://' left after trimming", strict=True
-)
 def test_bare_scheme_is_not_linked() -> None:
     assert "<a" not in linkify_text("http://.")
 

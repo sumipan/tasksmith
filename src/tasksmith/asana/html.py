@@ -58,7 +58,7 @@ def linkify_text(text: str) -> str:
     pos = 0
     for m in _URL_RE.finditer(src):
         url = _trim_url(m.group(0))
-        if not url or "://" not in url:
+        if not url or "://" not in url or url.split("://", 1)[1] == "":
             continue
         end = m.start() + len(url)
         out.append(escape_text(src[pos : m.start()]))

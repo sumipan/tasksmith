@@ -7,7 +7,16 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 ### Changed
 
 - BREAKING: `tasksmith.body.build_controlled_notes`, `update_meta_field` and `set_start_on` check the values of the keys `state`, `owner`, `flow`, `executor`, `start_on` and `not_before` and raise `InvalidValueError` (with a hint) for a bad one. Other keys are written unchanged.
+- BREAKING: `GhdagExecutor` and `GhdagThinker` check every route entry when built: it must be an `(engine, model)` pair of strings (the model may be `""`) and the engine must be registered with ghdag (`ghdag.llm.ENGINE_SPECS`). Write `(engine, model)` tuples and register custom engines with ghdag (`engine_modules` or `register_engine`) first. A bad entry raises `InvalidValueError` with a hint.
+- BREAKING: `Settings` refuses a non-callable `executor_exists`, `executor_kinds` or `probes` that is not a mapping, a value of `executor_kinds` that is not an `ExecutorKind`, and a non-callable value of `probes`; `ExecutorKind` refuses a non-callable `exists` or `names`. Pass callables and `ExecutorKind` objects (`names=None` stays valid).
+- BREAKING: `TasksmithEvent` refuses a `kind` that is not in `EVENT_KINDS` with `InvalidValueError`. Use one of those words.
 - `serialize_sections` escapes a line of a section text that would read as a section heading.
+
+### Fixed
+
+- A local task file that is valid JSON of the wrong shape (not an object, or a known key with the wrong type) is reported as `STORE_CORRUPT` with the file path and key, instead of `INTERNAL`.
+- `record_human_reply` with `revise` reports the state the task was stored in (it can be `REVIEW` when judgments are open), in the result, the event and the metrics record.
+- `linkify_text` no longer wraps a bare scheme such as `http://.` in a link.
 
 ### Added
 

@@ -46,3 +46,28 @@ def test_local_tz_follows_settings(zone: str) -> None:
         assert local_tz() == ZoneInfo(zone)
     finally:
         set_settings(None)
+
+
+def test_executor_exists_must_be_callable() -> None:
+    with pytest.raises(InvalidSettingsError) as ei:
+        Settings(state_dir=Path("."), project_id=None, executor_exists="no")  # type: ignore[arg-type]
+    assert ei.value.details["field"] == "executor_exists" and ei.value.hint
+
+
+@pytest.mark.parametrize("field", ["executor_kinds", "probes"])
+def test_mapping_fields_must_be_mappings(field: str) -> None:
+    with pytest.raises(InvalidSettingsError) as ei:
+        _build(**{field: [1]})
+    assert ei.value.details["field"] == field and ei.value.hint
+
+
+def test_executor_kinds_values_must_be_executor_kind() -> None:
+    with pytest.raises(InvalidSettingsError) as ei:
+        _build(executor_kinds={"k": object()})
+    assert ei.value.details["field"] == "executor_kinds" and ei.value.details["key"] == "k"
+
+
+def test_probe_values_must_be_callable() -> None:
+    with pytest.raises(InvalidSettingsError) as ei:
+        _build(probes={"mine": 3})
+    assert ei.value.details["field"] == "probes" and ei.value.details["key"] == "mine"
