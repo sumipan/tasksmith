@@ -117,3 +117,21 @@ def test_open_decisions_in_objective_is_not_a_judgment(tmp_path):
     finally:
         set_settings(None)
     assert all(v.rule_id != "design_doc.judgment_in_objective" for v in violations)
+
+
+@pytest.mark.parametrize(
+    "value", ["2026-02-30T09:00", "2026-01-31T25:99"]
+)
+def test_not_before_rejects_what_parse_check_at_rejects(value):
+    with pytest.raises(InvalidValueError):
+        update_meta_field(_body(), "not_before", value, create=True)
+
+
+@pytest.mark.parametrize(
+    "value", ["2026-01-31T09:00:00.500000+00:00", "2026-01-31T09:00+0900"]
+)
+def test_not_before_accepts_what_parse_check_at_accepts(value):
+    from tasksmith.external import parse_check_at
+
+    parse_check_at(value)
+    update_meta_field(_body(), "not_before", value, create=True)

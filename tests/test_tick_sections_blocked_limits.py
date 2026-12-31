@@ -19,7 +19,6 @@ from tasksmith.body import (
     build_controlled_notes,
     parse_meta_field,
     parse_sections,
-    update_meta_field,
 )
 from tasksmith.execution import GhdagExecutor, set_executor
 from tasksmith.external import format_check_at

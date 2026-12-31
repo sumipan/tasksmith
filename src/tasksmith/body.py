@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
 from tasksmith._dates import DATE_RE
@@ -163,7 +163,7 @@ def _enum_value(x: Any) -> str:
 
 _EXECUTOR_REF_RE = re.compile(r"^([a-z][a-z0-9_-]*):(\S+)$")
 _CHECK_AT_RE = re.compile(
-    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})?$"
+    r"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})?$"
 )
 _DATE_HINT = "pass a calendar date in YYYY-MM-DD form, such as 2026-01-31"
 _CHECK_AT_HINT = (
@@ -171,6 +171,25 @@ _CHECK_AT_HINT = (
     "optionally with Z or +HH:MM"
 )
 _CHECKED_KEYS = frozenset({"state", "owner", "flow", "executor", "start_on", "not_before"})
+
+
+def _check_at_ok(raw: str) -> bool:
+    """Accept exactly what ``external.parse_check_at`` accepts."""
+    if "T" in raw and ("+" in raw[10:] or "-" in raw[10:] or raw.endswith("Z")):
+        try:
+            datetime.fromisoformat(raw)
+            return True
+        except ValueError:
+            pass
+    m = _CHECK_AT_RE.match(raw)
+    if not m:
+        return False
+    try:
+        y, mo, d, hh, mm = (int(x) for x in m.groups())
+        datetime(y, mo, d, hh, mm)
+    except ValueError:
+        return False
+    return True
 
 
 def _check_meta_value(key: str, value: object) -> None:
@@ -204,7 +223,7 @@ def _check_meta_value(key: str, value: object) -> None:
             valid = False
         if not valid:
             raise InvalidValueError(message, hint=_DATE_HINT)
-    elif not _CHECK_AT_RE.match(text.strip()):
+    elif not _check_at_ok(text.strip()):
         raise InvalidValueError(message, hint=_CHECK_AT_HINT)
 
 
