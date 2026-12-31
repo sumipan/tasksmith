@@ -180,8 +180,11 @@ def _check_meta_value(key: str, value: object) -> None:
     text = _enum_value(value)
     message = f"invalid {key}: {text!r}"
     if key in ("state", "owner", "flow"):
-        enum = {"state": PipelineState, "owner": OwnerType, "flow": FlowType}[key]
-        allowed = [m.value for m in enum]
+        allowed: list[str] = {
+            "state": [m.value for m in PipelineState],
+            "owner": [m.value for m in OwnerType],
+            "flow": [m.value for m in FlowType],
+        }[key]
         if text not in allowed:
             raise InvalidValueError(
                 message, hint=f"{key} must be one of: {', '.join(allowed)}"
