@@ -1,4 +1,7 @@
-"""Bundled JSON Schemas (draft 2020-12) for hand-written input files."""
+"""Bundled JSON Schemas (draft 2020-12).
+
+For hand-written input files and for the reply a Thinker returns to record_human_reply.
+"""
 
 from __future__ import annotations
 
@@ -7,6 +10,7 @@ from typing import Any
 from tasksmith._dates import DATE_PATTERN
 from tasksmith.errors import InvalidValueError, TasksmithError
 from tasksmith.fields import FIELDS, Field
+from tasksmith.model import HUMAN_DECISIONS, HUMAN_REPLY_KEYS
 from tasksmith.sections import ALLOWED_KEYS, ALLOWED_TOP_LEVEL_KEYS
 from tasksmith.settings import HHMM_PATTERN, SETTINGS_FILE_KEYS
 
@@ -14,7 +18,7 @@ __all__ = ["SCHEMA_NAMES", "field_schema", "get_schema", "intake_item_schema"]
 
 _DRAFT = "https://json-schema.org/draft/2020-12/schema"
 
-SCHEMA_NAMES: tuple[str, ...] = ("intake-items", "sections", "settings")
+SCHEMA_NAMES: tuple[str, ...] = ("human-reply", "intake-items", "sections", "settings")
 
 
 def field_schema(field: Field) -> dict[str, Any]:
@@ -216,7 +220,96 @@ def _settings_schema() -> dict[str, Any]:
     }
 
 
+_STR_OR_LIST: dict[str, Any] = {
+    "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}, {"type": "null"}]
+}
+
+_HUMAN_REPLY_PROPERTY_SCHEMAS: dict[str, dict[str, Any]] = {
+    "decision": {
+        "type": "string",
+        "enum": list(HUMAN_DECISIONS),
+        "description": "What the human decided.",
+    },
+    "choice": {
+        "type": ["string", "null"],
+        "description": "One of the task's options; an empty string counts as absent.",
+    },
+    "note": {"type": ["string", "null"], "description": "Free text recorded with the decision."},
+    "due_on": {
+        "type": ["string", "null"],
+        "anyOf": [{"const": ""}, {"pattern": DATE_PATTERN}],
+        "description": "New due date YYYY-MM-DD; required for defer and replan; an empty string counts as absent.",
+    },
+    "cascade": {"type": "boolean", "description": "For replan: also move dependent tasks."},
+    "split": {
+        "type": "array",
+        "items": {"type": "string"},
+        "description": "For replan: titles of subtasks.",
+    },
+    "executor": {"type": ["string", "null"], "description": "For fill: executor of the task."},
+    "deliverables": dict(_STR_OR_LIST, description="For fill: deliverables, one string or a list."),
+    "acceptance": dict(_STR_OR_LIST, description="For fill: acceptance criteria, one string or a list."),
+    "judgment_choice": {
+        "type": ["string", "null"],
+        "description": "For fill: option chosen for the open decision.",
+    },
+}
+
+
+def _human_reply_schema() -> dict[str, Any]:
+    return {
+        "$schema": _DRAFT,
+        "title": "tasksmith human reply interpretation",
+        "description": (
+            "The one JSON object a Thinker returns to record_human_reply. "
+            "Rules JSON Schema cannot express: when the task has options, choice must match one "
+            "of them (case-insensitive); due_on must be a real calendar date later than today in "
+            "Settings.timezone; keys not listed are ignored; for executor, deliverables, "
+            "acceptance and judgment_choice, and for cascade and split outside replan, the check "
+            "does not reject other types, and record_human_reply ignores such values."
+        ),
+        "type": "object",
+        "properties": {k: _HUMAN_REPLY_PROPERTY_SCHEMAS[k] for k in HUMAN_REPLY_KEYS},
+        "required": ["decision"],
+        "allOf": [
+            {
+                "if": {
+                    "properties": {"decision": {"enum": ["defer", "replan"]}},
+                    "required": ["decision"],
+                },
+                "then": {
+                    "required": ["due_on"],
+                    "properties": {"due_on": {"type": "string", "minLength": 1}},
+                },
+            },
+            {
+                "if": {"properties": {"decision": {"const": "replan"}}, "required": ["decision"]},
+                "then": {"required": ["cascade"]},
+            },
+        ],
+        "examples": [
+            {"decision": "approve", "choice": "A", "note": None},
+            {
+                "decision": "replan",
+                "due_on": "2999-12-31",
+                "cascade": False,
+                "split": ["<subtask title>"],
+                "note": "<reason>",
+            },
+            {
+                "decision": "fill",
+                "executor": "skill:<name>",
+                "deliverables": ["<deliverable>"],
+                "acceptance": "<criterion>",
+                "judgment_choice": "A",
+            },
+        ],
+    }
+
+
 def get_schema(name: str) -> dict[str, Any]:
+    if name == "human-reply":
+        return _human_reply_schema()
     if name == "settings":
         return _settings_schema()
     if name == "sections":

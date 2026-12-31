@@ -282,6 +282,12 @@ def new_external_body(
     report_to: str | None = None,
     check_in_quiet: bool = False,
 ) -> str:
+    """Build the body of an EXTERNAL task: ``owner: EXTERNAL``, ``state: READY``, ``flow: dag`` and the ``check*`` keys.
+
+    ``check_at`` is written in ``Settings.timezone`` at minute precision, so ``Settings`` must be
+    installed (else ``NotConfiguredError``). ``check_window``, ``params`` (one JSON object),
+    ``report_to`` and ``check_in_quiet`` are written only when given.
+    """
     body = build_controlled_notes(
         objective=objective,
         owner=OwnerType.EXTERNAL,
@@ -307,6 +313,13 @@ def new_external_body(
 
 
 def parse_check_params(sections: dict[str, str]) -> dict[str, str]:
+    """Return the ``check_params`` JSON object of ``sections``.
+
+    ``sections`` comes from ``tasksmith.body.parse_sections``, not the body string.
+
+    Returns ``{}`` when the key is missing or blank, and also ``{}`` when the value is malformed
+    (not JSON, not an object, or a key or value that is not a string).
+    """
     raw = parse_meta_field(sections, "check_params")
     parsed = _parse_check_params(raw)
     return parsed if parsed is not None else {}

@@ -297,7 +297,11 @@ def parse_start_on(body: str | None) -> str | None:
 
 
 def parse_state(body: str | None) -> str | None:
-    """Read ``state:`` of the control metadata; ``None`` for an empty body or one without sections."""
+    """Read ``state:`` of the control metadata; ``None`` for an empty body or one without sections.
+
+    Also ``None`` when there is no ``state:`` line or its value is blank. The value is returned
+    as written, not checked against ``PipelineState``.
+    """
     if not body:
         return None
     sections = parse_sections(body)
@@ -307,6 +311,7 @@ def parse_state(body: str | None) -> str | None:
 
 
 def task_state(task: dict) -> str | None:
+    """Return ``parse_state`` of ``task["body"]``; ``None`` when the dict has no body or the body has no state."""
     return parse_state(task.get("body"))
 
 

@@ -30,6 +30,7 @@ def test_rejects_non_dates(value: str) -> None:
 
 
 def test_schema_patterns_are_date_pattern() -> None:
-    patterns = _patterns(get_schema("intake-items"))
-    assert patterns
-    assert all(p == DATE_PATTERN == r"^\d{4}-\d{2}-\d{2}$" for p in patterns)
+    for name in ("intake-items", "human-reply"):
+        patterns = _patterns(get_schema(name))
+        assert patterns
+        assert all(p == DATE_PATTERN == r"^\d{4}-\d{2}-\d{2}$" for p in patterns)

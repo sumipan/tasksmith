@@ -8,11 +8,29 @@ from enum import Enum
 __all__ = [
     "FLOW_DAG",
     "FLOW_PERSONAL",
+    "HUMAN_DECISIONS",
+    "HUMAN_REPLY_KEYS",
     "FlowType",
     "OwnerType",
     "PipelineState",
     "Violation",
 ]
+
+
+# Vocabulary of the JSON object a Thinker returns to record_human_reply.
+HUMAN_DECISIONS: tuple[str, ...] = ("approve", "done", "revise", "reject", "defer", "unclear", "fill", "replan")
+HUMAN_REPLY_KEYS: tuple[str, ...] = (
+    "decision",
+    "choice",
+    "note",
+    "due_on",
+    "cascade",
+    "split",
+    "executor",
+    "deliverables",
+    "acceptance",
+    "judgment_choice",
+)
 
 
 class FlowType(str, Enum):

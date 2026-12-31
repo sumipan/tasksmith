@@ -6,6 +6,8 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 
 ### Added
 
+- New schema `human-reply` (`tasksmith schema show human-reply`) describes the JSON object a `Thinker` returns to `record_human_reply`; its examples pass `collect_human_reply_violations`. The decision and key names are shared constants in `tasksmith.model`.
+- `tasksmith.external.new_external_body`, `tasksmith.external.parse_check_params`, `tasksmith.body.parse_state` and `tasksmith.body.task_state` are now listed in the public API table and have full docstrings.
 - `tasksmith.settings.load_settings_file` and `settings_from_mapping` build a checked `Settings` from a JSON settings file or a decoded mapping without installing it; unknown keys and bad values raise `InvalidSettingsError`. New public names `SETTINGS_FILE_KEYS` and `HHMM_PATTERN`, new schema `settings` (`tasksmith schema show settings`), and `InvalidSettingsError` from `Settings(...)` now carries a `hint`.
 - `tasksmith.runtime.set_event_sink` installs an `EventSink` once, and `tasksmith.runtime.event_sink` returns it. `tick`, `finish-node`, `request-human` and `record-human-reply` send events to it when no `event_sink=` keyword is given, including through `tasksmith.cli.main` and the MCP tools.
 - `tasksmith.mcp.serve(stdin, stdout, *, extra_instructions=None)` appends the given text to the bundled `initialize` instructions after a blank line.

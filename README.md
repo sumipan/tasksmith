@@ -81,7 +81,7 @@ AI nodes (ghdag `Executor`) and human nodes (`HumanChannel`) are described in [C
 
 ### Replies to a human request
 
-`record_human_reply` (CLI `record-human-reply`) accepts a reply only for a `WAITING_HUMAN` or `REVIEW` task, and only when the ref belongs to that task. The `Thinker` returns one JSON object with a decision, and fixed checks (`collect_human_reply_violations`) run before anything is written.
+`record_human_reply` (CLI `record-human-reply`) accepts a reply only for a `WAITING_HUMAN` or `REVIEW` task, and only when the ref belongs to that task. The `Thinker` returns one JSON object with a decision, and fixed checks (`collect_human_reply_violations`) run before anything is written. The shape of that object is printed by `tasksmith schema show human-reply`.
 
 | Decision | Effect |
 |----------|--------|
@@ -248,7 +248,7 @@ python -m tasksmith [--root DIR] [--queue-dir DIR] [--route ENGINE[:MODEL]]... [
 |---------|----------------------------|--------------|--------|
 | `fields` | | List task field definitions | no |
 | `schema list` | | List bundled JSON Schema names | no |
-| `schema show` | `NAME` (`intake-items`, `sections` or `settings`) | Print one bundled JSON Schema (draft 2020-12) for a hand-written input file | no |
+| `schema show` | `NAME` (`human-reply`, `intake-items`, `sections` or `settings`) | Print one bundled JSON Schema (draft 2020-12) for a hand-written input file or for the reply a `Thinker` returns | no |
 | `list` | | List tasks with filters | no |
 | `show` | `task_gid`; `--history N` (default `5`) | Show one task and its latest stories | no |
 | `tags` | `--finished-since`, `--finished-until` (ISO instants; `--finished-until` is exclusive) | Summarize tasks by tag | no |
@@ -347,11 +347,11 @@ The table below is the public API. Any module or name not listed is internal and
 |--------|-------|
 | `tasksmith` | `LocalTaskStore`, `TaskNotFoundError`, `TaskStore`, `TaskStoreError`, `TasksmithError`, `__version__` |
 | `tasksmith.asana` | `AsanaAPIError`, `AsanaClient`, `AsanaConfigError`, `AsanaError`, `AsanaRateLimitError`, `AsanaTaskStore` |
-| `tasksmith.body` | `FORMAT_MARKER`, `FORMAT_VERSION`, `build_controlled_notes`, `format_version`, `is_controlled_notes`, `parse_meta_field`, `parse_sections`, `parse_start_on`, `set_start_on`, `update_meta_field` |
+| `tasksmith.body` | `FORMAT_MARKER`, `FORMAT_VERSION`, `build_controlled_notes`, `format_version`, `is_controlled_notes`, `parse_meta_field`, `parse_sections`, `parse_start_on`, `parse_state`, `set_start_on`, `task_state`, `update_meta_field` |
 | `tasksmith.cli` | `main` |
 | `tasksmith.events` | `EventKind`, `EventSink`, `NullSink`, `TasksmithEvent`, `safe_emit`, `utc_now_iso` |
 | `tasksmith.execution` | `EngineFailed`, `EngineUnavailable`, `Executor`, `ExecutorKind`, `GhdagExecutor`, `GhdagThinker`, `QuotaSetupError`, `Thinker`, `executor`, `executor_kind`, `parse_executor`, `set_executor`, `set_thinker`, `thinker` |
-| `tasksmith.external` | `ExternalValueError`, `Probe`, `ProbeResult`, `ProbeStatus`, `parse_check_at` |
+| `tasksmith.external` | `ExternalValueError`, `Probe`, `ProbeResult`, `ProbeStatus`, `new_external_body`, `parse_check_at`, `parse_check_params` |
 | `tasksmith.fields` | `FieldValueError` |
 | `tasksmith.file_channel` | `FileChannel` |
 | `tasksmith.gates` | `check_design_doc` |
@@ -430,7 +430,7 @@ error[NOT_FOUND]: task not found: 999
 | Task store | `tasksmith.TaskStore`: `get_task`, `list_tasks`, `get_task_stories`, `create_task`, `create_subtask`, `update_task`, `add_comment`, `ai_actor_names` | `LocalTaskStore` | `tasksmith.runtime.set_task_store` | Task and story dict shapes and exceptions on missing ids are in the `tasksmith.store.TaskStore` docstrings; task dicts include `completed_at` (ISO 8601 UTC or `None`) and `list_tasks` returns completed tasks too |
 | Human channel | `tasksmith.human.HumanChannel`: `ask`, `follow_up`, `announce`, `link` | `tasksmith.file_channel.FileChannel` | `tasksmith.runtime.set_human_channel` | `ask` returns an opaque ref; `follow_up`, `announce` and `link` behave as in `HumanChannel` |
 | Executor | `tasksmith.execution.Executor`: `used`, `submit`, `failure` | `GhdagExecutor` | `tasksmith.execution.set_executor` | `used`, `submit` and `failure` are idempotent; a custom executor must arrange `finish_node` with the standard result markers |
-| Thinker | `tasksmith.execution.Thinker`: `ask` | `GhdagThinker` | `tasksmith.execution.set_thinker` | `ask(prompt, *, weight, timeout) -> str`; core uses `weight="light"`, `timeout=600` |
+| Thinker | `tasksmith.execution.Thinker`: `ask` | `GhdagThinker` | `tasksmith.execution.set_thinker` | `ask(prompt, *, weight, timeout) -> str`; core uses `weight="light"`, `timeout=600`; the reply to `record_human_reply` must contain one JSON object matching `tasksmith schema show human-reply` |
 
 `GhdagExecutor` runs the `llm` step with ghdag permission `readonly_observe` by default; pass `permission=` (a name from `ghdag.llm.PERMISSIONS`) to choose another, for example `permission="dangerous_full_access"` to restore the earlier behavior for tasks that must write. The permission name shows in the RUNNING comment, and in the BLOCKED comment when a run fails. Other extension points:
 - `Probe`: a callable returning `ProbeResult` (`status` as `ProbeStatus`, optional `report`, `notify`), registered in `Settings.probes` (see [Control metadata](#control-metadata)).

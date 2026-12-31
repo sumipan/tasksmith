@@ -30,7 +30,7 @@ from tasksmith.execution import thinker
 from tasksmith.gates import check_design_doc, format_violations_comment
 from tasksmith.language import language
 from tasksmith.metrics import append_metrics
-from tasksmith.model import FlowType, OwnerType, PipelineState
+from tasksmith.model import HUMAN_DECISIONS, FlowType, OwnerType, PipelineState
 from tasksmith.pending import clear_review_request
 from tasksmith.reconcile import (
     ReconcileNode,
@@ -158,9 +158,6 @@ class RecordHumanReplyResult:
     note: str | None
     transitioned_to: str
     violations: list[str] = field(default_factory=list)
-
-
-_HUMAN_DECISIONS = ("approve", "done", "revise", "reject", "defer", "unclear", "fill", "replan")
 
 
 def _colon_class() -> str:
@@ -907,7 +904,7 @@ def collect_human_reply_violations(
         return [language().violations["human_reply.json_missing"]]
     v: list[str] = []
     decision = payload.get("decision")
-    if decision not in _HUMAN_DECISIONS:
+    if decision not in HUMAN_DECISIONS:
         v.append(
             language().violations["human_reply.decision_invalid"]
         )

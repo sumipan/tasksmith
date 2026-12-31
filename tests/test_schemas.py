@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import copy
 import json
+from datetime import date
 
 import pytest
 from jsonschema import Draft202012Validator
 
 from tasksmith import cli, mcp
+from tasksmith.human import collect_human_reply_violations
 from tasksmith.intake import _KNOWN_ITEM_KEYS, register_items
 from tasksmith.local import LocalTaskStore
 from tasksmith.schemas import SCHEMA_NAMES, get_schema
@@ -44,9 +46,12 @@ def _register(items, tmp_path):
 
 def test_schema_list(capsys):
     assert cli.main(["schema", "list"]) == 0
-    assert capsys.readouterr().out.split() == ["intake-items", "sections", "settings"]
+    assert capsys.readouterr().out.split() == list(SCHEMA_NAMES)
     assert cli.main(["schema", "list", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out) == ["intake-items", "sections", "settings"]
+    listed = json.loads(capsys.readouterr().out)
+    assert listed == list(SCHEMA_NAMES)
+    assert "human-reply" in listed
+    assert {"intake-items", "sections", "settings"} <= set(listed)
 
 
 @pytest.mark.parametrize("name", SCHEMA_NAMES)
@@ -81,6 +86,8 @@ def test_examples_valid(installed, tmp_path):
             if name == "sections":
                 _, violations = sections_config_from_mapping(example)
                 assert violations == []
+            elif name == "human-reply":
+                assert collect_human_reply_violations(example, choices=["A", "B"], today=date(2030, 1, 1)) == []
             elif name == "settings":
                 settings_from_mapping(example, executor_exists=lambda _: True, base_dir=tmp_path)
             else:
