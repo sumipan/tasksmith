@@ -338,6 +338,12 @@ def reconcile(
     warnings: list[str] = []
     if not ai_names:
         warnings.append(language().messages["reconcile.warning.ai_actor_unknown"])
+        cause = getattr(task_store(), "ai_actor_error", None)
+        if isinstance(cause, str) and cause:
+            warnings.append(
+                f"ai actor name lookup failed ({cause}); check that writer_token is valid "
+                "and Asana is reachable; the next tick tries again"
+            )
 
     # The source of truth for dependencies is body depends_on: (the paid dependency API is not used)
     deps_map: dict[str, list[str]] = {}

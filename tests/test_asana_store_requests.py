@@ -293,3 +293,16 @@ def test_reader_token_defaults_to_writer_token() -> None:
 def test_empty_required_settings_raise_config_error(kw: dict) -> None:
     with pytest.raises(AsanaConfigError):
         Harness({}, **kw)
+
+
+def test_ai_actor_lookup_failure_sets_error_and_retries() -> None:
+    h = Harness(
+        {("GET", "/users/me"): [AsanaAPIError("Asana API error: HTTP 401"), {"data": {"name": "bot"}}]}
+    )
+    assert h.store.ai_actor_names() == frozenset()
+    assert h.store.ai_actor_error is not None
+    assert "AsanaAPIError" in h.store.ai_actor_error
+    assert "wtok" not in h.store.ai_actor_error
+    assert h.store.ai_actor_names() == frozenset({"bot"})
+    assert h.store.ai_actor_error is None
+    assert len(h.writer.to("GET", "/users/me")) == 2
