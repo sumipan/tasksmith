@@ -279,7 +279,7 @@ def _unreadable_external_line(
 def _report_unreadable_external_review(
     rows: Sequence[dict[str, Any]], *, now_dt: datetime, messages: list[str]
 ) -> None:
-    for task in flatten_incomplete_tasks(rows):
+    for task in flatten_incomplete_tasks(list(rows)):
         body = task.get("body")
         if not isinstance(body, str) or not is_controlled_notes(body):
             continue
@@ -332,7 +332,7 @@ def _block_failed_running_ai_nodes(
     dry_run: bool,
     messages: list[str],
 ) -> None:
-    for task in flatten_incomplete_tasks(rows):
+    for task in flatten_incomplete_tasks(list(rows)):
         body = task.get("body")
         if not isinstance(body, str) or not is_controlled_notes(body):
             continue
