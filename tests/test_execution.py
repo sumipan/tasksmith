@@ -16,7 +16,7 @@ def test_engine_state(monkeypatch, tmp_path, caplog, exc, s, ok):
     if exc:
         with caplog.at_level(logging.WARNING, logger="tasksmith.execution"):
             assert _engine_available("e", p := tmp_path / "q.json")
-        assert [(x.name, x.levelno) for x in caplog.records] == [("tasksmith.execution", logging.WARNING)] and str(p) in caplog.records[0].getMessage()
+        assert [(x.name, x.levelno) for x in caplog.records] == [("tasksmith.execution", logging.WARNING)] and str(p) in caplog.records[0].getMessage() and "quota state file" in caplog.records[0].getMessage()
     else:
         assert _engine_available("e", tmp_path / "q.json") is ok
 @pytest.mark.parametrize("factory", (lambda: ExecutorKind(exists=lambda _: True, executor=object(), relaxed_design_doc=True), lambda: ExecutorKind((lambda _: True), object(), True)))

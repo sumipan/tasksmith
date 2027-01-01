@@ -4,7 +4,16 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 
 ## Unreleased
 
+### Changed
+
+- The digest state warnings (read failed, parse failed, type invalid), the quota state warning and the unreadable-job-status, unreadable EXTERNAL field and AI actor name warnings now say what to do next. Levels and behavior are unchanged.
+
 ### Fixed
+
+- The failed-job sweep reports `failed_job gid=...: could not read job status (...)` when the executor cannot read the status of a RUNNING task; the task stays RUNNING and the sweep goes on with the next task.
+- Unreadable `check_at` / `check_window` of an EXTERNAL task are reported with the field, the raw value and the accepted form, in the design document gate, on later ticks while the task is in REVIEW, and when a probe is skipped.
+- A failed AI actor name lookup is reported with its cause (`AsanaTaskStore.ai_actor_error`) as an extra reconcile warning; the lookup is retried on the next call.
+- `aggregate_metrics` logs a warning naming the fields with non-numeric values; they still count as 0.
 
 - `record_human_reply` reads only the last fenced block of the interpreted reply; an example block before the answer is ignored, and a broken or unclosed last block is reported as `human_reply.json_missing` instead of falling back to an earlier block.
 

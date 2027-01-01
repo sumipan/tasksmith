@@ -777,15 +777,15 @@ def _load_digest_state(path: Path) -> dict[str, Any]:
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as e:
-        _log.warning("digest state %s: read failed (%s)", path, e)
+        _log.warning("digest state %s: read failed (%s); check the file permissions or delete the file to start from an empty digest state", path, e)
         return {}
     try:
         data = json.loads(text)
     except json.JSONDecodeError as e:
-        _log.warning("digest state %s: parse failed (%s)", path, e)
+        _log.warning("digest state %s: parse failed (%s); fix the JSON or delete the file to start from an empty digest state", path, e)
         return {}
     if not isinstance(data, dict):
-        _log.warning("digest state %s: type invalid (expected object)", path)
+        _log.warning("digest state %s: type invalid (expected object); replace the content with a JSON object or delete the file", path)
         return {}
     return data
 
