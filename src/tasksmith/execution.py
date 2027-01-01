@@ -354,7 +354,9 @@ def _engine_available(engine: str, quota_state_path: Path | None) -> bool:
         snap = QuotaGate(state_path=quota_state_path).snapshot()
     except (OSError, ValueError) as exc:
         _log.warning(
-            "failed to read quota state at %s for engine %s: %s; fix or delete the quota state file; until then the engine is treated as available",
+            "failed to read quota state at %s for engine %s: %s; "
+            "fix or delete the quota state file; "
+            "until then the engine is treated as available",
             quota_state_path,
             engine,
             exc,
