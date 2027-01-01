@@ -228,6 +228,60 @@ def test_uninterpretable_reply_applies_nothing_and_goes_to_review(thinker, reply
     assert pending.lookup(ref) is not None
 
 
+def _block(**payload) -> str:
+    return "```json\n" + json.dumps(payload) + "\n```"
+
+
+def test_last_fenced_block_wins_over_example(thinker):
+    gid, ref = _waiting_task()
+    thinker.reply = (
+        "The format looks like this:\n"
+        + _block(decision="approve")
+        + "\nThe human declined, so the answer is:\n"
+        + _block(decision="reject")
+    )
+
+    result = _reply(gid, ref)
+
+    assert result.decision == "reject"
+    assert _state(gid) != "DONE"
+
+
+@pytest.mark.parametrize("tail", ['```json\n{"decision": \n```', '```json\n{"decision": "done"}'])
+def test_broken_or_unclosed_last_block_is_json_missing(thinker, tail):
+    gid, ref = _waiting_task()
+    before = _read(gid)[1]
+    thinker.reply = _block(decision="approve") + "\n" + tail
+
+    result = _reply(gid, ref)
+
+    assert result.decision == "unclear"
+    assert _state(gid) == "REVIEW"
+    assert language().violations["human_reply.json_missing"] in result.violations
+    _, sections = _read(gid)
+    assert sections["draft"] == before["draft"]
+    assert sections["judgments"] == before["judgments"]
+
+
+def test_bare_object_without_fence_is_read(thinker):
+    gid, ref = _waiting_task()
+    thinker.reply = json.dumps({"decision": "done", "choice": "A"})
+
+    _reply(gid, ref)
+
+    assert _state(gid) == "DONE"
+
+
+def test_backticks_inside_note_do_not_split_block(thinker):
+    gid, ref = _waiting_task()
+    note = "use ```code``` here"
+    thinker.says(decision="done", choice="A", note=note)
+
+    result = _reply(gid, ref)
+
+    assert result.note == note
+
+
 def test_violation_reasons():
     messages = language().violations
     assert collect_human_reply_violations(None, choices=["A"]) == [messages["human_reply.json_missing"]]

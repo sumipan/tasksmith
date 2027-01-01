@@ -4,6 +4,10 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 
 ## Unreleased
 
+### Fixed
+
+- `record_human_reply` reads only the last fenced block of the interpreted reply; an example block before the answer is ignored, and a broken or unclosed last block is reported as `human_reply.json_missing` instead of falling back to an earlier block.
+
 ## [0.16.0] - 2026-12-29
 
 ### Added

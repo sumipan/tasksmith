@@ -445,7 +445,7 @@ Modules under `src/tasksmith/`, grouped by area; each appears in one row.
 | Entry points | `__init__`, `__main__` | Package exports and `python -m tasksmith` |
 | Frontends | `cli`, `mcp`, `frontend`, `operations`, `ops`, `schemas` | CLI and MCP server over one command registry, shared error mapping, task operations on the field table |
 | Pipeline | `tick`, `transition`, `reconcile`, `gates`, `sections` | Advance nodes, state transitions and rollup, read-only classification, design gates, section assignment |
-| Human and external nodes | `human`, `file_channel`, `pending`, `external` | Human requests and replies, file-backed channel, pending ref map, EXTERNAL probes |
+| Human and external nodes | `human`, `file_channel`, `pending`, `external`, `_decisions` | Human requests and replies, file-backed channel, pending ref map, EXTERNAL probes |
 | Intake | `intake` | Register tasks from line items with shared tags |
 | Execution | `execution` | AI node execution through ghdag |
 | Task body and fields | `body`, `model`, `fields`, `tags`, `_dates` | `tasksmith/v1` body format, vocabulary, field definitions, tag summaries |
