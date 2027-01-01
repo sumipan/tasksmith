@@ -166,6 +166,7 @@ class AsanaTaskStore:
         self._index_tag_cache: dict[str, str] = {}
         self._user_tag_cache: dict[str, dict[str, str]] = {}
         self._ai_names: frozenset[str] | None = None
+        self.ai_actor_error: str | None = None
         self.calls = 0
 
     def _make_client(self, role: Literal["writer", "reader"]) -> Any:
@@ -329,8 +330,17 @@ class AsanaTaskStore:
             return self._ai_names
         try:
             name = api.writer_display_name(client=self._writer())
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            lines = str(exc).splitlines()
+            first = lines[0] if lines else ""
+            reason = f"{type(exc).__name__}: {first}"
+            self.ai_actor_error = reason
+            _log.warning(
+                "AI actor name lookup failed (%s); check writer_token and network access to Asana",
+                reason,
+            )
             return frozenset()
+        self.ai_actor_error = None
         self._ai_names = frozenset({name}) if name else frozenset()
         return self._ai_names
 

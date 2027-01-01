@@ -11,18 +11,23 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 - BREAKING: `Settings` refuses a non-callable `executor_exists`, `executor_kinds` or `probes` that is not a mapping, a value of `executor_kinds` that is not an `ExecutorKind`, and a non-callable value of `probes`; `ExecutorKind` refuses a non-callable `exists` or `names`. Pass callables and `ExecutorKind` objects (`names=None` stays valid).
 - BREAKING: `TasksmithEvent` refuses a `kind` that is not in `EVENT_KINDS` with `InvalidValueError`. Use one of those words.
 - `serialize_sections` escapes a line of a section text that would read as a section heading.
+- The digest state warnings (read failed, parse failed, type invalid), the quota state warning and the unreadable-job-status, unreadable EXTERNAL field and AI actor name warnings now say what to do next. Levels and behavior are unchanged.
 
 ### Fixed
 
 - A local task file that is valid JSON of the wrong shape (not an object, or a known key with the wrong type) is reported as `STORE_CORRUPT` with the file path and key, instead of `INTERNAL`.
 - `record_human_reply` with `revise` reports the state the task was stored in (it can be `REVIEW` when judgments are open), in the result, the event and the metrics record.
 - `linkify_text` no longer wraps a bare scheme such as `http://.` in a link.
+- The failed-job sweep reports `failed_job gid=...: could not read job status (...)` when the executor cannot read the status of a RUNNING task; the task stays RUNNING and the sweep goes on with the next task.
+- Unreadable `check_at` / `check_window` of an EXTERNAL task are reported with the field, the raw value and the accepted form, in the design document gate, on later ticks while the task is in REVIEW, and when a probe is skipped.
+- A failed AI actor name lookup is reported with its cause (`AsanaTaskStore.ai_actor_error`) as an extra reconcile warning; the lookup is retried on the next call.
+- `aggregate_metrics` logs a warning naming the fields with non-numeric values; they still count as 0.
+- `record_human_reply` reads only the last fenced block of the interpreted reply; an example block before the answer is ignored, and a broken or unclosed last block is reported as `human_reply.json_missing` instead of falling back to an earlier block.
 
 ### Added
 
 - `reconcile` lists a fixed-format task whose `owner` or `state` is not a known value as `unmanaged`, even with a pending dependency, and adds one warning line with the fix. `tick` passes the lines on in its messages and `warnings`; the `reconcile` text output prints them as `warning:` lines.
 - Each row of `list` (CLI JSON, text and the MCP tool) has a `problem` key with the same text, or `null`.
-
 - New schema `human-reply` (`tasksmith schema show human-reply`) describes the JSON object a `Thinker` returns to `record_human_reply`; its examples pass `collect_human_reply_violations`. The decision and key names are shared constants in `tasksmith.model`.
 - `tasksmith.external.new_external_body`, `tasksmith.external.parse_check_params`, `tasksmith.body.parse_state` and `tasksmith.body.task_state` are now listed in the public API table and have full docstrings.
 - `tasksmith.settings.load_settings_file` and `settings_from_mapping` build a checked `Settings` from a JSON settings file or a decoded mapping without installing it; unknown keys and bad values raise `InvalidSettingsError`. New public names `SETTINGS_FILE_KEYS` and `HHMM_PATTERN`, new schema `settings` (`tasksmith schema show settings`), and `InvalidSettingsError` from `Settings(...)` now carries a `hint`.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from tasksmith._decisions import HUMAN_DECISIONS
 from tasksmith.language import LanguagePack
 
 __all__ = ["EN"]
@@ -203,7 +204,7 @@ _PROMPTS = {
         "# tasksmith record_human_reply\n\n"
         "Interpret the human reply and emit exactly one ```json fence.\n\n"
         "```json\n"
-        '{{"decision": "approve|done|reject|revise|defer|unclear|fill|replan", '
+        '{{"decision": "' + "|".join(HUMAN_DECISIONS) + '", '
         '"choice": "A", "note": "...", "due_on": "YYYY-MM-DD", "cascade": true, '
         '"split": ["subtask"], "executor": "skill:<name>", "deliverables": ["..."], '
         '"acceptance": ["..."], "judgment_choice": "A"}}\n'

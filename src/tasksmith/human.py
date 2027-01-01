@@ -73,26 +73,50 @@ def _body_error(task_gid: str) -> InvalidValueError:
         details={"gid": task_gid},
     )
 
-_FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.S)
+_OPEN_FENCE_RE = re.compile(r"^\s*```[\w-]*\s*$")
+_CLOSE_FENCE_RE = re.compile(r"^\s*```\s*$")
+
+
+def _fenced_blocks(text: str) -> list[tuple[str, bool]]:
+    """Return (content, closed) for each whole-line fenced block in ``text``."""
+    blocks: list[tuple[str, bool]] = []
+    inside = False
+    lines: list[str] = []
+    for line in text.splitlines():
+        if not inside:
+            if _OPEN_FENCE_RE.match(line):
+                inside = True
+                lines = []
+        elif _CLOSE_FENCE_RE.match(line):
+            blocks.append(("\n".join(lines), True))
+            inside = False
+        else:
+            lines.append(line)
+    if inside:
+        blocks.append(("\n".join(lines), False))
+    return blocks
 
 
 def _extract_payload(text: str) -> dict[str, Any] | None:
-    """Extract one JSON object from LLM output (fenced block first, else outermost {...})."""
+    """Read only the last fenced block; if it is not a JSON object, return None.
+
+    Without any fenced block, read the outermost {...}.
+    """
     if not text:
         return None
-    candidates: list[str] = [m.group(1) for m in _FENCE_RE.finditer(text)]
-    start = text.find("{")
-    end = text.rfind("}")
-    if start != -1 and end > start:
-        candidates.append(text[start : end + 1])
-    for cand in candidates:
-        try:
-            data = json.loads(cand)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(data, dict):
-            return data
-    return None
+    blocks = _fenced_blocks(text)
+    if blocks:
+        content, closed = blocks[-1]
+        if not closed or not content.strip():
+            return None
+        candidate = content
+    else:
+        candidate = text[text.find("{") : text.rfind("}") + 1]
+    try:
+        data = json.loads(candidate)
+    except json.JSONDecodeError:
+        return None
+    return data if isinstance(data, dict) else None
 
 
 @runtime_checkable
@@ -753,15 +777,15 @@ def _load_digest_state(path: Path) -> dict[str, Any]:
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as e:
-        _log.warning("digest state %s: read failed (%s)", path, e)
+        _log.warning("digest state %s: read failed (%s); check the file permissions or delete the file to start from an empty digest state", path, e)
         return {}
     try:
         data = json.loads(text)
     except json.JSONDecodeError as e:
-        _log.warning("digest state %s: parse failed (%s)", path, e)
+        _log.warning("digest state %s: parse failed (%s); fix the JSON or delete the file to start from an empty digest state", path, e)
         return {}
     if not isinstance(data, dict):
-        _log.warning("digest state %s: type invalid (expected object)", path)
+        _log.warning("digest state %s: type invalid (expected object); replace the content with a JSON object or delete the file", path)
         return {}
     return data
 

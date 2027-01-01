@@ -1,7 +1,10 @@
 from dataclasses import replace
 
+import re
+
 import pytest
 
+from tasksmith._decisions import HUMAN_DECISIONS
 from tasksmith.language import set_language, validate_pack
 from tasksmith.language_en import EN
 
@@ -130,3 +133,11 @@ def test_long_example_is_one_line() -> None:
     example = line.split("for example: ", 1)[1]
     assert "\n" not in example
     assert example.endswith("...")
+
+
+def test_prompt_decision_words_match_human_decisions():
+    match = re.search(r'"decision": "([^"]+)"', EN.prompts["human_reply.prompt"])
+    assert match is not None
+    words = match.group(1).split("|")
+    assert set(words) == set(HUMAN_DECISIONS)
+    assert len(words) == len(HUMAN_DECISIONS)

@@ -32,6 +32,7 @@ from tasksmith.errors import TasksmithError
 from tasksmith.events import EventKind, EventSink, emit_event, execution_id, first_line, utc_now_iso
 from tasksmith.execution import Executor, ExecutorKind, executor_kind, parse_executor
 from tasksmith.external import (
+    ExternalValueError,
     ProbeStatus,
     format_check_at,
     in_window,
@@ -233,10 +234,78 @@ def _resolve_executor(
     return (kind, name, binding), None
 
 
-def _block_failed_running_ai_nodes(
+def _exc_reason(exc: BaseException) -> str:
+    """First line of the exception text, or its type name when the text is empty."""
+    text = str(exc)
+    return text.splitlines()[0] if text else type(exc).__name__
+
+
+def _unreadable_external_fields(
+    sections: dict[str, str], now_dt: datetime
+) -> list[tuple[str, str, str]]:
+    """Return (field, raw_value, hint) for a check_at / check_window the probe cannot read."""
+    found: list[tuple[str, str, str]] = []
+    raw_at = parse_meta_field(sections, "check_at") or ""
+    try:
+        parse_check_at(raw_at)
+    except ValueError as exc:
+        found.append(("check_at", raw_at, _exc_hint(exc)))
+    window = parse_meta_field(sections, "check_window")
+    if window:
+        try:
+            in_window(now_dt, window)
+        except ValueError as exc:
+            found.append(("check_window", window, _exc_hint(exc)))
+    return found
+
+
+def _exc_hint(exc: BaseException) -> str:
+    hint = exc.hint if isinstance(exc, ExternalValueError) else None
+    return hint or _exc_reason(exc)
+
+
+_UNREADABLE_REVIEW_SUFFIX = "; fix it in the task body, then run approve {gid}"
+
+
+def _unreadable_external_line(
+    gid: str, field_name: str, raw: str, hint: str, *, review: bool
+) -> str:
+    line = f"external gid={gid}: unreadable {field_name} '{raw}'; {hint}"
+    if review:
+        line += _UNREADABLE_REVIEW_SUFFIX.format(gid=gid)
+    return line
+
+
+def _report_unreadable_external_review(
+    rows: Sequence[dict[str, Any]], *, now_dt: datetime, messages: list[str]
+) -> None:
+    for task in flatten_incomplete_tasks(list(rows)):
+        body = task.get("body")
+        if not isinstance(body, str) or not is_controlled_notes(body):
+            continue
+        sections = parse_sections(body)
+        if sections is None:
+            continue
+        if parse_meta_field(sections, "state") != PipelineState.REVIEW.value:
+            continue
+        if parse_meta_field(sections, "owner") != OwnerType.EXTERNAL.value:
+            continue
+        if FlowType.parse(parse_meta_field(sections, "flow")) is not FlowType.DAG:
+            continue
+        gid = str(task.get("gid") or "")
+        if not gid:
+            continue
+        for field_name, raw, hint in _unreadable_external_fields(sections, now_dt):
+            messages.append(
+                _unreadable_external_line(gid, field_name, raw, hint, review=True)
+            )
+
+
+def _sweep_incomplete_tasks(
     project_gid: str | None,
     *,
     dry_run: bool,
+    now_dt: datetime,
     messages: list[str],
 ) -> None:
     pid = resolve_project_gid(project_gid)
@@ -245,7 +314,25 @@ def _block_failed_running_ai_nodes(
     except Exception:
         _log.exception("[tasksmith] failed-job sweep: list_tasks failed")
         return
-    for task in flatten_incomplete_tasks(rows):
+    _block_failed_running_ai_nodes(rows, dry_run=dry_run, messages=messages)
+    _report_unreadable_external_review(rows, now_dt=now_dt, messages=messages)
+
+
+def _job_status_unreadable(gid: str, exc: BaseException) -> str:
+    return (
+        f"failed_job gid={gid}: could not read job status ({_exc_reason(exc)}); "
+        "the task stays RUNNING; check the executor queue and state directory, "
+        "then run tick again"
+    )
+
+
+def _block_failed_running_ai_nodes(
+    rows: Sequence[dict[str, Any]],
+    *,
+    dry_run: bool,
+    messages: list[str],
+) -> None:
+    for task in flatten_incomplete_tasks(list(rows)):
         body = task.get("body")
         if not isinstance(body, str) or not is_controlled_notes(body):
             continue
@@ -274,14 +361,16 @@ def _block_failed_running_ai_nodes(
         ex = binding.executor
         try:
             gen = _latest_used_generation(gid, ex)
-        except RuntimeError:
+        except RuntimeError as exc:
+            messages.append(_job_status_unreadable(gid, exc))
             continue
         if gen is None:
             continue
         key = f"tasksmith:run:{gid}:{gen}"
         try:
             reason = ex.failure(key)
-        except RuntimeError:
+        except RuntimeError as exc:
+            messages.append(_job_status_unreadable(gid, exc))
             continue
         if not reason:
             continue
@@ -415,6 +504,7 @@ def _design_doc_gate(
     dry_run: bool,
     messages: list[str],
     actor: str = "tasksmith-tick",
+    now_dt: datetime | None = None,
 ) -> bool:
     """Return whether a READY node may proceed. On violations, move to REVIEW when not dry-run."""
     body = node.body
@@ -442,6 +532,15 @@ def _design_doc_gate(
     messages.append(
         f"design_doc_gate: {node.task_gid} → REVIEW ({len(violations)} violations)"
     )
+    if node.owner_type == OwnerType.EXTERNAL.value:
+        for field_name, raw, hint in _unreadable_external_fields(
+            sections, now_dt or datetime.now(tz())
+        ):
+            messages.append(
+                _unreadable_external_line(
+                    node.task_gid, field_name, raw, hint, review=True
+                )
+            )
     return False
 
 
@@ -465,7 +564,9 @@ def _ready_after_auto_ready(
             category=ReconcileCategory.READY,
             body=body,
         )
-        if not _design_doc_gate(ready_node, dry_run=dry_run, messages=messages):
+        if not _design_doc_gate(
+            ready_node, dry_run=dry_run, messages=messages, now_dt=now_dt
+        ):
             continue
         if not _startable(ready_node, now_dt=now_dt, messages=messages):
             continue
@@ -519,7 +620,7 @@ def _run_external_probes(
     waiting = [n for n in result.waiting_external if n.flow_type is FlowType.DAG]
     gated: list[ReconcileNode] = []
     for node in waiting:
-        if not _design_doc_gate(node, dry_run=dry_run, messages=messages):
+        if not _design_doc_gate(node, dry_run=dry_run, messages=messages, now_dt=now_dt):
             continue
         gated.append(node)
 
@@ -551,7 +652,12 @@ def _run_external_probes(
             continue
         try:
             check_at = parse_check_at(raw_at)
-        except ValueError:
+        except ValueError as exc:
+            messages.append(
+                _unreadable_external_line(
+                    node.task_gid, "check_at", raw_at, _exc_hint(exc), review=False
+                )
+            )
             continue
         if check_at <= now_dt:
             due.append((check_at, node))
@@ -586,8 +692,13 @@ def _run_external_probes(
                         f"external gid={node.task_gid} deferred"
                     )
                     continue
-            except ValueError:
-                pass
+            except ValueError as exc:
+                messages.append(
+                    _unreadable_external_line(
+                        node.task_gid, "check_window", window, _exc_hint(exc), review=False
+                    )
+                )
+                continue
 
         check_name = parse_meta_field(sections, "check") or ""
         probe = resolve_probe(check_name)
@@ -647,7 +758,7 @@ def _run_external_probes(
                     task_store().update_task(node.task_gid, body=body)
                     outcome = status.value
         except Exception as exc:
-            err_line = str(exc).splitlines()[0] if str(exc) else type(exc).__name__
+            err_line = _exc_reason(exc)
             task_store().add_comment(
                 node.task_gid,
                 texts["external.probe_error"].format(error=err_line),
@@ -1177,7 +1288,7 @@ def _tick_body(
         messages.append(f"{prefix}reopened: {', '.join(adopt.reopened)}")
     for err in adopt.errors:
         messages.append(f"adopt error: {err}")
-    _block_failed_running_ai_nodes(project_gid, dry_run=dry_run, messages=messages)
+    _sweep_incomplete_tasks(project_gid, dry_run=dry_run, now_dt=now_dt, messages=messages)
     channel_available = human_channel_installed()
     if not dry_run and not channel_available:
         if result.waiting_human:
@@ -1215,7 +1326,7 @@ def _tick_body(
     # use the body already fetched by reconcile.
     gated_ready: list[ReconcileNode] = []
     for node in result.ready:
-        if not _design_doc_gate(node, dry_run=dry_run, messages=messages):
+        if not _design_doc_gate(node, dry_run=dry_run, messages=messages, now_dt=now_dt):
             continue
         if not _startable(node, now_dt=now_dt, messages=messages):
             continue
@@ -2110,6 +2221,7 @@ def aggregate_metrics(
     unclear_rate = (unclear / human_count) if human_count else 0.0
     violations_rate = (violations_nonempty / human_count) if human_count else 0.0
 
+    bad_fields: Counter[str] = Counter()
     review_daily: dict[str, int] = {}
     for row in tick_rows:
         ts = _parse_metrics_timestamp(row.get("timestamp"))
@@ -2123,6 +2235,8 @@ def aggregate_metrics(
             review_n = int(review)
         except (TypeError, ValueError):
             review_n = 0
+            if review is not None:
+                bad_fields["counts.review"] += 1
         prev_review = review_daily.get(day)
         if prev_review is None or review_n > prev_review:
             review_daily[day] = review_n
@@ -2133,11 +2247,18 @@ def aggregate_metrics(
         try:
             created_total += int(row.get("created_count") or 0)
         except (TypeError, ValueError):
-            pass
+            bad_fields["created_count"] += 1
         try:
             error_total += int(row.get("error_count") or 0)
         except (TypeError, ValueError):
-            pass
+            bad_fields["error_count"] += 1
+
+    if bad_fields:
+        _log.warning(
+            "non-numeric metrics values in %s (%s); fix or remove these values, they count as 0",
+            path,
+            ", ".join(f"{name}={n}" for name, n in sorted(bad_fields.items())),
+        )
 
     tick_elapsed = _numeric_field(tick_rows, "elapsed_seconds")
 

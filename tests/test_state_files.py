@@ -35,7 +35,7 @@ def test_pending_digest_metrics(tmp_path, caplog) -> None:
         dig.write_text("{bad", encoding="utf-8")
         with caplog.at_level(logging.WARNING, logger="tasksmith.human"):
             post_review_digest(review=[], overdue=[node], digest_state_path=dig, now=_NOW)
-        assert len(caplog.records) == 1 and str(dig) in caplog.records[0].message and "parse" in caplog.records[0].message
+        assert len(caplog.records) == 1 and str(dig) in caplog.records[0].message and "parse" in caplog.records[0].message and "delete the file" in caplog.records[0].message
         caplog.clear()
         good, bad = tmp_path / "good.jsonl", tmp_path / "bad.jsonl"
         good.write_text(_TICK, encoding="utf-8")

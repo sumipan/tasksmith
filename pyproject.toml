@@ -45,6 +45,7 @@ source_modules = [
   "tasksmith.events",
   "tasksmith._filelock",
   "tasksmith._dates",
+  "tasksmith._decisions",
   "tasksmith.store",
   "tasksmith.language",
   "tasksmith.language_en",

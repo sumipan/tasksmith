@@ -171,3 +171,36 @@ def test_format_empty_summary_uses_none_placeholders(tmp_path) -> None:
     assert lines[lines.index("tick_gaps:") + 1] == "  (none)"
     assert lines[lines.index("review_daily_max:") + 1] == "  (none)"
     assert "template_tick: count=0 created_total=0 error_total=0" in lines
+
+
+def test_non_numeric_values_log_one_warning_and_count_as_zero(tmp_path, caplog) -> None:
+    path = _write(
+        tmp_path / "metrics.jsonl",
+        [
+            _tick("2026-01-09T12:00:00Z", counts={"review": "x"}),
+            {
+                "kind": "tasksmith_template_tick",
+                "timestamp": "2026-01-09T12:00:00Z",
+                "created_count": "y",
+            },
+            {
+                "kind": "tasksmith_template_tick",
+                "timestamp": "2026-01-09T13:00:00Z",
+                "created_count": 2,
+                "error_count": None,
+            },
+        ],
+    )
+
+    with caplog.at_level("WARNING", logger="tasksmith"):
+        summary = aggregate_metrics(path, days=7, now=NOW)
+
+    warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == 1
+    text = warnings[0].getMessage()
+    assert str(path) in text
+    assert "counts.review=1" in text
+    assert "created_count=1" in text
+    assert "error_count" not in text
+    assert summary["review_daily_max"] == {"2026-01-09": 0}
+    assert summary["template_tick"] == {"count": 2, "created_total": 2, "error_total": 0}
