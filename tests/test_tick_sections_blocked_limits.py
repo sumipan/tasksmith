@@ -228,6 +228,28 @@ def test_failed_job_blocks_only_the_running_node_whose_job_failed(env) -> None:
     assert f"failed_job gid={healthy}" not in result.message
 
 
+@pytest.mark.parametrize("method", ["used", "failure"])
+def test_unreadable_job_status_is_reported_once_and_keeps_state(env, monkeypatch, method) -> None:
+    broken, _broken_uuid = enqueue(env, "first")
+    failed, failed_uuid = enqueue(env, "second")
+    env.mark_done(failed_uuid, "1")
+    original = getattr(GhdagExecutor, method)
+
+    def patched(self, key):
+        if f":{broken}:" in key:
+            raise RuntimeError("queue unreadable")
+        return original(self, key)
+
+    monkeypatch.setattr(GhdagExecutor, method, patched)
+
+    result = env.tick(max_running=5)
+
+    line = f"failed_job gid={broken}: could not read job status (queue unreadable)"
+    assert result.message.count(line) == 1
+    assert env.state(broken) == PipelineState.RUNNING.value
+    assert env.state(failed) == PipelineState.BLOCKED.value
+
+
 # --- start time --------------------------------------------------------------------------
 
 

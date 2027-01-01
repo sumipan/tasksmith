@@ -440,14 +440,83 @@ def test_notify_failure_does_not_stop_done_transition(env: Env) -> None:
     assert "external notify failed" in result.message
 
 
+def _set_field(env: Env, gid: str, key: str, value: str) -> None:
+    body = update_meta_field(env.store.get_task(gid)["body"], key, value, create=True)
+    env.store.update_task(gid, body=body)
+
+
 def test_node_with_unparseable_check_at_is_not_probed(env: Env) -> None:
-    from tasksmith.body import update_meta_field
+    gid = env.external("a")
+    _set_field(env, gid, "check_at", "not-a-date")
+    for _ in range(2):
+        result = env.tick()
+        assert env.calls == []
+        assert env.meta(gid, "_checks") == "0"
+        for text in (gid, "check_at", "'not-a-date'", "YYYY-MM-DDTHH:MM"):
+            assert text in result.message
+    assert env.state(gid) == PipelineState.REVIEW.value
+
+
+def test_node_with_unreadable_check_window_is_reported_every_tick(env: Env) -> None:
+    gid = env.external("a")
+    _set_field(env, gid, "check_window", "25:00-xx")
+    for _ in range(2):
+        result = env.tick()
+        assert env.calls == []
+        assert gid in result.message
+        assert "check_window" in result.message
+        assert "HH:MM-HH:MM" in result.message
+
+
+def test_unreadable_external_does_not_stop_other_probes(env: Env) -> None:
+    bad = env.external("bad")
+    _set_field(env, bad, "check_at", "not-a-date")
+    env.external("good")
+    result = env.tick()
+    assert env.calls == ["good"]
+    assert bad in result.message
+
+
+def test_fixed_field_and_approve_reports_nothing(env: Env) -> None:
+    from tasksmith.ops import approve
 
     gid = env.external("a")
-    body = update_meta_field(env.store.get_task(gid)["body"], "check_at", "not-a-date")
-    env.store.update_task(gid, body=body)
+    _set_field(env, gid, "check_at", "not-a-date")
     env.tick()
+    assert env.state(gid) == PipelineState.REVIEW.value
+    _set_field(env, gid, "check_at", "2026-01-10T09:00")
+    approve(gid)
+    result = env.tick()
+    assert "unreadable" not in result.message
+    assert env.calls == ["a"]
+
+
+def test_check_window_unreadable_after_gate_is_reported_without_probe(env: Env) -> None:
+    gid = env.external("a")
+
+    class Wrapper:
+        def __init__(self, inner) -> None:  # noqa: ANN001
+            self._inner = inner
+            self._gets = 0
+
+        def __getattr__(self, name: str):  # noqa: ANN204
+            return getattr(self._inner, name)
+
+        def get_task(self, task_gid: str, *a, **k):  # noqa: ANN002, ANN003, ANN201
+            task = self._inner.get_task(task_gid, *a, **k)
+            if task_gid == gid:
+                self._gets += 1
+                if self._gets == 1:
+                    task = dict(task)
+                    task["body"] = update_meta_field(
+                        task["body"], "check_window", "25:00-xx", create=True
+                    )
+            return task
+
+    runtime.set_task_store(Wrapper(env.store))
+    result = env.tick()
     assert env.calls == []
+    assert f"external gid={gid}: unreadable check_window '25:00-xx'" in result.message
     assert env.meta(gid, "_checks") == "0"
 
 
