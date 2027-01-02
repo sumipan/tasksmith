@@ -9,10 +9,20 @@ from pathlib import Path
 
 import pytest
 
-from tasksmith.body import build_controlled_notes, parse_sections, parse_state, update_meta_field
+from tasksmith.body import (
+    FORMAT_VERSION,
+    build_controlled_notes,
+    parse_meta_field,
+    parse_sections,
+    parse_state,
+    section_items,
+    serialize_sections,
+    update_meta_field,
+)
 from tasksmith.events import utc_now_iso
 from tasksmith.external import external_violations, in_window, next_window_start
 from tasksmith.intake import mark_seen, seen_ids
+from tasksmith.language import SECTION_IDS
 from tasksmith.settings import Settings, set_settings
 
 
@@ -66,6 +76,46 @@ def test_parse_state() -> None:
     assert parse_state(build_controlled_notes(objective="x", state="READY")) == "READY"
     assert parse_state("plain notes without sections") is None
     assert parse_state("") is None and parse_state(None) is None
+
+
+def test_round_trip_body_sections_and_meta() -> None:
+    texts = {
+        "objective": "obj text",
+        "deliverables": "- d1\n- d2",
+        "procedure": "proc text",
+        "judgments": "judg text",
+        "draft": "draft text",
+        "references": "ctx text",
+    }
+    meta = {
+        "state": "READY",
+        "owner": "HUMAN",
+        "flow": "dag",
+        "location": "loc-y",
+        "executor": "skill:exec-z",
+        "inputs": "in-a",
+        "outputs": "out-b",
+    }
+    body = build_controlled_notes(
+        objective=texts["objective"],
+        deliverables=texts["deliverables"],
+        procedure=texts["procedure"],
+        acceptance=["a1", "a2"],
+        judgments=texts["judgments"],
+        draft=texts["draft"],
+        context=texts["references"],
+        **meta,
+    )
+    sections = parse_sections(body)
+    assert sections is not None
+    assert tuple(sections) == SECTION_IDS
+    for key, value in texts.items():
+        assert sections[key] == value
+    assert section_items(sections["acceptance"]) == ["[ ] a1", "[ ] a2"]
+    assert parse_meta_field(sections, "format") == FORMAT_VERSION
+    for key, value in meta.items():
+        assert parse_meta_field(sections, key) == value
+    assert serialize_sections(sections) == body
 
 
 def test_utc_now_iso_converts_given_time_to_utc() -> None:
