@@ -4,6 +4,8 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 
 ## Unreleased
 
+## [0.16.2] - 2027-01-02
+
 ### Changed
 
 - The digest state warnings (read failed, parse failed, type invalid), the quota state warning and the unreadable-job-status, unreadable EXTERNAL field and AI actor name warnings now say what to do next. Levels and behavior are unchanged.
@@ -16,6 +18,15 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 - `aggregate_metrics` logs a warning naming the fields with non-numeric values; they still count as 0.
 
 - `record_human_reply` reads only the last fenced block of the interpreted reply; an example block before the answer is ignored, and a broken or unclosed last block is reported as `human_reply.json_missing` instead of falling back to an earlier block.
+- human: read only the last fenced block of the interpreted reply
+- tick: pass list to flatten_incomplete_tasks
+- warnings: add next step to digest and quota state warnings
+- lint: wrap long quota state warning
+
+### Added
+
+- tick: report unreadable job status, EXTERNAL fields and metrics values
+- asana: report cause when AI actor name lookup fails
 
 ## [0.16.0] - 2026-12-29
 
