@@ -347,3 +347,62 @@ def test_comment_requires_string_text():
     assert _error("tasksmith_comment", {"gid": gid})["code"] == "CLI_USAGE"
     assert _error("tasksmith_comment", {"gid": gid, "text": 5})["code"] == "CLI_USAGE"
     assert _show(gid)["history"] == []
+
+
+def _advertised_tools() -> list[dict[str, Any]]:
+    request = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+    out = io.StringIO()
+    mcp.serve(io.StringIO(json.dumps(request) + "\n"), out)
+    return json.loads(out.getvalue().splitlines()[0])["result"]["tools"]
+
+
+_SAMPLE_VALUES: dict[str, Any] = {
+    "string": "1",
+    "integer": 1,
+    "boolean": True,
+    "array": [],
+    "object": {},
+}
+
+
+def _sample_arguments(tool: dict[str, Any], names: list[str]) -> dict[str, Any]:
+    props = tool["inputSchema"]["properties"]
+    return {n: _SAMPLE_VALUES[props[n]["type"]] for n in names}
+
+
+def test_done_refuses_misspelled_dry_run_and_changes_nothing():
+    gid = _ai_task()
+    before = _state(gid)
+    error = _error("tasksmith_done", {"gid": gid, "dryrun": True})
+    assert error["code"] == "CLI_USAGE"
+    assert "dryrun" in error["message"]
+    assert _state(gid) == before
+
+
+@pytest.mark.parametrize("name", [t["name"] for t in _advertised_tools()])
+def test_every_tool_refuses_unknown_argument_and_leaves_store_unchanged(name, tmp_path):
+    tool = next(t for t in _advertised_tools() if t["name"] == name)
+    _create("existing")
+    before = LocalTaskStore(tmp_path).list_tasks()
+    arguments = _sample_arguments(tool, tool["inputSchema"].get("required", []))
+    arguments["unknown_arg"] = True
+    error = _error(name, arguments)
+    assert error["code"] == "CLI_USAGE"
+    assert "unknown_arg" in error["message"]
+    assert LocalTaskStore(tmp_path).list_tasks() == before
+
+
+@pytest.mark.parametrize("name", [t["name"] for t in _advertised_tools()])
+def test_every_advertised_argument_name_is_accepted(name):
+    tool = next(t for t in _advertised_tools() if t["name"] == name)
+    names = list(tool["inputSchema"]["properties"])
+    result = _tool(name, _sample_arguments(tool, names))
+    if result["isError"]:
+        error = result["structuredContent"]["error"]
+        assert "unknown argument" not in error["message"]
+
+
+def test_show_with_path_id_is_not_found(tmp_path):
+    (tmp_path.parent / "outside.json").write_text(json.dumps({"name": "x"}), encoding="utf-8")
+    error = _error("tasksmith_show", {"gid": "../outside"})
+    assert error["code"] == "NOT_FOUND"

@@ -10,6 +10,8 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 - A cleared `executor` can be set again (`update --set` and `fill`); clearing leaves an empty `- executor:` line.
 - Writing the same `owner` again keeps the existing `flow` instead of resetting it.
 - Setting `owner` on a task without a `flow` line writes the `flow` line instead of failing.
+- MCP tools refuse argument names that are not in their `inputSchema` with `CLI_USAGE` instead of ignoring them.
+- `LocalTaskStore` refuses task ids it did not issue with `NOT_FOUND` instead of reading or writing a path outside the store.
 
 ## [0.16.2] - 2027-01-02
 

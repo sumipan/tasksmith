@@ -370,10 +370,21 @@ def _require_gid_argument(arguments: dict[str, Any]) -> str:
     return gid
 
 
+def _reject_unknown_arguments(name: str, arguments: dict[str, Any]) -> None:
+    for tool in _tool_definitions():
+        if tool["name"] == name:
+            allowed = set(tool["inputSchema"].get("properties", {}))
+            unknown = sorted(set(arguments) - allowed)
+            if unknown:
+                raise _usage_error(f"unknown argument(s): {', '.join(unknown)}")
+            return
+
+
 def _invoke_tool(name: str, arguments: dict[str, Any]) -> tuple[Any, bool]:
     command = _command_from_tool(name)
     gid: str | None = None
     try:
+        _reject_unknown_arguments(name, arguments)
         if name == "tasksmith_list":
             return (
                 ops.list_tasks(
