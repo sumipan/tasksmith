@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from datetime import date, datetime
+from datetime import datetime
 from typing import Any
 
-from tasksmith._dates import DATE_RE
+from tasksmith._dates import DATE_RE, parse_date, parse_timestamp
 from tasksmith.errors import InvalidValueError
 from tasksmith.language import SECTION_IDS, language
 from tasksmith.model import FlowType, OwnerType, PipelineState
@@ -20,6 +20,7 @@ __all__ = [
     "format_version",
     "is_controlled_notes",
     "new_controlled_notes",
+    "objective_text",
     "parse_meta_field",
     "parse_sections",
     "parse_start_on",
@@ -177,7 +178,7 @@ def _check_at_ok(raw: str) -> bool:
     """Accept exactly what ``external.parse_check_at`` accepts."""
     if "T" in raw and ("+" in raw[10:] or "-" in raw[10:] or raw.endswith("Z")):
         try:
-            datetime.fromisoformat(raw)
+            parse_timestamp(raw)
             return True
         except ValueError:
             pass
@@ -218,7 +219,7 @@ def _check_meta_value(key: str, value: object) -> None:
             )
     elif key == "start_on":
         try:
-            valid = bool(DATE_RE.match(text)) and bool(date.fromisoformat(text))
+            valid = bool(DATE_RE.match(text)) and bool(parse_date(text))
         except ValueError:
             valid = False
         if not valid:
@@ -397,6 +398,10 @@ def remove_meta_field(body: str, key: str) -> str:
             sections["control"] = "\n".join(meta_lines)
             return serialize_sections(sections)
     return body
+
+
+def objective_text(sections: dict[str, str]) -> str:
+    return sections.get("objective") or ""
 
 
 def parse_start_on(body: str | None) -> str | None:

@@ -15,7 +15,7 @@ def _require_data_dict(resp: dict[str, Any], *, context: str) -> dict[str, Any]:
     return data
 
 
-def _require_gid(data: dict[str, Any], *, context: str) -> str:
+def _require_response_gid(data: dict[str, Any], *, context: str) -> str:
     gid = data.get("gid")
     if not isinstance(gid, str) or not gid.strip():
         raise AsanaAPIError(f"{context}: response data has no gid")
@@ -79,7 +79,7 @@ def create_task(
     elif notes:
         body["notes"] = notes
     resp = client.request_json("POST", "/tasks", body=body)
-    return _require_gid(_require_data_dict(resp, context="create_task"), context="create_task")
+    return _require_response_gid(_require_data_dict(resp, context="create_task"), context="create_task")
 
 
 def create_subtask(
@@ -99,7 +99,7 @@ def create_subtask(
     elif notes:
         body["notes"] = notes
     resp = client.request_json("POST", f"/tasks/{parent_gid}/subtasks", body=body)
-    return _require_gid(_require_data_dict(resp, context="create_subtask"), context="create_subtask")
+    return _require_response_gid(_require_data_dict(resp, context="create_subtask"), context="create_subtask")
 
 
 def update_task(
@@ -153,7 +153,7 @@ def list_workspace_tags(workspace_gid: str, *, client: Any) -> list[dict[str, An
 def create_tag(workspace_gid: str, *, name: str, client: Any) -> dict[str, Any]:
     resp = client.request_json("POST", "/tags", body={"name": name, "workspace": workspace_gid})
     data = _require_data_dict(resp, context="create_tag")
-    _require_gid(data, context="create_tag")
+    _require_response_gid(data, context="create_tag")
     return data
 
 
@@ -206,7 +206,7 @@ def create_project(
         body["team"] = team["gid"]
     resp = client.request_json("POST", "/projects", body=body)
     out = _require_data_dict(resp, context="create_project")
-    return {"gid": _require_gid(out, context="create_project"), "name": str(out.get("name", name))}
+    return {"gid": _require_response_gid(out, context="create_project"), "name": str(out.get("name", name))}
 
 
 def writer_display_name(*, client: Any) -> str | None:

@@ -11,6 +11,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
+from tasksmith._dates import format_local_minute, parse_timestamp
 from tasksmith.body import build_controlled_notes, parse_meta_field, update_meta_field
 from tasksmith.errors import TasksmithError
 from tasksmith.model import OwnerType, PipelineState, Violation
@@ -109,7 +110,7 @@ def parse_check_at(value: str) -> datetime:
         raise ExternalValueError("empty check_at", hint=_CHECK_AT_HINT)
     try:
         if "T" in raw and ("+" in raw[10:] or "-" in raw[10:] or raw.endswith("Z")):
-            dt = datetime.fromisoformat(raw)
+            dt = parse_timestamp(raw)
             if dt.tzinfo is None:
                 dt = dt.replace(tzinfo=local_tz())
             return dt
@@ -124,8 +125,7 @@ def parse_check_at(value: str) -> datetime:
 
 
 def format_check_at(dt: datetime) -> str:
-    local = dt.astimezone(local_tz()).replace(second=0, microsecond=0)
-    return local.strftime("%Y-%m-%dT%H:%M")
+    return format_local_minute(dt, local_tz())
 
 
 def _minutes_since_midnight(h: int, m: int) -> int:

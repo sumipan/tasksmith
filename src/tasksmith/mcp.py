@@ -367,7 +367,7 @@ def _optional_string_list(arguments: dict[str, Any], key: str) -> list[str]:
     return list(value)
 
 
-def _require_gid(arguments: dict[str, Any]) -> str:
+def _require_gid_argument(arguments: dict[str, Any]) -> str:
     if "gid" not in arguments:
         raise _usage_error("missing required argument: gid")
     gid = arguments["gid"]
@@ -396,7 +396,7 @@ def _invoke_tool(name: str, arguments: dict[str, Any]) -> tuple[Any, bool]:
             )
 
         if name == "tasksmith_show":
-            gid = _require_gid(arguments)
+            gid = _require_gid_argument(arguments)
             history = arguments.get("history", 5)
             if not isinstance(history, int):
                 raise _usage_error("history must be an integer")
@@ -439,7 +439,7 @@ def _invoke_tool(name: str, arguments: dict[str, Any]) -> tuple[Any, bool]:
             return payload, is_error
 
         if name == "tasksmith_update":
-            gid = _require_gid(arguments)
+            gid = _require_gid_argument(arguments)
             dry_run = _optional_bool(arguments, "dry_run")
             changes_raw = arguments.get("changes") or {}
             if not isinstance(changes_raw, dict):
@@ -479,7 +479,7 @@ def _invoke_tool(name: str, arguments: dict[str, Any]) -> tuple[Any, bool]:
             )
 
         if name == "tasksmith_done":
-            gid = _require_gid(arguments)
+            gid = _require_gid_argument(arguments)
             dry_run = _optional_bool(arguments, "dry_run")
             note = _optional_str(arguments, "note") or ""
             if dry_run:
@@ -488,7 +488,7 @@ def _invoke_tool(name: str, arguments: dict[str, Any]) -> tuple[Any, bool]:
             return ops.done(gid, note=note), False
 
         if name == "tasksmith_cancel":
-            gid = _require_gid(arguments)
+            gid = _require_gid_argument(arguments)
             dry_run = _optional_bool(arguments, "dry_run")
             note = _optional_str(arguments, "note") or ""
             if dry_run:
@@ -497,7 +497,7 @@ def _invoke_tool(name: str, arguments: dict[str, Any]) -> tuple[Any, bool]:
             return ops.cancel(gid, note=note), False
 
         if name == "tasksmith_reopen":
-            gid = _require_gid(arguments)
+            gid = _require_gid_argument(arguments)
             dry_run = _optional_bool(arguments, "dry_run")
             if dry_run:
                 task_store().get_task(gid)
@@ -505,7 +505,7 @@ def _invoke_tool(name: str, arguments: dict[str, Any]) -> tuple[Any, bool]:
             return ops.reopen(gid), False
 
         if name == "tasksmith_approve":
-            gid = _require_gid(arguments)
+            gid = _require_gid_argument(arguments)
             dry_run = _optional_bool(arguments, "dry_run")
             note = _optional_str(arguments, "note") or ""
             if dry_run:
@@ -561,7 +561,7 @@ def _invoke_tool(name: str, arguments: dict[str, Any]) -> tuple[Any, bool]:
             )
 
         if name == "tasksmith_comment":
-            gid = _require_gid(arguments)
+            gid = _require_gid_argument(arguments)
             dry_run = _optional_bool(arguments, "dry_run")
             if "text" not in arguments:
                 raise _usage_error("missing required argument: text")

@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import cast
 
+from tasksmith._dates import format_timestamp
 from tasksmith.body import (
     is_controlled_notes,
     parse_meta_field,
@@ -99,7 +100,7 @@ def _norm_not_before(value: object) -> str | None:
     if not isinstance(value, str):
         raise FieldValueError(f"invalid not_before: {value!r}", hint=_NOT_BEFORE_HINT)
     try:
-        return parse_check_at(value).isoformat()
+        return format_timestamp(parse_check_at(value))
     except ValueError:
         raise FieldValueError(
             f"invalid not_before: {value!r}", hint=_NOT_BEFORE_HINT

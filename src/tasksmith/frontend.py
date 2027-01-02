@@ -179,18 +179,14 @@ def filter_tag_groups(
 ) -> list:
     from datetime import datetime, timezone
 
+    from tasksmith._dates import parse_timestamp
     from tasksmith.tags import TagGroup
 
     if finished_since is None and finished_until is None:
         return groups
 
     def _parse_instant(raw: str) -> datetime:
-
-        text = raw.strip()
-        dt = datetime.fromisoformat(text)
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return dt
+        return parse_timestamp(raw.strip(), naive_tz=timezone.utc)
 
     try:
         since = _parse_instant(finished_since) if finished_since is not None else None

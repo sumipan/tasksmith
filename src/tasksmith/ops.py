@@ -7,6 +7,7 @@ import uuid
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime, timedelta
 
+from tasksmith._dates import format_date, parse_date
 from tasksmith.body import control_problem, is_controlled_notes, parse_meta_field, parse_sections, task_state
 from tasksmith.errors import TasksmithError
 from tasksmith.external import external_violations, new_external_body, parse_check_at
@@ -17,7 +18,7 @@ from tasksmith.model import OwnerType, PipelineState
 from tasksmith.pending import clear_review_request
 from tasksmith.runtime import task_store
 from tasksmith.settings import local_today, local_tz
-from tasksmith.store import TaskStore
+from tasksmith.store import TaskStore, gid_sort_key
 from tasksmith.tags import parse_tags, set_tags
 from tasksmith.transition import (
     InvalidTaskStateError,
@@ -59,13 +60,6 @@ class ExternalInputError(TasksmithError, ValueError):
     code = "CLI_USAGE"
 
 
-def _gid_key(gid: str) -> tuple[int, str]:
-    try:
-        return (int(gid), gid)
-    except ValueError:
-        return (0, gid)
-
-
 def _flatten_tasks(rows: list[dict]) -> list[dict]:
     out: list[dict] = []
     seen: set[str] = set()
@@ -86,7 +80,7 @@ def _days_overdue(due_on: str | None, today: date) -> int | None:
     if not due_on:
         return None
     try:
-        due_date = date.fromisoformat(due_on)
+        due_date = parse_date(due_on)
     except ValueError:
         return None
     if due_date >= today:
@@ -199,7 +193,7 @@ def list_tasks(
             )
     store = task_store()
     today = local_today()
-    today_s = today.isoformat()
+    today_s = format_date(today)
     rows = _flatten_tasks(store.list_tasks(project_id))
     filtered: list[dict] = []
     for row in rows:
@@ -231,13 +225,13 @@ def list_tasks(
         filtered.append(list_row)
 
     if sort == "id":
-        filtered.sort(key=lambda r: _gid_key(str(r["gid"])))
+        filtered.sort(key=lambda r: gid_sort_key(str(r["gid"])))
     else:
         filtered.sort(
             key=lambda r: (
                 0 if r.get("due_on") else 1,
                 r.get("due_on") or "",
-                _gid_key(str(r["gid"])),
+                gid_sort_key(str(r["gid"])),
             )
         )
     return filtered

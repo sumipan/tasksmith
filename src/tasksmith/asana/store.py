@@ -10,7 +10,7 @@ from tasksmith import body as body_format
 from tasksmith.asana import api, html, subtasks, tags
 from tasksmith.asana.client import AsanaClient, ClientRole
 from tasksmith.asana.errors import AsanaAPIError, AsanaConfigError
-from tasksmith.store import TaskNotFoundError, reject_removed_store_kwargs
+from tasksmith.store import TaskNotFoundError, gid_sort_key, reject_removed_store_kwargs
 
 _log = logging.getLogger(__name__)
 
@@ -73,11 +73,6 @@ def _body_fields(body: str | None) -> dict[str, str | None]:
     return {"notes": body, "html_notes": None}
 
 
-def _gid_key(row: dict[str, Any]) -> tuple[int, str]:
-    g = str(row.get("gid") or "")
-    return (0, f"{int(g):020d}") if g.isdigit() else (1, g)
-
-
 def _raise_not_found(task_gid: str, exc: AsanaAPIError) -> None:
     if exc.status_code == 404:
         raise TaskNotFoundError(task_gid) from exc
@@ -120,7 +115,10 @@ def _to_store_task(
         kids = [_to_store_task(s, project_gid, parent_gid=gid) for s in subs]
         for k in kids:
             k.pop("subtasks", None)
-        out["subtasks"] = sorted(kids, key=_gid_key)
+        out["subtasks"] = sorted(
+            kids,
+            key=lambda row: gid_sort_key(str(row.get("gid") or ""), non_numeric_last=True),
+        )
     return out
 
 

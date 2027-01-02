@@ -7,10 +7,10 @@ import difflib
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 
-from tasksmith._dates import DATE_RE
+from tasksmith._dates import DATE_RE, parse_date, parse_timestamp
 from tasksmith._filelock import seen_lock
 from tasksmith.body import build_controlled_notes, task_state
 from tasksmith.errors import TasksmithError
@@ -130,7 +130,7 @@ def parse_due_on(value: object) -> str:
             f"invalid due_on: {value!r} (expected YYYY-MM-DD)", hint=_DUE_ON_HINT
         )
     try:
-        date.fromisoformat(value)
+        parse_date(value)
     except ValueError as exc:
         raise IntakeInputError(
             f"invalid due_on: {value!r} (expected YYYY-MM-DD)", hint=_DUE_ON_HINT
@@ -185,7 +185,7 @@ def _parse_record_line(line: str, line_no: int, seen_path: Path) -> dict:
     if not isinstance(at, str):
         raise IntakeInputError(f"intake-seen.jsonl line {line_no}: invalid at", hint=hint)
     try:
-        parsed_at = datetime.fromisoformat(at)
+        parsed_at = parse_timestamp(at)
     except ValueError as exc:
         raise IntakeInputError(f"intake-seen.jsonl line {line_no}: invalid at", hint=hint) from exc
     if parsed_at.tzinfo is None or parsed_at.utcoffset() != timedelta(0):
