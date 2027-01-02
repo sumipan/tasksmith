@@ -1,5 +1,6 @@
 """remind_waiting_humans reminds overdue waiting tasks and escalates them at the cap."""
 
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -99,8 +100,11 @@ def test_overdue_task_gets_reminder_with_choices_and_count_incremented():
     text = _channel_text(ref)
     messages = language().messages
     assert messages["remind.waiting"].format(name=node.name) in text
-    assert messages["remind.option_a"] in text
-    assert messages["remind.option_d"] in text
+    assert f"R1: {messages['remind.option_a']}" in text
+    assert f"R4: {messages['remind.option_d']}" in text
+    reminder_part = text.split(messages["remind.waiting"].format(name=node.name), 1)[1]
+    assert not re.search(r"^[A-Z]:", reminder_part, re.M)
+    assert _meta(node.task_gid, "_remind_options") == "R1, R2=2030-01-11, R3=2030-01-07, R4"
     assert pending.lookup(ref) is not None
 
 
@@ -142,6 +146,7 @@ def test_escalates_to_review_and_removes_pending_at_max_count():
     assert acted == [node.task_gid]
     assert _meta(node.task_gid, "state") == "REVIEW"
     assert pending.lookup(ref) is None
+    assert _meta(node.task_gid, "_remind_options") is None
     assert pending.find_by_loop_id(f"tasksmith:{node.task_gid}") is None
     assert language().messages["remind.escalated"].format(name=node.name) in _channel_text(ref)
 

@@ -193,14 +193,14 @@ def test_fill_with_choice_writes_only_given_fields_and_returns_to_ready(thinker)
     assert pending.lookup(ref) is None
 
 
-def test_fill_leaving_choices_open_stays_in_review_with_violations(thinker):
+def test_fill_leaving_choices_open_keeps_waiting_with_violations(thinker):
     gid, ref = _waiting_task()
     thinker.says(decision="fill", acceptance=["the plan is reviewed"])
 
     result = _reply(gid, ref)
 
     assert result.decision == "fill"
-    assert result.transitioned_to == "REVIEW"
+    assert result.transitioned_to == "WAITING_HUMAN"
     assert result.violations
     _, sections = _read(gid)
     assert "the plan is reviewed" in sections["acceptance"]
@@ -292,6 +292,25 @@ def test_violation_reasons():
     assert in_options == []
     bad = collect_human_reply_violations({"decision": "done", "choice": "Z"}, choices=["A", "B"])
     assert bad == [messages["human_reply.choice_not_in_options"].format(choice="Z", choices=["A", "B"])]
+    for decision in ("approve", "done"):
+        missing = collect_human_reply_violations({"decision": decision}, choices=["A", "B"])
+        assert missing == [messages["human_reply.choice_not_in_options"].format(choice="", choices=["A", "B"])]
+        assert collect_human_reply_violations({"decision": decision}, choices=[]) == []
+    jc = collect_human_reply_violations(
+        {"decision": "fill", "judgment_choice": "Z totally other"}, choices=["A", "B"]
+    )
+    assert len(jc) == 1
+    assert collect_human_reply_violations({"decision": "fill", "judgment_choice": "b"}, choices=["A", "B"]) == []
+    assert collect_human_reply_violations(
+        {"decision": "approve", "choice": "R2"},
+        choices=["A", "B"],
+        reminder_options={"R2": date(2030, 1, 11)},
+    ) == []
+    assert collect_human_reply_violations(
+        {"decision": "fill", "judgment_choice": "R2"},
+        choices=["A", "B"],
+        reminder_options={"R2": date(2030, 1, 11)},
+    )
 
 
 def test_dry_run_reports_not_interpreted_and_changes_nothing(thinker):
@@ -309,4 +328,129 @@ def test_dry_run_reports_not_interpreted_and_changes_nothing(thinker):
     assert result.transitioned_to == "WAITING_HUMAN"
     assert result.violations == []
     assert runtime.task_store().get_task(gid) == before
+    assert pending.lookup(ref) is not None
+
+
+def _channel_text(tmp_path, ref: str) -> str:
+    return (tmp_path / "channel" / "requests" / f"{ref}.md").read_text(encoding="utf-8")
+
+
+def _comments(gid: str) -> list[str]:
+    return [c.get("text", "") for c in runtime.task_store().get_task_stories(gid)]
+
+
+@pytest.mark.parametrize("decision", ["approve", "done"])
+def test_approval_without_choice_is_asked_back_when_task_has_choices(thinker, tmp_path, decision):
+    gid, ref = _waiting_task()
+    before = _read(gid)[1]["judgments"]
+    thinker.says(decision=decision)
+
+    result = _reply(gid, ref)
+
+    assert result.decision == "unclear"
+    assert language().violations["human_reply.choice_not_in_options"].format(
+        choice="", choices=["A", "B"]
+    ) in result.violations
+    assert _read(gid)[1]["judgments"] == before
+    assert _state(gid) != "DONE"
+    assert language().messages["human_reply.clarify_unresolved"].format(
+        reasons="; ".join(result.violations)
+    ) in _channel_text(tmp_path, ref)
+
+
+@pytest.mark.parametrize("decision", ["approve", "done"])
+def test_approval_without_choice_is_done_when_task_has_no_choices(thinker, decision):
+    gid, ref = _waiting_task(judgments="")
+    thinker.says(decision=decision)
+
+    result = _reply(gid, ref)
+
+    assert result.transitioned_to == "DONE"
+    assert _state(gid) == "DONE"
+
+
+def test_fill_with_foreign_judgment_choice_writes_nothing(thinker, tmp_path):
+    gid, ref = _waiting_task()
+    _, before = _read(gid)
+    thinker.says(decision="fill", judgment_choice="Z totally other")
+
+    result = _reply(gid, ref)
+
+    assert result.violations
+    _, after = _read(gid)
+    assert after["judgments"] == before["judgments"]
+    assert after["draft"] == before["draft"]
+    assert language().messages["human_reply.clarify_unresolved"].format(
+        reasons="; ".join(result.violations)
+    ) in _channel_text(tmp_path, ref)
+
+
+@pytest.mark.parametrize("decision", ["defer", "replan"])
+def test_defer_and_replan_on_review_task_report_stored_state(thinker, tmp_path, decision):
+    gid, ref = _waiting_task()
+    store = runtime.task_store()
+    body = store.get_task(gid)["body"]
+    from tasksmith.body import update_meta_field
+
+    store.update_task(gid, body=update_meta_field(body, "state", "REVIEW"))
+    metrics = tmp_path / "metrics.jsonl"
+    thinker.says(decision=decision, due_on=DUE, cascade=False)
+
+    result = _reply(gid, ref, metrics_path=metrics)
+
+    assert result.transitioned_to == "REVIEW"
+    assert _state(gid) == "REVIEW"
+    assert any("REVIEW" in c and "due_on" in c for c in _comments(gid))
+    records = [json.loads(line) for line in metrics.read_text().splitlines()]
+    human = [r for r in records if r["kind"] == "tasksmith_human_reply"]
+    assert [r["transitioned_to"] for r in human] == ["REVIEW"]
+
+
+def test_incomplete_fill_reports_stored_state_in_comment(thinker):
+    gid, ref = _waiting_task()
+    thinker.says(decision="fill", acceptance=["the plan is reviewed"])
+
+    result = _reply(gid, ref)
+
+    assert result.transitioned_to == _state(gid) == "WAITING_HUMAN"
+    assert any("WAITING_HUMAN" in c for c in _comments(gid))
+
+
+class _EditingThinker:
+    def __init__(self, gid: str, edit) -> None:
+        self.gid = gid
+        self.edit = edit
+
+    def ask(self, prompt, *, weight, timeout):
+        self.edit(self.gid)
+        return "```json\n" + json.dumps({"decision": "defer", "due_on": DUE}) + "\n```"
+
+
+def _edit_objective(gid: str) -> None:
+    from tasksmith.body import replace_editable_sections
+
+    store = runtime.task_store()
+    store.update_task(gid, body=replace_editable_sections(store.get_task(gid)["body"], draft="edited meanwhile"))
+
+
+def _complete(gid: str) -> None:
+    runtime.task_store().update_task(gid, completed=True)
+
+
+@pytest.mark.parametrize("edit", [_edit_objective, _complete])
+def test_change_during_interpretation_is_not_overwritten(thinker, tmp_path, edit):
+    gid, ref = _waiting_task()
+    execution.set_thinker(_EditingThinker(gid, edit))
+    result = _reply(gid, ref)
+    after = runtime.task_store().get_task(gid)
+
+    assert result.decision == "not_applied"
+    assert result.violations
+    assert not any("my answer" in c or "due_on" in c for c in _comments(gid))
+    assert after["due_on"] != DUE
+    if edit is _complete:
+        assert after.get("completed")
+    else:
+        assert "edited meanwhile" in after["body"]
+    assert result.violations[0] in _channel_text(tmp_path, ref)
     assert pending.lookup(ref) is not None

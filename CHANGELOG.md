@@ -12,6 +12,16 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 - Setting `owner` on a task without a `flow` line writes the `flow` line instead of failing.
 - MCP tools refuse argument names that are not in their `inputSchema` with `CLI_USAGE` instead of ignoring them.
 - `LocalTaskStore` refuses task ids it did not issue with `NOT_FOUND` instead of reading or writing a path outside the store.
+### Changed
+
+- Reminder options are labelled `R1`–`R4` (stored in the new `_remind_options` metadata for the current wait), so they cannot clash with task choices. The English option texts no longer start with a letter. The `record_human_reply` prompt now contains today's date with its weekday and the reminder options.
+
+### Fixed
+
+- A reply that picks a reminder option (`R2` and so on) applies that option with the date shown in the reminder, instead of being read as a task choice.
+- `approve` / `done` without `choice` on a task with labelled choices, and a `judgment_choice` that is not a task choice, are asked back instead of being recorded.
+- A task body or completed flag changed while the reply is being interpreted is no longer overwritten; the reply is reported as `not_applied`.
+- The reported state of an incomplete `fill` and of `defer` / `replan` is the stored state.
 
 ## [0.16.2] - 2027-01-02
 

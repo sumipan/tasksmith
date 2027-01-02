@@ -109,10 +109,10 @@ _MESSAGES = {
     "recover.error_not_blocked": 'state is not BLOCKED (current: {state})',
     "recover.error_not_fixed_format": 'not fixed format',
     "remind.escalated": 'Reminder: task "{name}" hit the reminder cap and moved to REVIEW.',
-    "remind.option_a": 'A: handle today',
-    "remind.option_b": 'B: defer to {b_date}',
-    "remind.option_c": 'C: defer to {c_date}',
-    "remind.option_d": 'D: withdraw',
+    "remind.option_a": 'handle today',
+    "remind.option_b": 'defer to {b_date}',
+    "remind.option_c": 'defer to {c_date}',
+    "remind.option_d": 'withdraw',
     "remind.waiting": 'Reminder: waiting for confirmation on task "{name}".',
     "request_human.detail_with_link": '{detail}\n\nInbox: {permalink}',
     "request_human.detail_with_options": '{detail}\n\nrequest: {exec_id}\nChoices: ',
@@ -209,7 +209,10 @@ _PROMPTS = {
         '"split": ["subtask"], "executor": "skill:<name>", "deliverables": ["..."], '
         '"acceptance": ["..."], "judgment_choice": "A"}}\n'
         "```\n\n"
+        "Today: {today}\n"
         "Choices: {choice_hint}\n"
+        'Reminder options (not task choices; to pick one, put its label such as R2 in "choice"):\n'
+        "{reminder_options}\n"
         "Objective:\n{objective}\n\n"
         "Open decisions:\n{judgment}\n\n"
         "Working draft:\n{draft}\n\n"
