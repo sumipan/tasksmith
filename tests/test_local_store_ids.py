@@ -37,7 +37,9 @@ def _files(tmp_path):
 @pytest.mark.parametrize("kind", ["relative", "absolute"])
 def test_path_ids_are_not_found_and_touch_nothing(store, outside, tmp_path, kind):
     store.create_task("seed")
-    gid = "../../outside" if kind == "relative" else str(tmp_path / "outside")
+    gid = "../../../outside" if kind == "relative" else str(tmp_path / "outside")
+    if kind == "relative":
+        assert (store._tasks_dir / f"{gid}.json").resolve() == outside.resolve()
     before_bytes = outside.read_bytes()
     before_files = _files(tmp_path)
     for call in _calls(store, gid):
@@ -52,9 +54,10 @@ def test_issued_ids_keep_working_in_every_method(store):
     child = store.create_subtask(parent, "child")
     for gid in (parent, child):
         assert store.get_task(gid)["gid"] == gid
-        assert store.get_task_stories(gid) == [] or isinstance(store.get_task_stories(gid), list)
         store.update_task(gid, name="renamed")
+        assert store.get_task(gid)["name"] == "renamed"
         store.add_comment(gid, "hello")
+        assert [s["text"] for s in store.get_task_stories(gid)] == ["hello"]
         grandchild = store.create_subtask(gid, "sub")
         assert store.get_task(grandchild)["gid"] == grandchild
 
