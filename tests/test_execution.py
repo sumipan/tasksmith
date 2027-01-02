@@ -97,3 +97,82 @@ def test_ghdag_thinker_ask_creates_missing_queue_dir(tmp_path):
     with pytest.raises(TimeoutError):
         th.ask("p", weight="light", timeout=0)
     assert q.is_dir() and list(q.glob("*-order-*.md"))
+
+
+def _ghdag(tmp_path):
+    from tasksmith.execution import GhdagExecutor
+
+    q = tmp_path / "q"
+    (q / "done").mkdir(parents=True)
+    return GhdagExecutor(queue_dir=q, state_dir=tmp_path / "s", route=[("claude", "m")], finish_template="echo x")
+
+
+def _step_uuids(ex, key):
+    return {r["annotations"]["step_name"]: r["uuid"] for r in ex._queue.find_records_by_idempotency_key(key)}
+
+
+def _end(ex, uuid, code):
+    (ex._queue_dir / "done" / uuid).write_text(f"{code}\n", encoding="utf-8")
+
+
+def test_submit_stores_meta_digest_annotation(tmp_path):
+    ex = _ghdag(tmp_path)
+    ex.submit("t", "p", idempotency_key="k", meta_digest="dig1")
+    records = ex._queue.find_records_by_idempotency_key("k")
+    assert records and all(r["annotations"]["tasksmith_meta_digest"] == "dig1" for r in records)
+
+
+def test_finish_retry_returns_result_only_when_llm_succeeded_and_finish_failed(tmp_path):
+    ex = _ghdag(tmp_path)
+    assert ex.finish_retry("missing") is None
+    ex.submit("t", "p", idempotency_key="k", meta_digest="dig1")
+    ids = _step_uuids(ex, "k")
+    assert ex.finish_retry("k") is None  # nothing ended
+    _end(ex, ids["llm"], 0)
+    assert ex.finish_retry("k") is None  # finish not ended
+    _end(ex, ids["finish"], 1)
+    found = ex.finish_retry("k")
+    assert found is not None
+    path, digest = found
+    assert digest == "dig1" and path.name.endswith(f"-claude-result-{ids['llm']}.md")
+
+
+def test_finish_retry_is_none_when_llm_failed_or_finish_succeeded(tmp_path):
+    ex = _ghdag(tmp_path)
+    ex.submit("t", "p", idempotency_key="k1", meta_digest="d")
+    ids = _step_uuids(ex, "k1")
+    _end(ex, ids["llm"], 1)
+    _end(ex, ids["finish"], 1)
+    assert ex.finish_retry("k1") is None
+    ex.submit("t", "p", idempotency_key="k2", meta_digest="d")
+    ids = _step_uuids(ex, "k2")
+    _end(ex, ids["llm"], 0)
+    _end(ex, ids["finish"], 0)
+    assert ex.finish_retry("k2") is None
+
+
+def test_finish_retry_is_none_without_digest_annotation(tmp_path):
+    ex = _ghdag(tmp_path)
+    ex.submit("t", "p", idempotency_key="k", meta_digest="")
+    ids = _step_uuids(ex, "k")
+    _end(ex, ids["llm"], 0)
+    _end(ex, ids["finish"], 1)
+    assert ex.finish_retry("k") is None
+
+
+def test_proxy_finish_retry_forwards_or_gives_none(tmp_path):
+    from tasksmith.execution import _DefaultSkillExecutorProxy, set_executor
+
+    ex = _ghdag(tmp_path)
+    ex.submit("t", "p", idempotency_key="k", meta_digest="dig1")
+    ids = _step_uuids(ex, "k")
+    _end(ex, ids["llm"], 0)
+    _end(ex, ids["finish"], 1)
+    proxy = _DefaultSkillExecutorProxy()
+    try:
+        set_executor(ex)
+        assert proxy.finish_retry("k") == ex.finish_retry("k") != None  # noqa: E711
+        set_executor(object())
+        assert proxy.finish_retry("k") is None
+    finally:
+        set_executor(None)

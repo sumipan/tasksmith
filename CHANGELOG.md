@@ -4,8 +4,18 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 
 ## Unreleased
 
+### Added
+
+- `GhdagExecutor.finish_retry`: `tick` applies again the stored result of a job whose `llm` step succeeded and whose `finish` step failed, instead of moving the task to `BLOCKED`. Jobs enqueued from now on carry the meta digest as the annotation `tasksmith_meta_digest`.
+
 ### Fixed
 
+- Only the last `PIPELINE_STATUS:` marker line decides; an unreadable or not accepted last marker gives `BLOCKED` (`finish_node.marker_missing`) instead of falling back to an earlier marker.
+- A store failure that may pass while `finish_node` applies a result leaves the task `RUNNING` (result `RUNNING` with `failed`) so the same result can be applied again; it no longer moves finished work to `BLOCKED`. When only the audit comment fails after `DONE` was saved, the result stays `DONE`.
+- A `RUNNING` parent with a job of its own is no longer completed by its children, and a parent whose own job failed stays `BLOCKED` in the same tick.
+- A store failure after an EXTERNAL probe returned `DONE` is no longer counted as a failed check; no probe error comment is added, and the notification is sent once the state is saved.
+- State and completion are written in one `update_task` call (`transition_task`, `finish_running_task`, `reopen`); `ops.done` completes a task that has `state: DONE` but is not completed.
+- `DONE` to `BLOCKED` through `finish_running_task` now also clears `completed`, so the blocked task shows up among incomplete tasks again.
 - Writing a section text with an unclosed code fence, a line starting with an inline code span of three backticks, or a section heading line no longer makes the body unreadable; fences are closed, heading lines are escaped, and a body that would not read back is refused with `InvalidValueError`.
 - A cleared `executor` can be set again (`update --set` and `fill`); clearing leaves an empty `- executor:` line.
 - Writing the same `owner` again keeps the existing `flow` instead of resetting it.

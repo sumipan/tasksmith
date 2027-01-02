@@ -152,11 +152,66 @@ def test_done_moves_open_states_to_done(_runtime, state) -> None:
     assert _state(_runtime, gid) == "DONE"
 
 
-def test_done_on_done_is_unchanged(_runtime) -> None:
+class _Spy:
+    """Forwards to the real store and records ``update_task`` calls."""
+
+    def __init__(self, inner) -> None:
+        self._inner = inner
+        self.updates: list[tuple[str, dict]] = []
+
+    def update_task(self, gid, **kwargs):
+        self.updates.append((gid, kwargs))
+        return self._inner.update_task(gid, **kwargs)
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
+def test_done_on_completed_done_task_writes_nothing(_runtime) -> None:
     gid = _task(_runtime, "DONE")
-    before = _runtime.get_task(gid)
+    _runtime.update_task(gid, completed=True)
+    spy = _Spy(_runtime)
+    runtime.set_task_store(spy)
     assert ops.done(gid)["state"] == "DONE"
-    assert _runtime.get_task(gid) == before
+    assert spy.updates == []
+
+
+def test_done_completes_a_done_task_that_is_not_completed_and_rolls_up(_runtime, monkeypatch) -> None:
+    parent = _task(_runtime, "RUNNING", name="p")
+    child = str(
+        _runtime.create_subtask(
+            parent, "c", body=update_meta_field(new_controlled_notes(objective="o"), "state", "DONE")
+        )
+    )
+    rolled: list[str] = []
+    monkeypatch.setattr(ops, "rollup_parent_of_task", lambda gid: rolled.append(gid))
+    assert _runtime.get_task(child)["completed"] is False
+    assert ops.done(child)["state"] == "DONE"
+    assert _runtime.get_task(child)["completed"] is True
+    assert rolled == [child]
+
+
+def test_done_and_cancel_write_state_and_completion_in_one_call(_runtime) -> None:
+    done_gid = _task(_runtime, "READY")
+    cancel_gid = _task(_runtime, "READY")
+    spy = _Spy(_runtime)
+    runtime.set_task_store(spy)
+    ops.done(done_gid)
+    ops.cancel(cancel_gid)
+    assert [(g, k.get("completed")) for g, k in spy.updates] == [(done_gid, True), (cancel_gid, True)]
+    assert all("state: " in k["body"] for _, k in spy.updates)
+
+
+def test_reopen_writes_state_and_completion_in_one_call(_runtime) -> None:
+    gid = _task(_runtime, "READY")
+    ops.done(gid)
+    spy = _Spy(_runtime)
+    runtime.set_task_store(spy)
+    ops.reopen(gid)
+    assert len(spy.updates) == 1
+    kwargs = spy.updates[0][1]
+    assert kwargs["completed"] is False and "body" in kwargs
+    assert _runtime.get_task(gid)["completed"] is False
 
 
 def test_done_refuses_running(_runtime) -> None:

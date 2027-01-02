@@ -412,6 +412,8 @@ error[NOT_FOUND]: task not found: 999
 - `ExecutorKind`: `exists`, `executor` and optional `names`, registered in `Settings.executor_kinds` for non-`skill` executors.
 - `EventSink`: accepts `TasksmithEvent` records (`tasksmith.events.EventSink`).
 
+`GhdagExecutor` also provides `finish_retry`, which `tick` uses when an executor has it.
+
 ### Asana as a task store
 
 ```python
@@ -471,16 +473,16 @@ Modules under `src/tasksmith/`, grouped by area; each appears in one row.
 | `DONE` | `READY`, `REVIEW` |
 | `CANCELLED` | `READY` |
 
-`transition_task` refuses any other change with `INVALID_STATE`. Only the code that ends a run (`finish_running_task`) may also move `RUNNING` to `DONE` and `DONE` to `BLOCKED`. Every move to `READY` runs the design gate (`check_design_doc`); with violations the task goes to `REVIEW` and the violations are listed in a comment. `DONE` and `CANCELLED` also mark the task completed in the store and roll up its parent.
+`transition_task` refuses any other change with `INVALID_STATE`. Only the code that ends a run (`finish_running_task`) may also move `RUNNING` to `DONE` and `DONE` to `BLOCKED`. Every move to `READY` runs the design gate (`check_design_doc`); with violations the task goes to `REVIEW` and the violations are listed in a comment. `DONE` and `CANCELLED` also mark the task completed in the store and roll up its parent; the state line and `completed` go out in one `update_task` call, and a move out of `DONE` or `CANCELLED` (including `DONE` to `BLOCKED`) clears `completed` in the same call.
 
 ### Order of one tick
 
 1. Classify the incomplete tasks (`reconcile`). The later steps use this result.
 2. Assign sections to tasks without one (`--max-section`).
 3. Adopt completions and reopenings made in the store (`--max-adopt`).
-4. Move `RUNNING` AI nodes whose job failed to `BLOCKED`.
+4. Apply again a stored result whose `finish` step failed (`GhdagExecutor`), and move `RUNNING` AI nodes whose job failed to `BLOCKED`.
 5. Remind waiting humans.
-6. Move `RUNNING` parents whose direct subtasks are all `DONE` and completed to `DONE`.
+6. Move `RUNNING` parents without a job of their own whose direct subtasks are all `DONE` and completed to `DONE`.
 7. Run the design gate on `READY` nodes, and hold nodes whose `not_before` (for AI nodes also `start_on`) has not been reached.
 8. Probe EXTERNAL nodes that are due (`--max-external`).
 9. Move `REVIEW` AI nodes to `READY` when nothing needs an answer and no review was requested.

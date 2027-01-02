@@ -24,6 +24,7 @@ from tasksmith.transition import (
     InvalidTaskStateError,
     InvalidValueError,
     has_pipeline_status_line,
+    rollup_parent_of_task,
     transition_task,
 )
 
@@ -355,6 +356,9 @@ def _require_fixed_format(task_gid: str) -> None:
 def done(task_gid: str, *, note: str = "") -> dict:
     state = _current_state(task_gid)
     if state == PipelineState.DONE:
+        if not task_store().get_task(task_gid).get("completed"):
+            task_store().update_task(task_gid, completed=True)
+            rollup_parent_of_task(task_gid)
         return show(task_gid)
     if state == PipelineState.RUNNING:
         raise InvalidTaskStateError(
@@ -398,13 +402,10 @@ def cancel(task_gid: str, *, note: str = "") -> dict:
 
 
 def reopen(task_gid: str) -> dict:
-    store = task_store()
     state = _current_state(task_gid)
     if state not in (PipelineState.DONE, PipelineState.BLOCKED, PipelineState.CANCELLED):
         raise InvalidTaskStateError(f"cannot reopen {state.value} task", gid=task_gid)
     _require_fixed_format(task_gid)
-    if state in (PipelineState.DONE, PipelineState.CANCELLED):
-        store.update_task(task_gid, completed=False)
     transition_task(
         task_gid,
         state=PipelineState.READY,

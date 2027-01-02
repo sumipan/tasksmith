@@ -403,3 +403,53 @@ def test_finish_node_applies_status_line_of_successful_ghdag_job(env) -> None:
     assert result.status == FinishNodeStatus.DONE
     assert env.state(gid) == PipelineState.DONE.value
 
+
+
+# --- tick applies again a stored result whose finish step failed -------------------------
+
+
+def _step_uuid(env: Env, gid: str, step: str) -> str:
+    from tasksmith.execution import executor
+
+    records = executor()._queue.find_records_by_idempotency_key(f"tasksmith:run:{gid}:0")  # type: ignore[attr-defined]
+    for rec in records:
+        if rec["annotations"]["step_name"] == step:
+            return str(rec["uuid"])
+    raise AssertionError(step)
+
+
+def test_tick_applies_stored_result_when_finish_step_failed(env) -> None:
+    gid, llm_uuid = enqueue(env)
+    env.mark_done(llm_uuid, "0")
+    (env.queue / "done" / _step_uuid(env, gid, "finish")).write_text("1\n", encoding="utf-8")
+    from tasksmith.execution import executor
+
+    llm_record = next(
+        r
+        for r in executor()._queue.find_records_by_idempotency_key(f"tasksmith:run:{gid}:0")  # type: ignore[attr-defined]
+        if r["annotations"]["step_name"] == "llm"
+    )
+    Path(llm_record["result_path"]).write_text(
+        "NOTE: stored note\nPIPELINE_STATUS: DONE\n", encoding="utf-8"
+    )
+    queued_before = sorted(p.name for p in env.queue.glob("*-order-*.md"))
+
+    result = env.tick(max_running=5)
+
+    assert f"finish_retry gid={gid} → DONE" in result.message
+    assert env.state(gid) == PipelineState.DONE.value
+    assert env.store.get_task(gid)["completed"] is True
+    assert sorted(p.name for p in env.queue.glob("*-order-*.md")) == queued_before
+    draft = parse_sections(env.store.get_task(gid)["body"])["draft"]
+    assert draft.count("stored note") == 1
+
+
+def test_tick_still_blocks_when_llm_step_failed(env) -> None:
+    gid, llm_uuid = enqueue(env)
+    env.mark_done(llm_uuid, "1")
+    (env.queue / "done" / _step_uuid(env, gid, "finish")).write_text("1\n", encoding="utf-8")
+
+    result = env.tick(max_running=5)
+
+    assert f"failed_job gid={gid}" in result.message
+    assert env.state(gid) == PipelineState.BLOCKED.value

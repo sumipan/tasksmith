@@ -302,3 +302,120 @@ def test_subtask_inherits_section_in_body_only(store) -> None:
     assert parse_meta_field(_sections(store, sub), "section") == "ops"
     assert store.get_task(sub)["section_gid"] != LANE_GID
     assert {n.task_gid for n in result.unsectioned} >= {parent, sub}
+
+
+# --- finish_node: last marker and store failures ---------------------------------------------
+
+
+class _FailingOnce:
+    """Forwards to the real store; the chosen method raises ``OSError`` on its first call."""
+
+    def __init__(self, inner: LocalTaskStore, method: str) -> None:
+        self._inner = inner
+        self._method = method
+        self.raised = False
+
+    def __getattr__(self, name: str):
+        attr = getattr(self._inner, name)
+        if name != self._method or self.raised:
+            return attr
+
+        def fail(*args, **kwargs):
+            self.raised = True
+            raise OSError("disk hiccup")
+
+        return fail
+
+
+def test_finish_node_last_blocked_marker_wins_over_quoted_done(store, tmp_path) -> None:
+    gid, digest = _running_task(store)
+    path = _result(
+        tmp_path,
+        "the contract says\nPIPELINE_STATUS: DONE\nbut then\nPIPELINE_STATUS: BLOCKED (missing input)\n",
+    )
+
+    result = finish_node(gid, result_path=path, meta_digest=digest)
+
+    assert result.status == FinishNodeStatus.BLOCKED
+    assert result.failed is True
+    assert _state(store, gid) == PipelineState.BLOCKED.value
+    assert store.get_task(gid)["completed"] is False
+
+
+def test_finish_node_unreadable_last_marker_does_not_fall_back(store, tmp_path) -> None:
+    gid, digest = _running_task(store)
+    path = _result(tmp_path, "PIPELINE_STATUS: DONE\nPIPELINE_STATUS: MAYBE\n")
+
+    result = finish_node(gid, result_path=path, meta_digest=digest)
+
+    assert result.status == FinishNodeStatus.BLOCKED
+    assert result.failed is True
+    assert store.get_task(gid)["completed"] is False
+
+
+def test_finish_node_store_failure_leaves_running_and_retry_applies_notes_once(store, tmp_path) -> None:
+    gid, digest = _running_task(store)
+    path = _result(tmp_path, f"NOTE: first\nNOTE: second\nAC_DONE: 1\n{_marker(PipelineState.DONE)}\n")
+    flaky = _FailingOnce(store, "update_task")
+    runtime.set_task_store(flaky)  # type: ignore[arg-type]
+
+    first = finish_node(gid, result_path=path, meta_digest=digest)
+
+    assert first.status == FinishNodeStatus.RUNNING
+    assert first.failed is True
+    assert _state(store, gid) == PipelineState.RUNNING.value
+
+    second = finish_node(gid, result_path=path, meta_digest=digest)
+
+    assert second.status == FinishNodeStatus.DONE
+    assert second.failed is False
+    assert _state(store, gid) == PipelineState.DONE.value
+    assert store.get_task(gid)["completed"] is True
+    draft = _sections(store, gid)["draft"]
+    assert draft.count("first") == 1
+    assert draft.count("second") == 1
+
+
+def test_finish_node_comment_failure_after_state_write_keeps_done(store, tmp_path) -> None:
+    gid, digest = _running_task(store)
+    path = _result(tmp_path, f"work\n{_marker(PipelineState.DONE)}\n")
+    runtime.set_task_store(_FailingOnce(store, "add_comment"))  # type: ignore[arg-type]
+
+    result = finish_node(gid, result_path=path, meta_digest=digest)
+
+    assert result.status == FinishNodeStatus.DONE
+    assert result.failed is False
+    assert "audit comment failed" in result.reason
+    assert _state(store, gid) == PipelineState.DONE.value
+    assert store.get_task(gid)["completed"] is True
+
+
+def test_finish_node_unformatted_refetch_still_blocks(store, tmp_path) -> None:
+    gid, digest = _running_task(store)
+    path = _result(tmp_path, f"work\n{_marker(PipelineState.DONE)}\n")
+
+    class _Unformatted:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def __getattr__(self, name: str):
+            attr = getattr(store, name)
+            if name != "get_task":
+                return attr
+
+            def get_task(task_gid):
+                self.calls += 1
+                task = dict(attr(task_gid))
+                if self.calls == 2:
+                    task["body"] = "free text"
+                return task
+
+            return get_task
+
+    runtime.set_task_store(_Unformatted())  # type: ignore[arg-type]
+
+    result = finish_node(gid, result_path=path, meta_digest=digest)
+
+    assert result.status == FinishNodeStatus.BLOCKED
+    assert result.failed is True
+    assert _state(store, gid) == PipelineState.BLOCKED.value

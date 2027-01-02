@@ -543,6 +543,19 @@ def test_negative_limits_are_rejected(env: Env, option: str) -> None:
 
 
 def test_tick_reports_adoption_and_completes_parent(env: Env) -> None:
+    from tasksmith import execution
+
+    class _NoJobs:
+        def used(self, key: str) -> bool:
+            return False
+
+        def submit(self, *a: object, **k: object) -> None:
+            return None
+
+        def failure(self, key: str) -> None:
+            return None
+
+    execution.set_executor(_NoJobs())  # type: ignore[arg-type]
     parent = env.store.create_task("p", project_gid=PROJECT, body=_dag_body(PipelineState.RUNNING))
     child = env.store.create_subtask(
         parent, "c", project_gid=PROJECT, body=_dag_body(PipelineState.READY)
@@ -597,3 +610,55 @@ def test_quiet_hours_hold_review_digest_for_personal_review(env: Env) -> None:
     result = env.tick(now=datetime(2026, 1, 10, 23, 0, tzinfo=timezone.utc))
     assert result.counts.get("personal") == 1
     assert env.channel_files() == {}
+
+
+class _FailStateWriteOnce:
+    """Forwards to the real store; the first ``update_task`` that writes ``state: DONE`` raises."""
+
+    def __init__(self, inner) -> None:  # noqa: ANN001
+        self._inner = inner
+        self.raised = False
+
+    def __getattr__(self, name: str):  # noqa: ANN204
+        return getattr(self._inner, name)
+
+    def update_task(self, gid: str, **kwargs):  # noqa: ANN003, ANN201
+        body = kwargs.get("body")
+        if not self.raised and isinstance(body, str) and "state: DONE" in body:
+            self.raised = True
+            raise OSError("disk hiccup")
+        return self._inner.update_task(gid, **kwargs)
+
+
+def test_store_failure_after_probe_done_is_not_a_failed_check(env: Env) -> None:
+    first = env.external("a")
+    second = env.external("b")
+    env.behaviour["a"] = ProbeResult(ProbeStatus.DONE, report="all finished", notify=True)
+    runtime.set_task_store(_FailStateWriteOnce(env.store))  # type: ignore[arg-type]
+
+    result = env.tick()
+
+    assert env.calls == ["a", "b"]
+    assert f"external gid={first}: store write failed" in result.message
+    assert env.meta(first, "_checks") in (None, "0")
+    assert "External probe error" not in " ".join(
+        s["text"] for s in env.store.get_task_stories(first)
+    )
+    assert env.state(first) != PipelineState.DONE.value
+    assert env.announcements().count("all finished") == 0
+    assert f"external gid={second} continue" in result.message
+
+    env.tick()
+
+    assert env.state(first) == PipelineState.DONE.value
+    assert env.announcements().count("all finished") == 1
+
+
+def test_raising_probe_is_still_commented_and_counted(env: Env) -> None:
+    gid = env.external("a")
+    env.behaviour["a"] = RuntimeError("boom")
+
+    env.tick()
+
+    assert env.meta(gid, "_checks") == "1"
+    assert any("boom" in s["text"] for s in env.store.get_task_stories(gid))

@@ -267,7 +267,11 @@ def load_sections_config() -> Any:
 
 
 def _find_completable_parents(rows: list[dict[str, Any]]) -> list[ReconcileNode]:
-    """Return RUNNING parents whose direct children are all state=DONE and completed=true."""
+    """Return candidate parents: RUNNING, with direct children all state=DONE and completed=true.
+
+    This is a candidate list only. ``reconcile`` has no executor access; ``tick`` completes a
+    candidate only when it is still RUNNING and has no job of its own.
+    """
     out: list[ReconcileNode] = []
     for row in rows:
         if not isinstance(row, dict) or row.get("completed"):

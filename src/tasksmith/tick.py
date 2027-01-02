@@ -13,6 +13,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from enum import Enum
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -71,6 +72,7 @@ from tasksmith.reconcile import (
 from tasksmith.runtime import NotConfiguredError, task_store
 from tasksmith.settings import local_tz as tz
 from tasksmith.settings import parse_hhmm, settings
+from tasksmith.store import TaskDataCorruptError, TaskNotFoundError, TaskStoreError
 from tasksmith.transition import (
     InvalidTaskStateError,
     InvalidValueError,
@@ -203,6 +205,13 @@ def _next_generation(gid: str, ex: Executor) -> int:
             )
 
 
+def _is_transient_store_error(exc: BaseException) -> bool:
+    """True for store failures that may pass on a retry (I/O and store errors, not missing or corrupt data)."""
+    if isinstance(exc, (TaskNotFoundError, TaskDataCorruptError)):
+        return False
+    return isinstance(exc, (OSError, TaskStoreError))
+
+
 def _latest_used_generation(gid: str, ex: Executor) -> int | None:
     gen = 0
     latest: int | None = None
@@ -328,6 +337,29 @@ def _job_status_unreadable(gid: str, exc: BaseException) -> str:
     )
 
 
+def _parent_completion_skip(gid: str) -> str | None:
+    """None when the parent may be completed by its children; else "" (skip silently) or a report line."""
+    task = task_store().get_task(gid)
+    body = task.get("body")
+    if task.get("completed") or not isinstance(body, str):
+        return ""
+    sections = parse_sections(body)
+    if sections is None or parse_meta_field(sections, "state") != PipelineState.RUNNING.value:
+        return ""
+    parsed = parse_executor(parse_meta_field(sections, "executor") or "")
+    binding = executor_kind(parsed[0]) if parsed else None
+    if binding is None:
+        return None
+    try:
+        generation = _latest_used_generation(gid, binding.executor)
+    except RuntimeError as exc:
+        return (
+            f"completable_parent gid={gid}: could not read job status "
+            f"({first_line(str(exc))}); the parent stays RUNNING"
+        )
+    return "" if generation is not None else None
+
+
 def _block_failed_running_ai_nodes(
     rows: Sequence[dict[str, Any]],
     *,
@@ -369,6 +401,35 @@ def _block_failed_running_ai_nodes(
         if gen is None:
             continue
         key = f"tasksmith:run:{gid}:{gen}"
+        finish_retry = getattr(ex, "finish_retry", None)
+        if callable(finish_retry):
+            try:
+                retry = finish_retry(key)
+            except RuntimeError as exc:
+                messages.append(_job_status_unreadable(gid, exc))
+                continue
+            if retry is not None:
+                retry_path, retry_digest = retry
+                if dry_run:
+                    messages.append(f"dry-run finish_retry gid={gid}")
+                    continue
+                try:
+                    retried = finish_node(
+                        gid,
+                        result_path=retry_path,
+                        meta_digest=retry_digest,
+                        permission=_executor_permission(ex),
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    messages.append(
+                        f"finish_retry gid={gid} failed ({first_line(str(exc))})"
+                    )
+                    continue
+                line = f"finish_retry gid={gid} → {retried.status.value}"
+                if retried.failed:
+                    line += f" ({first_line(retried.reason)})"
+                messages.append(line)
+                continue
         try:
             reason = ex.failure(key)
         except RuntimeError as exc:
@@ -604,6 +665,16 @@ def _notify_external(name: str, text: str, report_to: str | None, messages: list
         messages.append(f"external notify failed ({name}): {exc}")
 
 
+def _task_state_is(gid: str, state: PipelineState) -> bool:
+    """True when the stored body state equals ``state``; a failed read counts as no."""
+    try:
+        body = task_store().get_task(gid).get("body")
+        sections = parse_sections(body) if isinstance(body, str) else None
+        return sections is not None and parse_meta_field(sections, "state") == state.value
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _run_external_probes(
     result: ReconcileResult,
     *,
@@ -707,6 +778,12 @@ def _run_external_probes(
         report_to = parse_meta_field(sections, "report_to")
 
         outcome = "deferred"
+        # Probe phase: only errors here are failed checks.
+        probe_error: Exception | None = None
+        status: ProbeStatus | None = None
+        report = ""
+        msg = ""
+        notify = False
         try:
             if probe is None:
                 raise NotConfiguredError(
@@ -716,20 +793,30 @@ def _run_external_probes(
             probe_result = probe(task, params)
             status = ProbeStatus.parse(probe_result.status)
             report = (probe_result.report or "").strip()
+            msg = report or texts["external.done"].format(name=node.name)
+            notify = bool(probe_result.notify)
+        except Exception as exc:
+            probe_error = exc
 
-            if status is ProbeStatus.DONE:
-                msg = report or texts["external.done"].format(name=node.name)
-                if probe_result.notify:
+        # Store phase: a failed write is not a failed check.
+        try:
+            if probe_error is None and status is ProbeStatus.DONE:
+                try:
+                    transition_task(
+                        node.task_gid,
+                        state=PipelineState.DONE,
+                        actor="tasksmith-tick",
+                        execution_id=execution_id("external-done", node.task_gid),
+                        detail=report or msg,
+                    )
+                except Exception:
+                    if not _task_state_is(node.task_gid, PipelineState.DONE):
+                        raise
+                if notify:
                     _notify_external(node.name, msg, report_to, messages)
-                transition_task(
-                    node.task_gid,
-                    state=PipelineState.DONE,
-                    actor="tasksmith-tick",
-                    execution_id=execution_id("external-done", node.task_gid),
-                    detail=report or msg,
-                )
                 outcome = "done"
-            elif status in (ProbeStatus.SPEAK, ProbeStatus.CONTINUE):
+            elif probe_error is None and status in (ProbeStatus.SPEAK, ProbeStatus.CONTINUE):
+                assert status is not None
                 if status is ProbeStatus.SPEAK and report:
                     _notify_external(node.name, report, report_to, messages)
                 checks += 1
@@ -755,35 +842,42 @@ def _run_external_probes(
                     )
                     task_store().update_task(node.task_gid, body=body)
                     outcome = status.value
-        except Exception as exc:
-            err_line = _exc_reason(exc)
-            task_store().add_comment(
-                node.task_gid,
-                texts["external.probe_error"].format(error=err_line),
-            )
-            checks += 1
-            body = update_meta_field(body, "_checks", str(checks), create=True)
-            if checks >= check_max:
-                exhausted = texts["external.exhausted"].format(
-                    name=node.name, count=checks
-                )
-                _notify_external(node.name, exhausted, report_to, messages)
-                task_store().update_task(node.task_gid, body=body)
-                transition_task(
+            elif probe_error is not None:
+                err_line = _exc_reason(probe_error)
+                task_store().add_comment(
                     node.task_gid,
-                    state=PipelineState.BLOCKED,
-                    actor="tasksmith-tick",
-                    execution_id=execution_id("external-blocked", node.task_gid),
-                    detail=exhausted,
+                    texts["external.probe_error"].format(error=err_line),
                 )
-                outcome = "blocked"
-            else:
-                next_at = now_dt + timedelta(minutes=check_every)
-                body = update_meta_field(
-                    body, "check_at", format_check_at(next_at), create=True
+                checks += 1
+                body = update_meta_field(body, "_checks", str(checks), create=True)
+                if checks >= check_max:
+                    exhausted = texts["external.exhausted"].format(
+                        name=node.name, count=checks
+                    )
+                    _notify_external(node.name, exhausted, report_to, messages)
+                    task_store().update_task(node.task_gid, body=body)
+                    transition_task(
+                        node.task_gid,
+                        state=PipelineState.BLOCKED,
+                        actor="tasksmith-tick",
+                        execution_id=execution_id("external-blocked", node.task_gid),
+                        detail=exhausted,
+                    )
+                    outcome = "blocked"
+                else:
+                    next_at = now_dt + timedelta(minutes=check_every)
+                    body = update_meta_field(
+                        body, "check_at", format_check_at(next_at), create=True
+                    )
+                    task_store().update_task(node.task_gid, body=body)
+                    outcome = "continue"
+        except Exception as exc:
+            messages.append(
+                texts["tick.external_store_failed"].format(
+                    gid=node.task_gid, error=first_line(str(exc))
                 )
-                task_store().update_task(node.task_gid, body=body)
-                outcome = "continue"
+            )
+            continue
 
         checked += 1
         messages.append(f"external gid={node.task_gid} {outcome}")
@@ -1310,6 +1404,11 @@ def _tick_body(
         if dry_run:
             messages.append(f"dry-run completable_parent: gid={node.task_gid} name={node.name!r}")
             continue
+        skip_reason = _parent_completion_skip(node.task_gid)
+        if skip_reason is not None:
+            if skip_reason:
+                messages.append(skip_reason)
+            continue
         finish_running_task(
             node.task_gid,
             state=PipelineState.DONE,
@@ -1802,7 +1901,7 @@ def _build_run_prompt(sections: dict[str, str], *, kind: str, name: str) -> str:
 
 
 class FinishNodeStatus(str, Enum):
-    """RUNNING is returned only by a dry run."""
+    """RUNNING is returned by a dry run, and when a store call failed for a reason that may pass; the task is left RUNNING."""
 
     DONE = "DONE"
     BLOCKED = "BLOCKED"
@@ -1835,7 +1934,11 @@ def finish_node(
     Pre-checks (missing task, not RUNNING, unreadable result) raise
     ``TaskStoreError`` / ``ValueError`` without mutating the task; a task that is
     not RUNNING raises ``InvalidTaskStateError``. After that, nothing in this
-    function raises.
+    function raises. When a store call fails for a reason that may pass (``OSError``,
+    ``TaskStoreError`` except not-found / corrupt), nothing is written to ``BLOCKED``:
+    the result is ``RUNNING`` with ``failed=True`` and the same result can be applied
+    again; if the state was already saved and only the audit comment failed, the
+    intended result is returned with the comment failure appended to the reason.
     """
     exec_id = execution_id("finish", task_gid)
     task_meta: dict[str, Any] = {}
@@ -1910,9 +2013,17 @@ def finish_node(
             actor="tasksmith-finish-node",
         )
 
+    intended: FinishNodeResult | None = None
+    emit_intended: Callable[[], None] | None = None
     try:
         executor_name = parse_meta_field(sections, "executor")
         if llm_failure is not None:
+            intended = FinishNodeResult(
+                status=FinishNodeStatus.BLOCKED, reason=llm_failure, task_gid=task_gid, failed=True
+            )
+            emit_intended = partial(
+                _emit_finish, PipelineState.BLOCKED, llm_failure, executor_name=executor_name
+            )
             finish_running_task(
                 task_gid,
                 state=PipelineState.BLOCKED,
@@ -1920,14 +2031,18 @@ def finish_node(
                 execution_id=exec_id,
                 detail=_with_permission_hint(llm_failure, permission),
             )
-            _emit_finish(PipelineState.BLOCKED, llm_failure, executor_name=executor_name)
-            return FinishNodeResult(
-                status=FinishNodeStatus.BLOCKED, reason=llm_failure, task_gid=task_gid, failed=True
-            )
+            emit_intended()
+            return intended
 
         status, notes, ac_indices = _parse_run_markers(stdout)
         if status is None:
             reason = language().messages["finish_node.marker_missing"]
+            intended = FinishNodeResult(
+                status=FinishNodeStatus.BLOCKED, reason=reason, task_gid=task_gid, failed=True
+            )
+            emit_intended = partial(
+                _emit_finish, PipelineState.BLOCKED, reason, executor_name=executor_name
+            )
             finish_running_task(
                 task_gid,
                 state=PipelineState.BLOCKED,
@@ -1935,15 +2050,19 @@ def finish_node(
                 execution_id=exec_id,
                 detail=_with_permission_hint(reason, permission),
             )
-            _emit_finish(PipelineState.BLOCKED, reason, executor_name=executor_name)
-            return FinishNodeResult(
-                status=FinishNodeStatus.BLOCKED, reason=reason, task_gid=task_gid, failed=True
-            )
+            emit_intended()
+            return intended
 
         current_digest = _control_meta_digest(sections)
         meta_conflict = current_digest != meta_digest
         if meta_conflict:
             reason = "control metadata changed during run"
+            intended = FinishNodeResult(
+                status=FinishNodeStatus.REVIEW, reason=reason, task_gid=task_gid
+            )
+            emit_intended = partial(
+                _emit_finish, PipelineState.REVIEW, reason, executor_name=executor_name
+            )
             finish_running_task(
                 task_gid,
                 state=PipelineState.REVIEW,
@@ -1951,42 +2070,31 @@ def finish_node(
                 execution_id=exec_id,
                 detail=reason,
             )
-            _emit_finish(PipelineState.REVIEW, reason, executor_name=executor_name)
-            return FinishNodeResult(status=FinishNodeStatus.REVIEW, reason=reason, task_gid=task_gid)
+            emit_intended()
+            return intended
 
-        fresh_task = task_store().get_task(task_gid)
-        fresh_notes = fresh_task.get("body")
-        if not isinstance(fresh_notes, str):
-            raise InvalidValueError(
-                "Re-fetched task has no body",
-                hint=_body_hint(task_gid),
-                details={"gid": task_gid},
-            )
-        fresh_sections = parse_sections(fresh_notes)
-        if fresh_sections is None:
-            raise InvalidValueError(
-                "Re-fetched body is not in the fixed format",
-                hint=_body_hint(task_gid),
-                details={"gid": task_gid},
-            )
-
-        body = fresh_notes
-        sections = fresh_sections
-        draft = sections.get("draft") or ""
-        if notes:
-            addition = "\n".join(notes)
-            draft = f"{draft}\n{addition}".strip() if draft.strip() else addition
-        acceptance_items = section_items(sections.get("acceptance") or "")
-        if ac_indices:
-            acceptance_items = _apply_ac_done(acceptance_items, ac_indices)
-
-        if notes or ac_indices:
-            updated = replace_editable_sections(
-                body,
+        def _edit_body(current_body: str) -> str:
+            current_sections = parse_sections(current_body)
+            if current_sections is None:
+                raise InvalidValueError(
+                    "Re-fetched body is not in the fixed format",
+                    hint=_body_hint(task_gid),
+                    details={"gid": task_gid},
+                )
+            draft = current_sections.get("draft") or ""
+            if notes:
+                addition = "\n".join(notes)
+                draft = f"{draft}\n{addition}".strip() if draft.strip() else addition
+            acceptance_items = section_items(current_sections.get("acceptance") or "")
+            if ac_indices:
+                acceptance_items = _apply_ac_done(acceptance_items, ac_indices)
+            if not (notes or ac_indices):
+                return current_body
+            return replace_editable_sections(
+                current_body,
                 draft=draft if notes else None,
                 acceptance=acceptance_items if ac_indices else None,
             )
-            task_store().update_task(task_gid, body=updated)
 
         target = status
         reason = (
@@ -1994,22 +2102,61 @@ def finish_node(
             if status is PipelineState.BLOCKED
             else f"finish-node → {target.value}"
         )
-        finish_running_task(
-            task_gid,
-            state=target,
-            actor="tasksmith-finish-node",
-            execution_id=exec_id,
-            detail=reason,
+        intended = FinishNodeResult(
+            status=FinishNodeStatus(target.value),
+            reason=reason,
+            task_gid=task_gid,
+            failed=False,
         )
-        _emit_finish(
+        emit_intended = partial(
+            _emit_finish,
             target,
             reason,
             executor_name=executor_name,
             notes=notes,
             ac_indices=ac_indices,
         )
-        return FinishNodeResult(status=FinishNodeStatus(target.value), reason=reason, task_gid=task_gid)
+        finish_running_task(
+            task_gid,
+            state=target,
+            actor="tasksmith-finish-node",
+            execution_id=exec_id,
+            detail=reason,
+            edit_body=_edit_body,
+        )
+        emit_intended()
+        return intended
     except Exception as exc:  # noqa: BLE001
+        if _is_transient_store_error(exc):
+            saved_state: str | None
+            try:
+                reread = task_store().get_task(task_gid).get("body")
+                reread_sections = parse_sections(reread) if isinstance(reread, str) else None
+                saved_state = (
+                    parse_meta_field(reread_sections, "state") if reread_sections else None
+                )
+            except Exception:  # noqa: BLE001
+                saved_state = None
+            if (
+                intended is not None
+                and emit_intended is not None
+                and saved_state == intended.status.value
+            ):
+                emit_intended()
+                return FinishNodeResult(
+                    status=intended.status,
+                    reason=language().messages["finish_node.comment_failed"].format(
+                        reason=intended.reason, error=exc
+                    ),
+                    task_gid=task_gid,
+                    failed=intended.failed,
+                )
+            return FinishNodeResult(
+                status=FinishNodeStatus.RUNNING,
+                reason=language().messages["finish_node.store_retry"].format(error=exc),
+                task_gid=task_gid,
+                failed=True,
+            )
         try:
             finish_running_task(
                 task_gid,
