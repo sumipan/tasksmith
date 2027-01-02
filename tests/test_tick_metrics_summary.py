@@ -8,9 +8,13 @@ from pathlib import Path
 
 import pytest
 
-from tasksmith import runtime
+import tasksmith.human
+from tasksmith import pending, runtime
+from tasksmith.body import build_controlled_notes, update_meta_field
+from tasksmith.human import record_human_reply
+from tasksmith.local import LocalTaskStore
 from tasksmith.settings import Settings, set_settings
-from tasksmith.tick import aggregate_metrics, format_metrics_text
+from tasksmith.tick import aggregate_metrics, format_metrics_text, tick
 
 NOW = datetime(2026, 1, 10, 12, 0, tzinfo=timezone.utc)
 
@@ -204,3 +208,32 @@ def test_non_numeric_values_log_one_warning_and_count_as_zero(tmp_path, caplog) 
     assert "error_count" not in text
     assert summary["review_daily_max"] == {"2026-01-09": 0}
     assert summary["template_tick"] == {"count": 2, "created_total": 2, "error_total": 0}
+
+
+class _FakeThinker:
+    def ask(self, *_a: object, **_k: object) -> str:
+        return json.dumps({"decision": "approve"})
+
+
+def test_round_trip_metrics_records(tmp_path, monkeypatch) -> None:
+    store = LocalTaskStore(tmp_path / "tasks")
+    runtime.set_task_store(store)
+    body = build_controlled_notes(objective="x", acceptance=["a"], owner="HUMAN", state="REVIEW")
+    store.create_task("review", project_gid="p1", body=body)
+    waiting = build_controlled_notes(objective="x", acceptance=["a"], owner="HUMAN", state="WAITING_HUMAN")
+    waiting = update_meta_field(waiting, "_request_id", "r1", create=True)
+    gid = store.create_task("waiting", project_gid="p1", body=waiting)
+    pending.register("ref", f"tasksmith:{gid}")
+
+    m = tmp_path / "metrics.jsonl"
+    result = tick("p1", metrics_path=m)
+    monkeypatch.setattr(tasksmith.human, "thinker", lambda: _FakeThinker())
+    record_human_reply(gid, "ok", ref="ref", metrics_path=m)
+
+    summary = aggregate_metrics(m)
+    assert summary["tick_count"] == 1
+    assert summary["tick_status"] == {result.status.value: 1}
+    assert summary["tick_elapsed_p50"] is not None
+    assert list(summary["review_daily_max"].values()) == [1]
+    assert summary["human_reply_count"] == 1
+    assert summary["human_reply_decisions"] == {"approve": 1}

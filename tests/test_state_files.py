@@ -5,7 +5,7 @@ import pytest
 
 from tasksmith.frontend import error_from_exception
 from tasksmith.human import post_review_digest
-from tasksmith.pending import PendingStateError, lookup, register
+from tasksmith.pending import PendingLoop, PendingStateError, find_by_loop_id, lookup, register, set_question
 from tasksmith.reconcile import ReconcileCategory, ReconcileNode
 from tasksmith.settings import Settings, set_settings
 from tasksmith.tick import aggregate_metrics
@@ -25,6 +25,20 @@ def test_pending_bad(tmp_path, body, reason, use_register) -> None:
         assert ei.value.details == {"path": str(p), "reason": reason} and p.read_text() == body
     finally:
         set_settings(None)
+
+def test_round_trip_pending_map(tmp_path) -> None:
+    set_settings(Settings(state_dir=tmp_path, project_id=None, executor_exists=lambda *_: True))
+    try:
+        register("ref-1", "tasksmith:1")
+        set_question("ref-1", "q-1")
+        register("ref-2", "tasksmith:2")
+        assert lookup("ref-1") == PendingLoop(loop_id="tasksmith:1", question_id="q-1")
+        assert lookup("ref-2") == PendingLoop(loop_id="tasksmith:2", question_id=None)
+        assert find_by_loop_id("tasksmith:1") == "ref-1"
+        assert find_by_loop_id("tasksmith:2") == "ref-2"
+    finally:
+        set_settings(None)
+
 
 def test_pending_digest_metrics(tmp_path, caplog) -> None:
     set_settings(Settings(state_dir=tmp_path, project_id=None, executor_exists=lambda *_: True))
