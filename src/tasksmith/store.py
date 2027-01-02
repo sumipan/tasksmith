@@ -20,7 +20,7 @@ def gid_sort_key(gid: str, *, non_numeric_last: bool = False) -> tuple[int, str]
     """Return a sort key for a task gid.
 
     Default order: by integer value, with non-numeric gids (anything ``int()``
-    rejects) first, ordered by text.
+    rejects) sorting as if their value were 0, ordered by text.
     With ``non_numeric_last=True``: all-digit gids first by integer value, then
     every other gid (negative, blank, non-numeric) by text.
     """
