@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from tasksmith._decisions import HUMAN_DECISIONS
 from tasksmith.language import LanguagePack
+from tasksmith.model import HUMAN_DECISIONS
 
 __all__ = ["EN"]
 

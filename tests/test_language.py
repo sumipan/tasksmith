@@ -1,12 +1,14 @@
-from dataclasses import replace
-
+import ast
+import importlib.util
 import re
+from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
-from tasksmith._decisions import HUMAN_DECISIONS
 from tasksmith.language import set_language, validate_pack
 from tasksmith.language_en import EN
+from tasksmith.model import HUMAN_DECISIONS
 
 NEW = "reconcile.warning.ai_actor_unknown"
 OLD_KEY = "reconcile.warning.secretary_token_missing"
@@ -141,3 +143,29 @@ def test_prompt_decision_words_match_human_decisions():
     words = match.group(1).split("|")
     assert set(words) == set(HUMAN_DECISIONS)
     assert len(words) == len(HUMAN_DECISIONS)
+
+
+def test_decisions_module_removed():
+    assert importlib.util.find_spec("tasksmith._decisions") is None
+
+
+def test_human_decisions_defined_only_in_model():
+    import tasksmith
+    import tasksmith.language_en as language_en
+    import tasksmith.model as model
+
+    root = Path(tasksmith.__file__).parent
+    found = set()
+    for path in root.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign):
+                targets = node.targets
+            elif isinstance(node, ast.AnnAssign):
+                targets = [node.target]
+            else:
+                continue
+            if any(isinstance(t, ast.Name) and t.id == "HUMAN_DECISIONS" for t in targets):
+                found.add(path.name)
+    assert found == {"model.py"}
+    assert language_en.HUMAN_DECISIONS is model.HUMAN_DECISIONS
