@@ -4,6 +4,8 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 
 ## Unreleased
 
+## [0.16.2] - 2027-01-02
+
 ### Changed
 
 - BREAKING: `tasksmith.body.build_controlled_notes`, `update_meta_field` and `set_start_on` check the values of the keys `state`, `owner`, `flow`, `executor`, `start_on` and `not_before` and raise `InvalidValueError` (with a hint) for a bad one. Other keys are written unchanged.
@@ -23,6 +25,15 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 - A failed AI actor name lookup is reported with its cause (`AsanaTaskStore.ai_actor_error`) as an extra reconcile warning; the lookup is retried on the next call.
 - `aggregate_metrics` logs a warning naming the fields with non-numeric values; they still count as 0.
 - `record_human_reply` reads only the last fenced block of the interpreted reply; an example block before the answer is ignored, and a broken or unclosed last block is reported as `human_reply.json_missing` instead of falling back to an earlier block.
+- human: read only the last fenced block of the interpreted reply
+- tick: pass list to flatten_incomplete_tasks
+- warnings: add next step to digest and quota state warnings
+- lint: wrap long quota state warning
+
+### Added
+
+- tick: report unreadable job status, EXTERNAL fields and metrics values
+- asana: report cause when AI actor name lookup fails
 
 ### Added
 
