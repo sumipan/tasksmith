@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Literal, Protocol
 
+from tasksmith._dates import format_utc_compact, format_utc_z
+
 __all__ = [
     "EVENT_KINDS",
     "EventKind",
@@ -72,7 +74,7 @@ class NullSink:
 
 
 def utc_now_iso(now: datetime | None = None) -> str:
-    return (now or datetime.now(timezone.utc)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return format_utc_z(now or datetime.now(timezone.utc))
 
 
 def first_line(text: str | None) -> str:
@@ -101,7 +103,7 @@ def safe_emit(sink: EventSink | None, event: TasksmithEvent) -> None:
 
 
 def execution_id(prefix: str, gid: str) -> str:
-    return f"{prefix}-{gid}-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
+    return f"{prefix}-{gid}-{format_utc_compact(datetime.now(timezone.utc))}"
 
 
 def emit_event(
