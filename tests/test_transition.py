@@ -19,11 +19,11 @@ _CASES = [
         PipelineState.BLOCKED,
         id="several-markers",
     ),
-    pytest.param("PIPELINE_STATUS: DONE\nPIPELINE_STATUS: MAYBE\n", None, PipelineState.DONE, id="later-unknown"),
+    pytest.param("PIPELINE_STATUS: DONE\nPIPELINE_STATUS: MAYBE\n", None, None, id="later-unknown"),
     pytest.param(
         "PIPELINE_STATUS: DONE\nPIPELINE_STATUS: REVIEW\n",
         PipelineState.REVIEW,
-        PipelineState.DONE,
+        None,
         id="later-outside-accept",
     ),
     pytest.param("PIPELINE_STATUS: done\n", None, None, id="lowercase"),
@@ -49,8 +49,13 @@ def test_reads_last_accepted_marker_with_accept(
     assert (mark.state if mark else None) is accepted
 
 
-def test_detail_is_text_before_chosen_marker() -> None:
-    text = "summary\nPIPELINE_STATUS: DONE\ntrailer\nPIPELINE_STATUS: REVIEW\n"
+def test_detail_is_text_before_last_marker() -> None:
+    text = "summary\nPIPELINE_STATUS: DONE\ntrailer\nPIPELINE_STATUS: BLOCKED\n"
     mark = parse_pipeline_status(text, accept=_RUN_END)
     assert mark is not None
-    assert mark.detail == "summary"
+    assert mark.detail == "summary\nPIPELINE_STATUS: DONE\ntrailer"
+
+
+def test_last_marker_outside_accept_gives_none_even_after_accepted_one() -> None:
+    text = "summary\nPIPELINE_STATUS: DONE\ntrailer\nPIPELINE_STATUS: REVIEW\n"
+    assert parse_pipeline_status(text, accept=_RUN_END) is None

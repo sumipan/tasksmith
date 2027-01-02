@@ -45,12 +45,17 @@ _MESSAGES = {
     "events.request_review.summary": 'Requested review in channel {channel}. Reason: {reason}',
     "executor.not_skill_format": 'executor is not <kind>:<name>: {exec_raw!r}',
     "executor.skill_missing": 'executor name `{skill_name}` is not available (unknown kind or missing name)',
+    "finish_node.comment_failed": '{reason}; audit comment failed: {error}',
     "finish_node.exception": 'finish-node exception: {error}',
     "finish_node.exception_transition_failed": 'finish-node exception (transition also failed): {error}; {inner}',
     "finish_node.marker_missing": 'Missing marker (no PIPELINE_STATUS: DONE|BLOCKED)',
     "finish_node.none": 'none',
     "finish_node.result_missing": 'Result file missing: {result_path}',
     "finish_node.result_unreadable": 'Cannot read result file: {error}',
+    "finish_node.store_retry": (
+        'store call failed ({error}); the task stays RUNNING '
+        'and the same result is applied again on the next tick'
+    ),
     "human_reply.clarify_unclear": 'Could not parse the message. Reply again with a clear choice or conclusion.',
     "human_reply.clarify_unresolved": (
         'Could not lock in an interpretation. Reply in one of these forms: '
@@ -109,10 +114,10 @@ _MESSAGES = {
     "recover.error_not_blocked": 'state is not BLOCKED (current: {state})',
     "recover.error_not_fixed_format": 'not fixed format',
     "remind.escalated": 'Reminder: task "{name}" hit the reminder cap and moved to REVIEW.',
-    "remind.option_a": 'A: handle today',
-    "remind.option_b": 'B: defer to {b_date}',
-    "remind.option_c": 'C: defer to {c_date}',
-    "remind.option_d": 'D: withdraw',
+    "remind.option_a": 'handle today',
+    "remind.option_b": 'defer to {b_date}',
+    "remind.option_c": 'defer to {c_date}',
+    "remind.option_d": 'withdraw',
     "remind.waiting": 'Reminder: waiting for confirmation on task "{name}".',
     "request_human.detail_with_link": '{detail}\n\nInbox: {permalink}',
     "request_human.detail_with_options": '{detail}\n\nrequest: {exec_id}\nChoices: ',
@@ -128,6 +133,10 @@ _MESSAGES = {
     "review_request.reason_unknown": 'Could not determine REVIEW reason. Fill missing fields in the body.',
     "review_request.reply_hint": 'Reply in this thread to apply',
     "review_request.title": '[tasksmith review] {task_name}',
+    "tick.external_store_failed": (
+        'external gid={gid}: store write failed ({error}); '
+        'the task is left as is and the next tick retries'
+    ),
     "tick.noop_no_ready": 'no-op: no READY AI/HUMAN nodes',
     "tick.parent_done_detail": 'Parent completed because all direct children are DONE+completed',
     "tick.running_detail": 'tick: READY → RUNNING (generation={generation})',
@@ -209,7 +218,10 @@ _PROMPTS = {
         '"split": ["subtask"], "executor": "skill:<name>", "deliverables": ["..."], '
         '"acceptance": ["..."], "judgment_choice": "A"}}\n'
         "```\n\n"
+        "Today: {today}\n"
         "Choices: {choice_hint}\n"
+        'Reminder options (not task choices; to pick one, put its label such as R2 in "choice"):\n'
+        "{reminder_options}\n"
         "Objective:\n{objective}\n\n"
         "Open decisions:\n{judgment}\n\n"
         "Working draft:\n{draft}\n\n"

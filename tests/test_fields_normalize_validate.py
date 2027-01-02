@@ -305,3 +305,48 @@ def test_read_without_controlled_body_gives_empty_values() -> None:
 def test_read_parent_gid() -> None:
     assert read({"parent": {"gid": "7"}})["parent"] == "7"
     assert read({"parent": None})["parent"] is None
+
+
+def test_apply_executor_set_clear_set(_runtime) -> None:
+    body, _ = apply(_body(), {"executor": "skill:x"})
+    assert read({"body": body})["executor"] == "skill:x"
+    body, _ = apply(body, {"executor": None})
+    assert read({"body": body})["executor"] is None
+    assert "- executor:" in body
+    body, _ = apply(body, {"executor": "skill:y"})
+    assert read({"body": body})["executor"] == "skill:y"
+
+
+def test_apply_executor_on_body_without_line(_runtime) -> None:
+    body = _body(executor="skill:x")
+    from tasksmith.body import remove_meta_field
+
+    body = remove_meta_field(body, "executor")
+    body, _ = apply(body, {"executor": "skill:z"})
+    assert read({"body": body})["executor"] == "skill:z"
+
+
+def _flow(body: str) -> str | None:
+    return parse_meta_field(parse_sections(body), "flow")
+
+
+def test_apply_same_owner_keeps_flow(_runtime) -> None:
+    body = build_controlled_notes(objective="o", state="READY", owner="HUMAN", flow="dag")
+    assert _flow(apply(body, {"owner": "HUMAN"})[0]) == "dag"
+    body = build_controlled_notes(objective="o", state="READY", owner="AI", flow="personal")
+    assert _flow(apply(body, {"owner": "AI"})[0]) == "personal"
+
+
+def test_apply_owner_creates_missing_flow(_runtime) -> None:
+    for owner, flow in (("HUMAN", "personal"), ("AI", "dag")):
+        body = build_controlled_notes(objective="o", state="READY", owner="AI")
+        assert _flow(body) is None
+        assert _flow(apply(body, {"owner": owner})[0]) == flow
+
+
+def test_apply_owner_change_sets_flow(_runtime) -> None:
+    body = build_controlled_notes(objective="o", state="READY", owner="HUMAN", flow="personal")
+    body, _ = apply(body, {"owner": "AI"})
+    assert _flow(body) == "dag"
+    body, _ = apply(body, {"owner": "HUMAN"})
+    assert _flow(body) == "personal"

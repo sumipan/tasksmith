@@ -256,3 +256,110 @@ def test_human_task_without_section_is_unsectioned(store, tmp_path: Path) -> Non
 
     assert bare in _gids(result.unsectioned)
     assert placed not in _gids(result.unsectioned)
+
+
+# --- parents with a job of their own are not completed by their children -----------------
+
+
+class _JobExecutor:
+    def __init__(self, used: set[str] | None = None, failures: dict[str, str] | None = None) -> None:
+        self.used_keys = used or set()
+        self.failures = failures or {}
+        self.unreadable = False
+
+    def used(self, idempotency_key: str) -> bool:
+        if self.unreadable:
+            raise RuntimeError("queue unreadable")
+        return idempotency_key in self.used_keys
+
+    def submit(self, *args: object, **kwargs: object) -> None:
+        return None
+
+    def failure(self, idempotency_key: str) -> str | None:
+        return self.failures.get(idempotency_key)
+
+
+def _tick(tmp_path: Path):
+    from datetime import datetime, timezone
+
+    from tasksmith.tick import tick
+
+    return tick(
+        PROJECT,
+        now=datetime(2026, 1, 10, 12, 0, tzinfo=timezone.utc),
+        metrics_path=tmp_path / "metrics.jsonl",
+        digest_state_path=tmp_path / "digest.json",
+    )
+
+
+@pytest.fixture
+def job_executor():
+    from tasksmith.execution import set_executor
+
+    ex = _JobExecutor()
+    set_executor(ex)
+    try:
+        yield ex
+    finally:
+        set_executor(None)
+
+
+def _running_parent_with_executor(store: LocalTaskStore) -> str:
+    parent = _parent_with_subtasks(store, complete_second=True)
+    body = store.get_task(parent)["body"]
+    body = update_meta_field(body, "executor", "skill:writer", create=True)
+    store.update_task(parent, body=update_meta_field(body, "flow", "dag", create=True))
+    return parent
+
+
+def _state_of(store: LocalTaskStore, gid: str) -> str | None:
+    from tasksmith.body import parse_meta_field, parse_sections
+
+    return parse_meta_field(parse_sections(store.get_task(gid)["body"]), "state")
+
+
+def test_parent_with_running_own_job_stays_running_and_accepts_its_result(store, tmp_path, job_executor) -> None:
+    from tasksmith.tick import FinishNodeStatus, finish_node
+
+    parent = _running_parent_with_executor(store)
+    job_executor.used_keys.add(f"tasksmith:run:{parent}:0")
+
+    _tick(tmp_path)
+
+    assert _state_of(store, parent) == "RUNNING"
+    result_file = tmp_path / "out.txt"
+    result_file.write_text("done\nPIPELINE_STATUS: DONE\n", encoding="utf-8")
+    from tasksmith.body import parse_sections
+    from tasksmith.tick import _control_meta_digest
+
+    digest = _control_meta_digest(parse_sections(store.get_task(parent)["body"]))
+    assert finish_node(parent, result_path=result_file, meta_digest=digest).status == FinishNodeStatus.DONE
+
+
+def test_parent_with_failed_own_job_is_blocked_not_done(store, tmp_path, job_executor) -> None:
+    parent = _running_parent_with_executor(store)
+    key = f"tasksmith:run:{parent}:0"
+    job_executor.used_keys.add(key)
+    job_executor.failures[key] = "llm: 1"
+
+    _tick(tmp_path)
+
+    assert _state_of(store, parent) == "BLOCKED"
+
+
+def test_parent_without_job_is_completed_by_its_children(store, tmp_path, job_executor) -> None:
+    parent = _running_parent_with_executor(store)
+
+    _tick(tmp_path)
+
+    assert _state_of(store, parent) == "DONE"
+
+
+def test_parent_with_unreadable_job_status_stays_running_and_is_reported(store, tmp_path, job_executor) -> None:
+    parent = _running_parent_with_executor(store)
+    job_executor.unreadable = True
+
+    result = _tick(tmp_path)
+
+    assert _state_of(store, parent) == "RUNNING"
+    assert f"completable_parent gid={parent}: could not read job status" in result.message

@@ -7,31 +7,45 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 ### Added
 
 - `flow` field (`dag` or `personal`) for `add --set`, `update --set`, intake items, `tasksmith_create` and `tasksmith_update`, so a `HUMAN` task can be a node of a task graph. Without it the default stays `personal` for `HUMAN` and `dag` otherwise. `EXTERNAL` tasks keep `flow: dag`.
+- `GhdagExecutor.finish_retry`: `tick` applies again the stored result of a job whose `llm` step succeeded and whose `finish` step failed, instead of moving the task to `BLOCKED`. Jobs enqueued from now on carry the meta digest as the annotation `tasksmith_meta_digest`.
 
 ### Changed
 
 - `show` and `update` results now include `flow`. In one update an explicit `flow` wins over the flow derived from `owner`.
+- Reminder options are labelled `R1`–`R4` (stored in the new `_remind_options` metadata for the current wait), so they cannot clash with task choices. The English option texts no longer start with a letter. The `record_human_reply` prompt now contains today's date with its weekday and the reminder options.
+
+### Fixed
+
+- Only the last `PIPELINE_STATUS:` marker line decides; an unreadable or not accepted last marker gives `BLOCKED` (`finish_node.marker_missing`) instead of falling back to an earlier marker.
+- A store failure that may pass while `finish_node` applies a result leaves the task `RUNNING` (result `RUNNING` with `failed`) so the same result can be applied again; it no longer moves finished work to `BLOCKED`. When only the audit comment fails after `DONE` was saved, the result stays `DONE`.
+- A `RUNNING` parent with a job of its own is no longer completed by its children, and a parent whose own job failed stays `BLOCKED` in the same tick.
+- A store failure after an EXTERNAL probe returned `DONE` is no longer counted as a failed check; no probe error comment is added, and the notification is sent once the state is saved.
+- State and completion are written in one `update_task` call (`transition_task`, `finish_running_task`, `reopen`); `ops.done` completes a task that has `state: DONE` but is not completed.
+- `DONE` to `BLOCKED` through `finish_running_task` now also clears `completed`, so the blocked task shows up among incomplete tasks again.
+- Writing a section text with an unclosed code fence, a line starting with an inline code span of three backticks, or a section heading line no longer makes the body unreadable; fences are closed, heading lines are escaped, and a body that would not read back is refused with `InvalidValueError`.
+- A cleared `executor` can be set again (`update --set` and `fill`); clearing leaves an empty `- executor:` line.
+- Writing the same `owner` again keeps the existing `flow` instead of resetting it.
+- Setting `owner` on a task without a `flow` line writes the `flow` line instead of failing.
+- MCP tools refuse argument names that are not in their `inputSchema` with `CLI_USAGE` instead of ignoring them.
+- `LocalTaskStore` refuses task ids it did not issue with `NOT_FOUND` instead of reading or writing a path outside the store.
+- A reply that picks a reminder option (`R2` and so on) applies that option with the date shown in the reminder, instead of being read as a task choice.
+- `approve` / `done` without `choice` on a task with labelled choices, and a `judgment_choice` that is not a task choice, are asked back instead of being recorded.
+- A task body or completed flag changed while the reply is being interpreted is no longer overwritten; the reply is reported as `not_applied`.
+- The reported state of an incomplete `fill` and of `defer` / `replan` is the stored state.
 
 ## [0.16.2] - 2027-01-02
 
 ### Changed
 
-- BREAKING: `tasksmith.body.build_controlled_notes`, `update_meta_field` and `set_start_on` check the values of the keys `state`, `owner`, `flow`, `executor`, `start_on` and `not_before` and raise `InvalidValueError` (with a hint) for a bad one. Other keys are written unchanged.
-- BREAKING: `GhdagExecutor` and `GhdagThinker` check every route entry when built: it must be an `(engine, model)` pair of strings (the model may be `""`) and the engine must be registered with ghdag (`ghdag.llm.ENGINE_SPECS`). Write `(engine, model)` tuples and register custom engines with ghdag (`engine_modules` or `register_engine`) first. A bad entry raises `InvalidValueError` with a hint.
-- BREAKING: `Settings` refuses a non-callable `executor_exists`, `executor_kinds` or `probes` that is not a mapping, a value of `executor_kinds` that is not an `ExecutorKind`, and a non-callable value of `probes`; `ExecutorKind` refuses a non-callable `exists` or `names`. Pass callables and `ExecutorKind` objects (`names=None` stays valid).
-- BREAKING: `TasksmithEvent` refuses a `kind` that is not in `EVENT_KINDS` with `InvalidValueError`. Use one of those words.
-- `serialize_sections` escapes a line of a section text that would read as a section heading.
 - The digest state warnings (read failed, parse failed, type invalid), the quota state warning and the unreadable-job-status, unreadable EXTERNAL field and AI actor name warnings now say what to do next. Levels and behavior are unchanged.
 
 ### Fixed
 
-- A local task file that is valid JSON of the wrong shape (not an object, or a known key with the wrong type) is reported as `STORE_CORRUPT` with the file path and key, instead of `INTERNAL`.
-- `record_human_reply` with `revise` reports the state the task was stored in (it can be `REVIEW` when judgments are open), in the result, the event and the metrics record.
-- `linkify_text` no longer wraps a bare scheme such as `http://.` in a link.
 - The failed-job sweep reports `failed_job gid=...: could not read job status (...)` when the executor cannot read the status of a RUNNING task; the task stays RUNNING and the sweep goes on with the next task.
 - Unreadable `check_at` / `check_window` of an EXTERNAL task are reported with the field, the raw value and the accepted form, in the design document gate, on later ticks while the task is in REVIEW, and when a probe is skipped.
 - A failed AI actor name lookup is reported with its cause (`AsanaTaskStore.ai_actor_error`) as an extra reconcile warning; the lookup is retried on the next call.
 - `aggregate_metrics` logs a warning naming the fields with non-numeric values; they still count as 0.
+
 - `record_human_reply` reads only the last fenced block of the interpreted reply; an example block before the answer is ignored, and a broken or unclosed last block is reported as `human_reply.json_missing` instead of falling back to an earlier block.
 - human: read only the last fenced block of the interpreted reply
 - tick: pass list to flatten_incomplete_tasks
@@ -42,16 +56,6 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 
 - tick: report unreadable job status, EXTERNAL fields and metrics values
 - asana: report cause when AI actor name lookup fails
-
-### Added
-
-- `reconcile` lists a fixed-format task whose `owner` or `state` is not a known value as `unmanaged`, even with a pending dependency, and adds one warning line with the fix. `tick` passes the lines on in its messages and `warnings`; the `reconcile` text output prints them as `warning:` lines.
-- Each row of `list` (CLI JSON, text and the MCP tool) has a `problem` key with the same text, or `null`.
-- New schema `human-reply` (`tasksmith schema show human-reply`) describes the JSON object a `Thinker` returns to `record_human_reply`; its examples pass `collect_human_reply_violations`. The decision and key names are shared constants in `tasksmith.model`.
-- `tasksmith.external.new_external_body`, `tasksmith.external.parse_check_params`, `tasksmith.body.parse_state` and `tasksmith.body.task_state` are now listed in the public API table and have full docstrings.
-- `tasksmith.settings.load_settings_file` and `settings_from_mapping` build a checked `Settings` from a JSON settings file or a decoded mapping without installing it; unknown keys and bad values raise `InvalidSettingsError`. New public names `SETTINGS_FILE_KEYS` and `HHMM_PATTERN`, new schema `settings` (`tasksmith schema show settings`), and `InvalidSettingsError` from `Settings(...)` now carries a `hint`.
-- `tasksmith.runtime.set_event_sink` installs an `EventSink` once, and `tasksmith.runtime.event_sink` returns it. `tick`, `finish-node`, `request-human` and `record-human-reply` send events to it when no `event_sink=` keyword is given, including through `tasksmith.cli.main` and the MCP tools.
-- `tasksmith.mcp.serve(stdin, stdout, *, extra_instructions=None)` appends the given text to the bundled `initialize` instructions after a blank line.
 
 ## [0.16.0] - 2026-12-29
 

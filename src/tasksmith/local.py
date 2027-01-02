@@ -21,6 +21,22 @@ from tasksmith.store import (
 __all__ = ["LocalTaskStore"]
 
 
+def _require_issued_gid(task_gid: object) -> str:
+    """Return ``task_gid`` when it has the form of an id this store issues.
+
+    Issued ids are ``str(int)`` of a positive counter value; anything else
+    (paths, leading zeros, signs, non-ASCII digits) is reported as not found.
+    """
+    if (
+        isinstance(task_gid, str)
+        and task_gid.isascii()
+        and task_gid.isdigit()
+        and not task_gid.startswith("0")
+    ):
+        return task_gid
+    raise TaskNotFoundError(str(task_gid))
+
+
 def _raw_body(raw: dict) -> str:
     if "body" in raw:
         return raw.get("body") or ""
@@ -94,6 +110,7 @@ class LocalTaskStore:
         return frozenset({self._actor_name})
 
     def get_task(self, task_gid: str) -> dict:
+        _require_issued_gid(task_gid)
         raw = self._read_raw_task(task_gid)
         return self._public_task(task_gid, raw, include_subtasks=not raw.get("parent"))
 
@@ -119,6 +136,7 @@ class LocalTaskStore:
         return items
 
     def get_task_stories(self, task_gid: str) -> list[dict]:
+        _require_issued_gid(task_gid)
         self._require_task_file(task_gid)
         path = self._stories_path(task_gid)
         if not path.is_file():
@@ -184,6 +202,7 @@ class LocalTaskStore:
         **removed: object,
     ) -> str:
         reject_removed_store_kwargs("create_subtask", removed)
+        _require_issued_gid(parent_gid)
         self._require_task_file(parent_gid)
         return self._create_task_record(
             name,
@@ -204,6 +223,7 @@ class LocalTaskStore:
         body: str | None = None,
         completed: bool | None = None,
     ) -> None:
+        _require_issued_gid(task_gid)
         with self._locked():
             raw = self._read_raw_task(task_gid)
             description_changed = False
@@ -234,6 +254,7 @@ class LocalTaskStore:
                 )
 
     def add_comment(self, task_gid: str, text: str) -> None:
+        _require_issued_gid(task_gid)
         with self._locked():
             self._require_task_file(task_gid)
             self._append_story_locked(task_gid, story_type="comment", text=text)

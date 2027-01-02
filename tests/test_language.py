@@ -169,3 +169,25 @@ def test_human_decisions_defined_only_in_model():
                 found.add(path.name)
     assert found == {"model.py"}
     assert language_en.HUMAN_DECISIONS is model.HUMAN_DECISIONS
+
+
+def test_pack_with_old_prompt_and_option_texts_is_valid_and_installable() -> None:
+    old_prompt = EN.prompts["human_reply.prompt"].replace("Today: {today}\n", "")
+    old_prompt = old_prompt.split("Reminder options", 1)[0] + "Objective:" + old_prompt.split("Objective:", 1)[1]
+    assert "{today}" not in old_prompt and "{reminder_options}" not in old_prompt
+    pack = replace(
+        EN,
+        messages={
+            **EN.messages,
+            "remind.option_a": "A: handle today",
+            "remind.option_b": "B: defer to {b_date}",
+            "remind.option_c": "C: defer to {c_date}",
+            "remind.option_d": "D: withdraw",
+        },
+        prompts={**EN.prompts, "human_reply.prompt": old_prompt},
+    )
+    assert validate_pack(pack) == []
+    try:
+        set_language(pack)
+    finally:
+        set_language(None)

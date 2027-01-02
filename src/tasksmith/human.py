@@ -5,11 +5,12 @@ from __future__ import annotations
 import json
 import logging
 import re
-from collections.abc import Sequence
+import string
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, NamedTuple, Protocol, runtime_checkable
 
 from ghdag.io import atomic_write_text
 
@@ -21,6 +22,7 @@ from tasksmith.body import (
     parse_meta_field,
     parse_sections,
     parse_start_on,
+    remove_meta_field,
     replace_editable_sections,
     section_items,
     serialize_sections,
@@ -332,6 +334,7 @@ def request_human(
     notes_with_since = update_meta_field(body, "_waiting_since", now_iso, create=True)
     notes_with_since = update_meta_field(notes_with_since, "_reminded_count", "0", create=True)
     notes_with_since = update_meta_field(notes_with_since, "_request_id", exec_id, create=True)
+    notes_with_since = remove_meta_field(notes_with_since, _REMIND_OPTIONS_KEY)
     task_store().update_task(task_gid, body=notes_with_since)
 
     transition_task(
@@ -914,11 +917,90 @@ def post_review_digest(
     return messages
 
 
+_REMIND_OPTIONS_KEY = "_remind_options"
+_WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+_TASK_CHANGED_NOTICE = (
+    "This reply was not applied because the task changed while it was being read. "
+    "Send it again if the task still waits for you."
+)
+
+
+class _RemindOption(NamedTuple):
+    label: str
+    message_key: str
+    action: str  # "restart" | "defer" | "reject"
+
+
+_REMIND_OPTIONS = (
+    _RemindOption("R1", "remind.option_a", "restart"),
+    _RemindOption("R2", "remind.option_b", "defer"),
+    _RemindOption("R3", "remind.option_c", "defer"),
+    _RemindOption("R4", "remind.option_d", "reject"),
+)
+_REMIND_OPTION_BY_LABEL = {o.label: o for o in _REMIND_OPTIONS}
+
+
+def _format_remind_options(options: Mapping[str, date | None]) -> str:
+    parts = []
+    for label, day in options.items():
+        parts.append(label if day is None else f"{label}={format_date(day)}")
+    return ", ".join(parts)
+
+
+def _parse_remind_options(raw: str | None) -> dict[str, date | None] | None:
+    """Parse the stored value; None when absent or unreadable."""
+    if raw is None or not str(raw).strip():
+        return None
+    result: dict[str, date | None] = {}
+    for part in str(raw).split(","):
+        label, sep, day = part.strip().partition("=")
+        option = _REMIND_OPTION_BY_LABEL.get(label)
+        if option is None or (option.action == "defer") != bool(sep):
+            return None
+        if not sep:
+            result[label] = None
+            continue
+        try:
+            result[label] = parse_date(day.strip())
+        except ValueError:
+            return None
+    return result
+
+
+def _remind_option_line(option: _RemindOption, *, day: date | None) -> str:
+    text = language().messages[option.message_key]
+    shown = format_date(day) if day is not None else ""
+    text = text.format(b_date=shown, c_date=shown)
+    text = re.sub(rf"^\s*[A-Za-z]\s*[{_colon_class()}]\s*", "", text)
+    colon = language().word_lists["colons"][0]
+    return f"{option.label}{colon} {text}"
+
+
+def _stored_remind_options(sections: dict[str, str], task_gid: str) -> dict[str, date | None] | None:
+    raw = parse_meta_field(sections, _REMIND_OPTIONS_KEY)
+    if raw is None or not str(raw).strip():
+        return None
+    options = _parse_remind_options(raw)
+    if options is None:
+        _log.warning(
+            "task %s: unreadable %s %r; reminder options are ignored until the next reminder",
+            task_gid,
+            _REMIND_OPTIONS_KEY,
+            raw,
+        )
+    return options
+
+
+def _placeholders(template: str) -> set[str]:
+    return {name.split(".")[0].split("[")[0] for _, name, _, _ in string.Formatter().parse(template) if name}
+
+
 def collect_human_reply_violations(
     payload: dict[str, Any] | None,
     *,
     choices: list[str],
     today: date | None = None,
+    reminder_options: Mapping[str, date | None] | None = None,
 ) -> list[str]:
     """Deterministic verification of record_human_reply."""
     if payload is None:
@@ -930,11 +1012,26 @@ def collect_human_reply_violations(
             language().violations["human_reply.decision_invalid"]
         )
     choice = payload.get("choice")
+    reminder_labels = {k.upper() for k in (reminder_options or {})}
+    if isinstance(choice, str) and choice.strip().upper() in reminder_labels:
+        note = payload.get("note")
+        if note is not None and not isinstance(note, str):
+            v.append(language().violations["human_reply.note_not_string"])
+        return v
+    shown_choices = list(choices) + sorted(reminder_labels)
     if choice is not None and choice != "":
         if not isinstance(choice, str):
             v.append(language().violations["human_reply.choice_not_string"])
         elif choices and choice.upper() not in {c.upper() for c in choices}:
-            v.append(language().violations["human_reply.choice_not_in_options"].format(choice=choice, choices=choices))
+            v.append(language().violations["human_reply.choice_not_in_options"].format(choice=choice, choices=shown_choices))
+    elif choices and decision in ("approve", "done"):
+        v.append(language().violations["human_reply.choice_not_in_options"].format(choice="", choices=shown_choices))
+    jchoice = payload.get("judgment_choice")
+    if choices and jchoice is not None and jchoice != "":
+        if not isinstance(jchoice, str):
+            v.append(language().violations["human_reply.choice_not_string"])
+        elif jchoice.strip().upper() not in {c.upper() for c in choices}:
+            v.append(language().violations["human_reply.choice_not_in_options"].format(choice=jchoice, choices=shown_choices))
     due_on = payload.get("due_on")
     if decision in ("defer", "replan") and (due_on is None or due_on == ""):
         v.append(language().violations["human_reply.due_on_format"])
@@ -962,16 +1059,48 @@ def collect_human_reply_violations(
     return v
 
 
-def _build_human_reply_prompt(*, message: str, sections: dict[str, str], choices: list[str]) -> str:
+def _build_human_reply_prompt(
+    *,
+    message: str,
+    sections: dict[str, str],
+    choices: list[str],
+    reminder_options: Mapping[str, date | None] | None,
+    today: date,
+) -> str:
     objective = objective_text(sections).strip()
     draft = (sections.get("draft") or "").strip()
     acceptance = "\n".join(section_items(sections.get("acceptance") or ""))
     judgment = _judgment_text(sections)
     none_text = language().prompts["human_reply.none"]
     choice_hint = ", ".join(choices) if choices else none_text
-    return (
-        language().prompts["human_reply.prompt"].format(choice_hint=choice_hint, objective=objective, judgment=judgment or none_text, draft=draft, acceptance=acceptance, message=message)
+    today_text = f"{format_date(today)} ({_WEEKDAYS[today.weekday()]})"
+    if reminder_options:
+        option_text = "\n".join(
+            _remind_option_line(_REMIND_OPTION_BY_LABEL[label], day=day)
+            for label, day in reminder_options.items()
+        )
+    else:
+        option_text = none_text
+    template = language().prompts["human_reply.prompt"]
+    text = template.format(
+        choice_hint=choice_hint,
+        objective=objective,
+        judgment=judgment or none_text,
+        draft=draft,
+        acceptance=acceptance,
+        message=message,
+        today=today_text,
+        reminder_options=option_text,
     )
+    present = _placeholders(template)
+    if "today" not in present:
+        text += f"\n\nToday: {today_text}"
+    if "reminder_options" not in present:
+        text += (
+            '\n\nReminder options (not task choices; to pick one, put its label such as R2 in "choice"):\n'
+            + option_text
+        )
+    return text
 
 
 def _append_draft(draft: str, addition: str) -> str:
@@ -1078,7 +1207,15 @@ def record_human_reply(
         )
 
     choices = parse_judgment_choices(_judgment_text(sections))
-    prompt = _build_human_reply_prompt(message=message, sections=sections, choices=choices)
+    reminder_options = _stored_remind_options(sections, task_gid)
+    today_d = today if today is not None else local_today()
+    prompt = _build_human_reply_prompt(
+        message=message,
+        sections=sections,
+        choices=choices,
+        reminder_options=reminder_options,
+        today=today_d,
+    )
 
     try:
         engine_stdout = thinker().ask(prompt, weight="light", timeout=600)
@@ -1091,8 +1228,30 @@ def record_human_reply(
 
     stdout = engine_stdout
 
+    fresh = task_store().get_task(task_gid)
+    if fresh.get("body") != body or bool(fresh.get("completed")) != bool(task.get("completed")):
+        fresh_body = fresh.get("body")
+        fresh_sections = parse_sections(fresh_body) if isinstance(fresh_body, str) else None
+        fresh_state = (parse_meta_field(fresh_sections, "state") if fresh_sections else None) or ""
+        notice = language().messages.get("human_reply.task_changed", _TASK_CHANGED_NOTICE)
+        if human_channel_installed():
+            human_channel().follow_up(ref, notice)
+        return _finish(
+            RecordHumanReplyResult(
+                task_gid=task_gid,
+                decision="not_applied",
+                choice=None,
+                note=None,
+                transitioned_to=fresh_state,
+                violations=[notice],
+            ),
+            interpretation=_extract_payload(stdout),
+        )
+
     payload = _extract_payload(stdout)
-    violations = collect_human_reply_violations(payload, choices=choices, today=today)
+    violations = collect_human_reply_violations(
+        payload, choices=choices, today=today, reminder_options=reminder_options
+    )
     can_clarify = pending_entry.question_id is not None
 
     def _comment(detail: str, state: PipelineState) -> None:
@@ -1158,6 +1317,25 @@ def record_human_reply(
     interpretation = json.dumps(payload, ensure_ascii=False)
     audit = language().messages["human_reply.interpretation_audit"].format(message=message, interpretation=interpretation)
 
+    restart_only = False
+    remind_label = choice.upper() if choice and reminder_options else None
+    if remind_label is not None and remind_label in reminder_options:  # type: ignore[operator]
+        option = _REMIND_OPTION_BY_LABEL[remind_label]
+        choice = None
+        note = None
+        if option.action == "reject":
+            decision = "reject"
+        else:
+            decision = "defer"
+            if option.action == "restart":
+                restart_only = True
+                due_on = None
+            else:
+                stored_day = reminder_options[remind_label]  # type: ignore[index]
+                assert stored_day is not None
+                due_on = format_date(stored_day)
+        payload = {**payload, "decision": decision, "cascade": False, "split": []}
+
     if decision == "unclear":
         if can_clarify:
             _post_clarify(
@@ -1194,7 +1372,7 @@ def record_human_reply(
         executor_raw = payload.get("executor")
         if isinstance(executor_raw, str) and executor_raw.strip():
             try:
-                updated = update_meta_field(updated, "executor", executor_raw.strip())
+                updated = update_meta_field(updated, "executor", executor_raw.strip(), create=True)
             except InvalidValueError:
                 bad_executor.append(executor_raw.strip())
         deliverables_raw = payload.get("deliverables")
@@ -1304,14 +1482,14 @@ def record_human_reply(
         if can_clarify:
             _post_clarify(clarify)
             loops_pending.clear_question(ref)
-        _comment(audit + language().messages["human_reply.fill_remaining"].format(listing=listing), PipelineState.REVIEW)
+        _comment(audit + language().messages["human_reply.fill_remaining"].format(listing=listing), PipelineState(state))
         return _finish(
             RecordHumanReplyResult(
                 task_gid=task_gid,
                 decision=decision,
                 choice=choice,
                 note=note,
-                transitioned_to=PipelineState.REVIEW.value,
+                transitioned_to=state,
                 violations=[f"{v.rule_id}: {v.message}" for v in design_violations],
             ),
             interpretation=payload,
@@ -1429,6 +1607,7 @@ def record_human_reply(
     if decision == "reject":
         draft = _append_draft(draft, note or language().messages["human_reply.reject_note"])
         updated_notes = replace_editable_sections(body, draft=draft)
+        updated_notes = remove_meta_field(updated_notes, _REMIND_OPTIONS_KEY)
         task_store().update_task(task_gid, body=updated_notes)
         transition_task(
             task_gid,
@@ -1456,7 +1635,7 @@ def record_human_reply(
 
     # defer / replan (defer is a compatibility wrapper for cascade=False, split=[])
     assert decision in ("defer", "replan")
-    assert due_on is not None
+    assert due_on is not None or restart_only
     cascade = False if decision == "defer" else bool(payload.get("cascade"))
     split_titles: list[str] = []
     if decision == "replan":
@@ -1471,20 +1650,23 @@ def record_human_reply(
         else None
     )
     delta_days = None
-    if old_due is not None:
+    if old_due is not None and due_on is not None:
         delta_days = (parse_date(due_on) - parse_date(old_due)).days
 
     count_raw = parse_meta_field(sections, "_replan_count")
     replan_count = int(count_raw) if count_raw and str(count_raw).isdigit() else 0
-    replan_count += 1
     now_iso = utc_now_iso()
-    updated_notes = update_meta_field(body, "_replan_count", str(replan_count), create=True)
+    updated_notes = body
+    if not restart_only:
+        replan_count += 1
+        updated_notes = update_meta_field(updated_notes, "_replan_count", str(replan_count), create=True)
     updated_notes = update_meta_field(updated_notes, "_waiting_since", now_iso, create=True)
     updated_notes = update_meta_field(updated_notes, "_reminded_count", "0", create=True)
+    updated_notes = remove_meta_field(updated_notes, _REMIND_OPTIONS_KEY)
     task_store().update_task(task_gid, due_on=due_on, body=updated_notes)
 
     cascaded: list[str] = []
-    if cascade and delta_days is not None:
+    if cascade and delta_days is not None and due_on is not None:
         pid = resolve_project_gid(project_gid)
         rows = task_store().list_tasks(pid)
         all_by_gid = index_all_tasks(rows)
@@ -1496,8 +1678,8 @@ def record_human_reply(
             deps = body_depends_on(notes_s if isinstance(notes_s, str) else None)
             if task_gid not in deps:
                 continue
-            state, _ = body_meta(notes_s if isinstance(notes_s, str) else None)
-            if state in (PipelineState.DONE.value, PipelineState.BLOCKED.value):
+            notes_state, _ = body_meta(notes_s if isinstance(notes_s, str) else None)
+            if notes_state in (PipelineState.DONE.value, PipelineState.BLOCKED.value):
                 continue
             row_due = row.get("due_on")
             if not isinstance(row_due, str) or not DATE_RE.match(row_due):
@@ -1524,7 +1706,7 @@ def record_human_reply(
         )
         task_store().create_subtask(task_gid, title, due_on=due_on, body=sub_notes)
 
-    detail = audit + f"\ndue_on → {due_on}"
+    detail = audit + (f"\ndue_on → {due_on}" if due_on is not None else "\nwaiting restarted")
     if cascaded:
         detail += f"\ncascaded: {', '.join(cascaded)}"
     if split_titles:
@@ -1532,7 +1714,7 @@ def record_human_reply(
     task_store().add_comment(
         task_gid,
         pipeline_status_comment(
-            state=PipelineState.WAITING_HUMAN,
+            state=PipelineState(state),
             actor="tasksmith-replan",
             execution_id=execution_id("replan", task_gid),
             detail=detail,
@@ -1540,25 +1722,26 @@ def record_human_reply(
     )
     loops_pending.clear_question(ref)
     loops_pending.set_question(ref, task_gid)
-    append_metrics(
-        {
-            "kind": "tasksmith_replan",
-            "timestamp": now_iso,
-            "task_gid": task_gid,
-            "delta_days": delta_days,
-            "cascaded": cascaded,
-            "split_count": len(split_titles),
-            "replan_count": replan_count,
-        },
-        metrics_path=metrics_path,
-    )
+    if not restart_only:
+        append_metrics(
+            {
+                "kind": "tasksmith_replan",
+                "timestamp": now_iso,
+                "task_gid": task_gid,
+                "delta_days": delta_days,
+                "cascaded": cascaded,
+                "split_count": len(split_titles),
+                "replan_count": replan_count,
+            },
+            metrics_path=metrics_path,
+        )
     return _finish(
         RecordHumanReplyResult(
             task_gid=task_gid,
             decision=decision,
             choice=choice,
             note=note,
-            transitioned_to=PipelineState.WAITING_HUMAN.value,
+            transitioned_to=state,
         ),
         interpretation=payload,
     )
@@ -1656,6 +1839,10 @@ def remind_waiting_humans(
                 except Exception:
                     _log.exception("remind follow_up failed gid=%s", node.task_gid)
                     continue
+                if notes_s is not None and secs is not None:
+                    cleaned = remove_meta_field(notes_s, _REMIND_OPTIONS_KEY)
+                    if cleaned != notes_s:
+                        task_store().update_task(node.task_gid, body=cleaned)
                 transition_task(
                     node.task_gid,
                     state=PipelineState.REVIEW,
@@ -1673,18 +1860,16 @@ def remind_waiting_humans(
             if isinstance(due_on_raw, str) and DATE_RE.match(str(due_on_raw).strip())
             else None
         )
-        lines = [
-            language().messages["remind.waiting"].format(name=node.name),
-            language().messages["remind.option_a"],
-        ]
+        shown: dict[str, date | None] = {"R1": None}
         if due_on is not None:
-            due_d = parse_date(due_on)
-            b_date = format_date(due_d + timedelta(days=1))
-            today_d = now_utc.astimezone(tz()).date()
-            c_date = format_date(_next_monday(today_d))
-            lines.append(language().messages["remind.option_b"].format(b_date=b_date))
-            lines.append(language().messages["remind.option_c"].format(c_date=c_date))
-        lines.append(language().messages["remind.option_d"])
+            shown["R2"] = parse_date(due_on) + timedelta(days=1)
+            shown["R3"] = _next_monday(now_utc.astimezone(tz()).date())
+        shown["R4"] = None
+        lines = [language().messages["remind.waiting"].format(name=node.name)]
+        lines.extend(
+            _remind_option_line(_REMIND_OPTION_BY_LABEL[label], day=day)
+            for label, day in shown.items()
+        )
         text = "\n".join(lines)
         new_count = count + 1
         if not dry_run:
@@ -1697,6 +1882,9 @@ def remind_waiting_humans(
             assert notes_s is not None
             updated = update_meta_field(
                 notes_s, "_reminded_count", str(new_count), create=True
+            )
+            updated = update_meta_field(
+                updated, _REMIND_OPTIONS_KEY, _format_remind_options(shown), create=True
             )
             task_store().update_task(node.task_gid, body=updated)
             task_store().add_comment(

@@ -199,6 +199,12 @@ class _DefaultSkillExecutorProxy:
     def failure(self, idempotency_key: str) -> str | None:
         return executor().failure(idempotency_key)
 
+    def finish_retry(self, idempotency_key: str) -> tuple[Path, str] | None:
+        retry = getattr(executor(), "finish_retry", None)
+        if not callable(retry):
+            return None
+        return retry(idempotency_key)  # type: ignore[no-any-return]
+
     @property
     def permission(self) -> str | None:
         try:
@@ -358,10 +364,47 @@ class GhdagExecutor:
             base_context,
             idempotency_key=idempotency_key,
             audit_context=AuditContext(source="tasksmith-tick"),
-            metadata={"tasksmith_gid": task_id},
+            metadata={"tasksmith_gid": task_id, "tasksmith_meta_digest": meta_digest},
             order_builder=InlineOrderBuilder(),
         )
         return _enqueued_uuid(records_json)
+
+    def finish_retry(self, idempotency_key: str) -> tuple[Path, str] | None:
+        """Return ``(result_path, meta_digest)`` of a stored result whose ``finish`` step failed.
+
+        Only when the ``llm`` step ended with ``success``, the ``finish`` step ended with a
+        non-success outcome, the ``llm`` record has a ``result_path`` and the record carries
+        a ``tasksmith_meta_digest`` annotation. Otherwise ``None`` (records enqueued before
+        the digest was stored keep the ``failure`` behavior).
+        """
+        records = self._queue.find_records_by_idempotency_key(idempotency_key)
+        done_dir = self._queue_dir / "done"
+        llm_rec: dict | None = None
+        finish_rec: dict | None = None
+        for rec in records:
+            step = (rec.get("annotations") or {}).get("step_name")
+            if step == "llm":
+                llm_rec = rec
+            elif step == "finish":
+                finish_rec = rec
+        if llm_rec is None or finish_rec is None:
+            return None
+        llm_uid, finish_uid = llm_rec.get("uuid"), finish_rec.get("uuid")
+        if not llm_uid or not finish_uid:
+            return None
+        llm_result = read_result(done_dir, self._queue_dir, str(llm_uid))
+        if llm_result is None or llm_result.outcome != "success":
+            return None
+        finish_result = read_result(done_dir, self._queue_dir, str(finish_uid))
+        if finish_result is None or finish_result.outcome == "success":
+            return None
+        result_path = llm_rec.get("result_path")
+        digest = (llm_rec.get("annotations") or {}).get("tasksmith_meta_digest")
+        if not isinstance(result_path, str) or not result_path:
+            return None
+        if not isinstance(digest, str) or not digest:
+            return None
+        return Path(result_path), digest
 
     def failure(self, idempotency_key: str) -> str | None:
         records = self._queue.find_records_by_idempotency_key(idempotency_key)

@@ -85,22 +85,26 @@ AI nodes (ghdag `Executor`) and human nodes (`HumanChannel`) are described in [C
 
 | Decision | Effect |
 |----------|--------|
-| `approve`, `done` | Records the decision in `Working draft`, empties `Open decisions`, moves to `DONE` |
+| `approve`, `done` | Records the decision in `Working draft`, empties `Open decisions`, moves to `DONE`. A task with labelled choices needs a valid `choice`; without one the reply is asked back |
 | `revise` | Adds the instruction to `Working draft`, moves to `READY` |
 | `reject` | Adds the note to `Working draft`, moves to `BLOCKED` |
-| `fill` | Writes the non-empty answers (executor, deliverables, acceptance criteria, chosen option) into the body; moves to `READY` when no design gate violation is left, otherwise keeps the state and lists the remaining violations in a comment |
+| `fill` | Writes the non-empty answers (executor, deliverables, acceptance criteria, chosen option; `judgment_choice` must be one of the task's choices) into the body; moves to `READY` when no design gate violation is left, otherwise keeps the state (and reports it) and lists the remaining violations in a comment |
 | `replan` | Sets a new `due_on` (required, later than today), restarts `_waiting_since`, resets `_reminded_count` to 0, increases `_replan_count`; the state does not change. `cascade` (a boolean) is required |
 | `defer` | The same as `replan` without `cascade` and `split` |
 | `unclear` | Moves to `REVIEW` |
 
 - With `cascade`, `replan` also shifts tasks that depend directly on this one by the same number of days. This needs a `due_on` on the task. It skips tasks that are `DONE` or `BLOCKED`, tasks without a `due_on`, and tasks already due on or after the new date. With `split`, it creates one `HUMAN` subtask in `REVIEW` per title, due on the new date.
 - When the checks reject the interpretation, the task moves to `REVIEW`. For this case, for `unclear` and for an incomplete `fill`, tasksmith asks back once per request.
+- A reminder option can be chosen by its label (`R1`–`R4`) in `choice`. The action and the date come from the reminder, not from the interpretation: `R1` restarts the wait (same `due_on`, no `_replan_count` change), `R2` and `R3` defer to the date shown in the reminder, `R4` withdraws (`BLOCKED`). The result has `choice` `None`, and `Open decisions` is not touched.
+- The prompt contains today's date (in `Settings.timezone`, with its English weekday) and the reminder options of the current wait.
+- `defer`, `replan` and an incomplete `fill` keep the state, and the result, the comment and the metrics record report the stored state.
+- When the task body or its completed flag changes while the `Thinker` is reading, nothing is written: the result has the decision `not_applied`, a notice is posted in the request thread and the pending ref stays. This is a check before writing, not a lock.
 - The original message and the interpretation are kept in a task comment.
 - When the `Thinker` fails, the state does not change, an installed human channel gets a notice, and the exception is raised, so the same reply can be recorded again.
 
 ### Reminders
 
-`tick` reminds a `WAITING_HUMAN` task when the time since `_waiting_since` reaches `remind_after_hours * (2^(n+1) - 1)` hours, where `n` is the number of reminders already sent (`_reminded_count`). With the default of 24 hours that is 1, 3 and 7 days. After `remind_max_count` reminders (default 3), the next one that falls due moves the task to `REVIEW` instead. A task without `_waiting_since` is not reminded, and a task without a pending ref moves to `BLOCKED` when its reminder falls due. `_remind: off` in the body turns reminders off for that task.
+`tick` reminds a `WAITING_HUMAN` task when the time since `_waiting_since` reaches `remind_after_hours * (2^(n+1) - 1)` hours, where `n` is the number of reminders already sent (`_reminded_count`). With the default of 24 hours that is 1, 3 and 7 days. After `remind_max_count` reminders (default 3), the next one that falls due moves the task to `REVIEW` instead. A task without `_waiting_since` is not reminded, and a task without a pending ref moves to `BLOCKED` when its reminder falls due. `_remind: off` in the body turns reminders off for that task. Reminder options are labelled `R1` (handle today, restart the wait), `R2` (defer to the day after `due_on`), `R3` (defer to next Monday) and `R4` (withdraw); `R2` and `R3` appear only for a task with `due_on`. The labels never clash with task choices (`A`–`Z`). They are stored in `_remind_options` for the current wait.
 
 ### Changes made by a person in the store
 
@@ -135,6 +139,7 @@ Keys in the **Control metadata** section that the core reads (from `src/tasksmit
 | `_remind` | Operators | `off` disables reminders |
 | `_waiting_since` | Core | ISO timestamp when human wait started |
 | `_reminded_count` | Core | Human reminder count |
+| `_remind_options` | Core | Reminder options shown in the current wait (labels and dates) |
 | `_request_id` | Core | Human channel request ref |
 | `_andon_id` | Host / human channel | Andon ref; an error is raised if it is set without `_request_id` |
 | `_review_requested` | Core | ISO timestamp when the review was requested (written by `request_review`) |
@@ -442,6 +447,8 @@ error[NOT_FOUND]: task not found: 999
 - `ExecutorKind`: `exists` (callable `exists(name: str) -> bool`), `executor` and optional `names` (`None` or callable `names() -> Sequence[str]`), checked when built and registered in `Settings.executor_kinds` for non-`skill` executors.
 - `EventSink`: accepts `TasksmithEvent` records (`tasksmith.events.EventSink`); a `TasksmithEvent` refuses a `kind` that is not in `EVENT_KINDS`. Install it with `tasksmith.runtime.set_event_sink(sink)`; `tasksmith.cli.main`, the MCP tools and the library functions then send their events to it. The `event_sink=` keyword overrides it per call, and `NullSink()` silences one call. The registration is per process, so an entry point that runs `finish-node` in a separate process must install the sink there too.
 
+`GhdagExecutor` also provides `finish_retry`, which `tick` uses when an executor has it.
+
 ### Asana as a task store
 
 ```python
@@ -501,16 +508,16 @@ Modules under `src/tasksmith/`, grouped by area; each appears in one row.
 | `DONE` | `READY`, `REVIEW` |
 | `CANCELLED` | `READY` |
 
-`transition_task` refuses any other change with `INVALID_STATE`. Only the code that ends a run (`finish_running_task`) may also move `RUNNING` to `DONE` and `DONE` to `BLOCKED`. Every move to `READY` runs the design gate (`check_design_doc`); with violations the task goes to `REVIEW` and the violations are listed in a comment. `DONE` and `CANCELLED` also mark the task completed in the store and roll up its parent.
+`transition_task` refuses any other change with `INVALID_STATE`. Only the code that ends a run (`finish_running_task`) may also move `RUNNING` to `DONE` and `DONE` to `BLOCKED`. Every move to `READY` runs the design gate (`check_design_doc`); with violations the task goes to `REVIEW` and the violations are listed in a comment. `DONE` and `CANCELLED` also mark the task completed in the store and roll up its parent; the state line and `completed` go out in one `update_task` call, and a move out of `DONE` or `CANCELLED` (including `DONE` to `BLOCKED`) clears `completed` in the same call.
 
 ### Order of one tick
 
 1. Classify the incomplete tasks (`reconcile`). The later steps use this result.
 2. Assign sections to tasks without one (`--max-section`).
 3. Adopt completions and reopenings made in the store (`--max-adopt`).
-4. Move `RUNNING` AI nodes whose job failed to `BLOCKED`.
+4. Apply again a stored result whose `finish` step failed (`GhdagExecutor`), and move `RUNNING` AI nodes whose job failed to `BLOCKED`.
 5. Remind waiting humans.
-6. Move `RUNNING` parents whose direct subtasks are all `DONE` and completed to `DONE`.
+6. Move `RUNNING` parents without a job of their own whose direct subtasks are all `DONE` and completed to `DONE`.
 7. Run the design gate on `READY` nodes, and hold nodes whose `not_before` (for AI nodes also `start_on`) has not been reached.
 8. Probe EXTERNAL nodes that are due (`--max-external`).
 9. Move `REVIEW` AI nodes to `READY` when nothing needs an answer and no review was requested.

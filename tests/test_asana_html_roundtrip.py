@@ -131,3 +131,26 @@ def test_oversized_html_is_rejected() -> None:
 def test_heading_line_in_objective_survives_html_round_trip() -> None:
     body = build_controlled_notes(objective="a\n## References\nb", procedure="## Objective")
     assert html_to_body(body_to_html(body)) == body
+
+
+def test_round_trip_inline_code_span_line() -> None:
+    body = build_controlled_notes(objective="o", draft="a\n```foo``` is the name\nb")
+    assert html_to_body(body_to_html(body)) == body
+
+
+def test_html_to_body_returns_none_and_warns_when_unwritable(monkeypatch, caplog) -> None:
+    import logging
+
+    from tasksmith.errors import InvalidValueError
+
+    html_notes = body_to_html(build_controlled_notes(objective="o"))
+
+    def boom(_sections):
+        raise InvalidValueError("bad", hint="fix")
+
+    monkeypatch.setattr("tasksmith.asana.html.body_format.serialize_sections", boom)
+    with caplog.at_level(logging.WARNING, logger="tasksmith.asana.html"):
+        assert html_to_body(html_notes) is None
+    assert any(
+        r.levelno == logging.WARNING and r.name == "tasksmith.asana.html" for r in caplog.records
+    )

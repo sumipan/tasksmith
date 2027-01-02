@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import html
+import logging
 import re
 
 from tasksmith import body as body_format
 from tasksmith.errors import InvalidValueError
 from tasksmith.language import SECTION_IDS, language
 from tasksmith.store import TaskStoreError
+
+_log = logging.getLogger(__name__)
 
 MAX_HTML_CHARS = 60000
 
@@ -223,15 +226,20 @@ def html_to_body(html_notes: str | None) -> str | None:
             text_sections[sid] = _meta_to_text(fragment)
         else:
             text_sections[sid] = _fragment_to_text(fragment)
-    return body_format.serialize_sections(text_sections)
+    try:
+        return body_format.serialize_sections(text_sections)
+    except InvalidValueError as exc:
+        _log.warning(
+            "Asana task text cannot be written back as a readable body: %s; "
+            "fix the task description in Asana",
+            exc,
+        )
+        return None
 
 
 # ---------------------------------------------------------------------------
 # body_to_html
 # ---------------------------------------------------------------------------
-
-_FENCE_OPEN_RE = re.compile(r"^(`{3,})")
-
 
 def _meta_to_html(text: str) -> str:
     items: list[str] = []
@@ -265,9 +273,9 @@ def _text_to_html(text: str, *, lists: bool) -> str:
     i = 0
     while i < len(lines):
         line = lines[i]
-        fence_m = _FENCE_OPEN_RE.match(line)
-        if fence_m:
-            fence = fence_m.group(1)
+        fence_len = 0 if line[:1].isspace() else body_format.fence_open(line)
+        if fence_len:
+            fence = "`" * fence_len
             j = i + 1
             content: list[str] = []
             while j < len(lines) and not (

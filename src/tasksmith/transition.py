@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -131,26 +131,23 @@ def parse_pipeline_status(
 ) -> PipelineStatusMark | None:
     """Read a line-start PIPELINE_STATUS marker and the body text before it.
 
-    Without ``accept``, only the last marker line is read; an unknown value gives ``None``.
-    With ``accept``, the last marker line whose value is a state in ``accept`` is used;
-    other marker lines are skipped.
+    Only the last marker line is read. It gives ``None`` when its value is unknown,
+    or when ``accept`` is given and the state is not in it.
     """
     if not text:
         return None
     matches = list(_PIPELINE_STATUS_RE.finditer(text))
     if not matches:
         return None
-    candidates = reversed(matches) if accept is not None else [matches[-1]]
-    for match in candidates:
-        try:
-            state = PipelineState(match.group(1).strip())
-        except ValueError:
-            continue
-        if accept is not None and state not in accept:
-            continue
-        detail = text[: match.start()].strip()
-        return PipelineStatusMark(state=state, detail=detail)
-    return None
+    match = matches[-1]
+    try:
+        state = PipelineState(match.group(1).strip())
+    except ValueError:
+        return None
+    if accept is not None and state not in accept:
+        return None
+    detail = text[: match.start()].strip()
+    return PipelineStatusMark(state=state, detail=detail)
 
 
 def has_pipeline_status_line(text: str) -> bool:
@@ -208,6 +205,7 @@ def _apply_task_transition(
     execution_id: str,
     detail: str = "",
     allow_run_end: bool,
+    edit_body: Callable[[str], str] | None = None,
 ) -> PipelineState:
     """Shared body for ``transition_task`` and ``finish_running_task``."""
     target_state = state
@@ -238,8 +236,17 @@ def _apply_task_transition(
             )
             gate_detail = (f"{detail}\n\n{gate_text}" if detail else gate_text).strip()
 
+    if edit_body is not None:
+        body = edit_body(body)
     updated_body = update_meta_field(body, "state", target_state.value)
-    task_store().update_task(task_gid, body=updated_body)
+    completed: bool | None
+    if target_state in (PipelineState.DONE, PipelineState.CANCELLED):
+        completed = True
+    elif current_state in (PipelineState.DONE, PipelineState.CANCELLED):
+        completed = False
+    else:
+        completed = None
+    task_store().update_task(task_gid, body=updated_body, completed=completed)
 
     task_store().add_comment(
         task_gid,
@@ -249,7 +256,6 @@ def _apply_task_transition(
     )
 
     if target_state in (PipelineState.DONE, PipelineState.CANCELLED):
-        task_store().update_task(task_gid, completed=True)
         try:
             rollup_parent_of_task(task_gid)
         except Exception:
@@ -269,7 +275,7 @@ def transition_task(
     execution_id: str,
     detail: str = "",
 ) -> PipelineState:
-    """Update the body state: line and the audit comment, in this order (index tags are synced by the store implementation).
+    """Update the state line, completion and audit comment; state and completion are written in one ``update_task`` call (index tags are synced by the store implementation).
 
     When ``state=READY`` and ``check_design_doc`` reports violations, the task goes to
     REVIEW instead of READY. Return the state actually written.
@@ -294,8 +300,13 @@ def finish_running_task(
     actor: str,
     execution_id: str,
     detail: str = "",
+    edit_body: Callable[[str], str] | None = None,
 ) -> PipelineState:
-    """Like ``transition_task`` but also allows run-end transitions (RUNNING→DONE, DONE→BLOCKED)."""
+    """Like ``transition_task`` but also allows run-end transitions (RUNNING→DONE, DONE→BLOCKED).
+
+    ``edit_body``, when given, is applied to the body just read, so its edits go out in the
+    same ``update_task`` call as the state and completion.
+    """
     return _apply_task_transition(
         task_gid,
         state=state,
@@ -303,6 +314,7 @@ def finish_running_task(
         execution_id=execution_id,
         detail=detail,
         allow_run_end=True,
+        edit_body=edit_body,
     )
 
 

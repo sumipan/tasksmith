@@ -54,6 +54,21 @@ def fence_for(text: str) -> str:
     return "`" * max(3, longest + 1)
 
 
+def fence_open(line: str) -> int:
+    """Return the backtick run length if ``line`` opens a code fence, else 0."""
+    m = _FENCE_RE.match(line)
+    if not m:
+        return 0
+    if "`" in line[m.end() :]:
+        return 0
+    return len(m.group(1))
+
+
+def _fence_closes(line: str, fence_len: int) -> bool:
+    stripped = line.strip()
+    return len(stripped) >= fence_len and stripped == "`" * len(stripped)
+
+
 def parse_sections(body: str | None) -> dict[str, str] | None:
     """Split a body into sections keyed by section id."""
     if not body or not isinstance(body, str):
@@ -64,19 +79,19 @@ def parse_sections(body: str | None) -> dict[str, str] | None:
     chunks: list[list[str]] = []
     fence_len = 0
     for line in lines:
-        fence_m = _FENCE_RE.match(line)
-        if fence_m:
-            n = len(fence_m.group(1))
-            if fence_len == 0:
-                fence_len = n
-            elif n >= fence_len and line.strip() == "`" * n:
+        if fence_len:
+            if _fence_closes(line, fence_len):
                 fence_len = 0
-        if fence_len == 0 and not fence_m:
-            head = _HEADING_LINE_RE.match(line)
-            if head and head.group(1) in id_by_heading:
-                names.append(id_by_heading[head.group(1)])
-                chunks.append([])
-                continue
+        else:
+            opened = fence_open(line)
+            if opened:
+                fence_len = opened
+            else:
+                head = _HEADING_LINE_RE.match(line)
+                if head and head.group(1) in id_by_heading:
+                    names.append(id_by_heading[head.group(1)])
+                    chunks.append([])
+                    continue
         if not chunks:
             if line.strip():
                 return None
@@ -87,22 +102,35 @@ def parse_sections(body: str | None) -> dict[str, str] | None:
     return {name: "\n".join(chunk).strip("\n") for name, chunk in zip(names, chunks)}
 
 
+def _close_fence(text: str) -> str:
+    fence_len = 0
+    for line in text.split("\n"):
+        if fence_len:
+            if _fence_closes(line, fence_len):
+                fence_len = 0
+        else:
+            fence_len = fence_open(line)
+    if fence_len:
+        return text + "\n" + "`" * fence_len
+    return text
+
+
 def _escape_headings(text: str, known: frozenset[str]) -> str:
     """Put a backslash before section heading lines outside code fences."""
     out: list[str] = []
     fence_len = 0
     for line in text.split("\n"):
-        fence_m = _FENCE_RE.match(line)
-        if fence_m:
-            n = len(fence_m.group(1))
-            if fence_len == 0:
-                fence_len = n
-            elif n >= fence_len and line.strip() == "`" * n:
+        if fence_len:
+            if _fence_closes(line, fence_len):
                 fence_len = 0
-        elif fence_len == 0:
-            head = _HEADING_LINE_RE.match(line)
-            if head and head.group(1) in known:
-                line = "\\" + line
+        else:
+            opened = fence_open(line)
+            if opened:
+                fence_len = opened
+            else:
+                head = _HEADING_LINE_RE.match(line)
+                if head and head.group(1) in known:
+                    line = "\\" + line
         out.append(line)
     return "\n".join(out)
 
@@ -112,15 +140,27 @@ def serialize_sections(sections: dict[str, str]) -> str:
 
     Lines in a section text that would read as a section heading are escaped
     with a backslash, so they stay text when the body is parsed again.
+    Raises :class:`InvalidValueError` if the result would not read back.
     """
     headings = language().headings
     known = frozenset(headings.values())
     parts: list[str] = []
+    written: dict[str, str] = {}
     for sid in SECTION_IDS:
         heading = headings[sid]
-        text = _escape_headings((sections.get(sid) or "").strip("\n"), known)
+        text = (sections.get(sid) or "").replace("\r\n", "\n").strip("\n")
+        text = _escape_headings(_close_fence(text), known)
+        written[sid] = text
         parts.append(f"## {heading}\n{text}" if text else f"## {heading}")
-    return "\n\n".join(parts) + "\n"
+    body = "\n\n".join(parts) + "\n"
+    back = parse_sections(body)
+    for sid in SECTION_IDS:
+        if back is None or back.get(sid) != written[sid]:
+            raise InvalidValueError(
+                f"Section text does not read back from the body: {sid}",
+                hint="check the code fences and '## ' heading lines in that section text",
+            )
+    return body
 
 
 def parse_meta_field(sections: Mapping[str, str], key: str) -> str | None:

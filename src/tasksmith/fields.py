@@ -460,9 +460,12 @@ def _apply_meta(body: str, key: str, value: object) -> str:
             raise FieldValueError(
                 "cannot change owner on EXTERNAL tasks", hint=_EXTERNAL_OWNER_HINT
             )
+        current_flow = parse_meta_field(sections, "flow")
         body = update_meta_field(body, "owner", value)
+        if value == current and current_flow is not None:
+            return body
         flow = FLOW_PERSONAL if value == OwnerType.HUMAN.value else FLOW_DAG
-        return update_meta_field(body, "flow", flow)
+        return update_meta_field(body, "flow", flow, create=True)
     if key == "flow":
         assert isinstance(value, str)
         sections = parse_sections(body)
@@ -478,8 +481,8 @@ def _apply_meta(body: str, key: str, value: object) -> str:
         return update_meta_field(body, "flow", value)
     if key == "executor":
         if value is None or value == "":
-            return remove_meta_field(body, "executor")
-        return update_meta_field(body, "executor", str(value))
+            return update_meta_field(body, "executor", "", create=True)
+        return update_meta_field(body, "executor", str(value), create=True)
     if key == "depends_on":
         assert isinstance(value, list)
         if not value:
