@@ -403,6 +403,7 @@ def test_every_advertised_argument_name_is_accepted(name):
 
 
 def test_show_with_path_id_is_not_found(tmp_path):
+    _create("seed")
     (tmp_path / "outside.json").write_text(
         json.dumps({"gid": "../../outside", "name": "x"}), encoding="utf-8"
     )
