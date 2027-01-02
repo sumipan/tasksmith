@@ -98,7 +98,7 @@ def test_round_trip_date() -> None:
 
 
 def test_round_trip_utc_z() -> None:
-    assert parse_timestamp(format_utc_z(_M).replace("Z", "+00:00")) == _M
+    assert parse_timestamp(format_utc_z(_M)) == _M
 
 
 def test_round_trip_offset_seconds() -> None:
