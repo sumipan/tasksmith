@@ -319,7 +319,7 @@ def _create_task_from_item(
     owner_raw = validated.get("owner", OwnerType.HUMAN.value)
     owner = OwnerType(owner_raw)
     objective = validated.get("objective") or name
-    flow = validated.get("flow") or (FLOW_PERSONAL if owner is OwnerType.HUMAN else FLOW_DAG)
+    flow = str(validated.get("flow") or (FLOW_PERSONAL if owner is OwnerType.HUMAN else FLOW_DAG))
     apply_values = {
         k: v
         for k, v in validated.items()
