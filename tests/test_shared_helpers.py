@@ -124,16 +124,16 @@ def test_utc_now_iso_converts_given_time_to_utc() -> None:
 
 
 _TRICKY_DRAFTS = [
-    "a\n```python\ncode",
-    "a\n````\ncode",
-    "```foo``` is the name",
-    "  ```\nindented",
-    "a\n## References\nb",
+    ("a\n```python\ncode", "a\n```python\ncode\n```"),
+    ("a\n````\ncode", "a\n````\ncode\n````"),
+    ("```foo``` is the name", "```foo``` is the name"),
+    ("  ```\nindented", "  ```\nindented\n```"),
+    ("a\n## References\nb", "a\n\\## References\nb"),
 ]
 
 
-@pytest.mark.parametrize("draft", _TRICKY_DRAFTS)
-def test_round_trip_tricky_draft_keeps_sections(draft: str) -> None:
+@pytest.mark.parametrize(("draft", "expected"), _TRICKY_DRAFTS)
+def test_round_trip_tricky_draft_keeps_sections(draft: str, expected: str) -> None:
     base = parse_sections(build_controlled_notes(objective="o", state="READY"))
     assert base is not None
     sections = dict(base)
@@ -142,6 +142,7 @@ def test_round_trip_tricky_draft_keeps_sections(draft: str) -> None:
     back = parse_sections(body)
     assert back is not None
     assert list(back) == list(SECTION_IDS)
+    assert back["draft"] == expected
     assert parse_meta_field(back, "state") == "READY"
     assert parse_meta_field(back, "owner") == parse_meta_field(base, "owner")
     for sid in SECTION_IDS:
