@@ -367,7 +367,7 @@ The table below is the public API. Any module or name not listed is internal and
 | `STORE_CORRUPT` | A local task file or its comment file exists but is not valid JSON or UTF-8; a comment file error also names the damaged line (`details.gid`, `details.path`, and `details.line` for a comment line) | `1` |  |
 | `ASANA_ERROR` | Generic error from the Asana store | `1` | `tasksmith.asana.AsanaError` |
 | `ASANA_CONFIG` | Invalid Asana client configuration | `1` | `tasksmith.asana.AsanaConfigError` |
-| `ASANA_API` | HTTP error or malformed Asana API response | `1` | `tasksmith.asana.AsanaAPIError` |
+| `ASANA_API` | HTTP error, connection failure or malformed Asana API response | `1` | `tasksmith.asana.AsanaAPIError` |
 | `ASANA_RATE_LIMIT` | Asana rate limit after retries | `1` | `tasksmith.asana.AsanaRateLimitError` |
 | `ENGINE_UNAVAILABLE` | No engine is available now; retry later | `1` | `tasksmith.execution.EngineUnavailable` |
 | `ENGINE_FAILED` | The LLM job failed or returned an empty result | `1` | `tasksmith.execution.EngineFailed` |

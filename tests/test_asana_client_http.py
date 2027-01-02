@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import socket
 import threading
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
+
+import urllib.error
 
 import pytest
 
@@ -22,6 +25,14 @@ class Reply:
     status: int = 200
     body: bytes = b"{}"
     hold: bool = False
+    headers: dict[str, str] = field(default_factory=dict)
+    drop: bool = False
+
+
+def closed_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
 
 
 @dataclass
@@ -49,10 +60,15 @@ def server() -> Iterator[Fake]:
             )
             idx = min(len(fake.requests) - 1, len(fake.script) - 1)
             reply = fake.script[idx]
+            if reply.drop:
+                self.close_connection = True
+                return
             if reply.hold:
                 fake.release.wait(timeout=30)
             try:
                 self.send_response(reply.status)
+                for name, value in reply.headers.items():
+                    self.send_header(name, value)
                 self.send_header("Content-Length", str(len(reply.body)))
                 self.end_headers()
                 self.wfile.write(reply.body)
@@ -205,3 +221,70 @@ def test_defaults() -> None:
     assert client._base_url == BASE
     assert client._sleep is time.sleep
     assert client._timeout == 60
+
+
+@pytest.mark.parametrize("status", [500, 502, 503, 504])
+def test_post_5xx_is_not_retried(server: Fake, status: int) -> None:
+    server.script = [Reply(status)]
+    client, waits = make(server, role="writer")
+    with pytest.raises(AsanaAPIError) as ei:
+        client.request_json("POST", "/tasks", body={"name": "x"})
+    assert ei.value.status_code == status
+    assert len(server.requests) == 1
+    assert waits == []
+
+
+def test_post_429_is_retried(server: Fake) -> None:
+    server.script = [Reply(429), Reply(body=b'{"ok": 1}')]
+    client, waits = make(server, role="writer")
+    assert client.request_json("POST", "/tasks", body={"name": "x"}) == {"ok": 1}
+    assert len(server.requests) == 2
+    assert waits == [1.0]
+
+
+@pytest.mark.parametrize(("method", "role"), [("GET", "reader"), ("POST", "writer")])
+def test_connection_refused_raises_api_error(method: str, role: str) -> None:
+    waits: list[float] = []
+    client = AsanaClient(
+        "test-token",
+        role=role,  # type: ignore[arg-type]
+        base_url=f"http://127.0.0.1:{closed_port()}",
+        sleep=waits.append,
+        timeout=5.0,
+    )
+    body = {"name": "x"} if method == "POST" else None
+    with pytest.raises(AsanaAPIError) as ei:
+        client.request_json(method, "/tasks", body=body)
+    assert ei.value.status_code is None
+    assert ei.value.body is None
+    assert isinstance(ei.value.__cause__, (OSError, urllib.error.URLError))
+    assert waits == []
+
+
+@pytest.mark.parametrize(("method", "role"), [("GET", "reader"), ("POST", "writer")])
+def test_connection_closed_before_reply_raises_api_error(
+    server: Fake, method: str, role: str
+) -> None:
+    server.script = [Reply(drop=True)]
+    client, _ = make(server, role=role)
+    body = {"name": "x"} if method == "POST" else None
+    with pytest.raises(AsanaAPIError) as ei:
+        client.request_json(method, "/tasks", body=body)
+    assert ei.value.status_code is None
+    assert ei.value.__cause__ is not None
+    assert len(server.requests) == 1
+
+
+def test_retry_after_is_honored(server: Fake) -> None:
+    server.script = [Reply(429, headers={"Retry-After": "90"}), Reply(body=b'{"ok": 1}')]
+    client, waits = make(server)
+    assert client.request_json("GET", "/tasks/1") == {"ok": 1}
+    assert waits == [90.0]
+
+
+@pytest.mark.parametrize("headers", [{}, {"Retry-After": "soon"}, {"Retry-After": "-5"}, {"Retry-After": "1.5"}])
+def test_retry_after_missing_or_unreadable_uses_backoff(server: Fake, headers: dict[str, str]) -> None:
+    server.script = [Reply(429, headers=headers), Reply(429, headers=headers), Reply(body=b'{"ok": 1}')]
+    client, waits = make(server)
+    assert client.request_json("GET", "/tasks/1") == {"ok": 1}
+    assert waits == [1.0, 2.0]

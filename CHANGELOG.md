@@ -26,6 +26,9 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 - `approve` / `done` without `choice` on a task with labelled choices, and a `judgment_choice` that is not a task choice, are asked back instead of being recorded.
 - A task body or completed flag changed while the reply is being interpreted is no longer overwritten; the reply is reported as `not_applied`.
 - The reported state of an incomplete `fill` and of `defer` / `replan` is the stored state.
+- A `POST` answered with 500, 502, 503 or 504 is no longer sent again, so a create call cannot produce the same object twice. A 429 is still retried for every method, and `GET`, `PUT` and `DELETE` keep their 5xx retries.
+- Connection failures (connection refused, failed name lookup, a connection closed before the reply) are raised as `AsanaAPIError` (`ASANA_API`) instead of a raw `urllib` or socket error.
+- A 429 with a `Retry-After` header in seconds waits that long before the retry; a missing or unreadable header keeps the 1, 2, 4 second backoff.
 
 ### Changed
 

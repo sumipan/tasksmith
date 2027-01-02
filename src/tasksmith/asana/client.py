@@ -27,6 +27,15 @@ def _is_timeout(exc: BaseException) -> bool:
     return isinstance(exc, urllib.error.URLError) and isinstance(exc.reason, TimeoutError)
 
 
+def _retry_after_seconds(value: str | None) -> float | None:
+    if value is None:
+        return None
+    text = value.strip(" ")
+    if text and text.isascii() and text.isdigit():
+        return float(text)
+    return None
+
+
 class AsanaClient:
     """Authenticated Asana REST client."""
 
@@ -81,6 +90,7 @@ class AsanaClient:
         timeout_attempt = 0
         timeout_backoff = _INITIAL_BACKOFF_SEC
         is_get = method.upper() == "GET"
+        is_post = method.upper() == "POST"
         while True:
             req = urllib.request.Request(url, data=data_bytes, method=method.upper(), headers=headers)
             try:
@@ -105,9 +115,20 @@ class AsanaClient:
                     return payload
             except urllib.error.HTTPError as e:
                 err_body = e.read().decode("utf-8", errors="replace")
-                if e.code in _RETRY_STATUSES and attempt < _MAX_RETRIES:
+                if (
+                    e.code in _RETRY_STATUSES
+                    and attempt < _MAX_RETRIES
+                    and (e.code == 429 or not is_post)
+                ):
+                    wait = backoff
+                    if e.code == 429:
+                        retry_after = _retry_after_seconds(
+                            e.headers.get("Retry-After") if e.headers else None
+                        )
+                        if retry_after is not None:
+                            wait = retry_after
                     attempt += 1
-                    self._sleep(backoff)
+                    self._sleep(wait)
                     backoff = min(backoff * 2, 60.0)
                     continue
                 if e.code == 429:
@@ -121,7 +142,7 @@ class AsanaClient:
                     status_code=e.code,
                     body=err_body,
                 ) from e
-            except (TimeoutError, urllib.error.URLError) as e:
+            except (TimeoutError, ConnectionError, urllib.error.URLError) as e:
                 if is_get and _is_timeout(e) and timeout_attempt < _MAX_TIMEOUT_RETRIES:
                     timeout_attempt += 1
                     self._sleep(timeout_backoff)
@@ -131,7 +152,10 @@ class AsanaClient:
                     raise AsanaAPIError("Asana API read timed out", status_code=None, body=None) from e
                 if _is_timeout(e):
                     raise AsanaAPIError("Asana API write timed out", status_code=None, body=None) from e
-                raise
+                reason = e.reason if isinstance(e, urllib.error.URLError) else e
+                raise AsanaAPIError(
+                    f"Asana API connection failed: {reason}", status_code=None, body=None
+                ) from e
 
 
 __all__ = ["AsanaClient", "ClientRole"]

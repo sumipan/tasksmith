@@ -18,7 +18,7 @@ class AsanaConfigError(AsanaError):
 
 
 class AsanaAPIError(AsanaError):
-    """HTTP or malformed API response."""
+    """HTTP error, connection failure or malformed API response."""
 
     code = "ASANA_API"
 
