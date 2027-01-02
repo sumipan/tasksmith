@@ -1664,8 +1664,8 @@ def record_human_reply(
             deps = body_depends_on(notes_s if isinstance(notes_s, str) else None)
             if task_gid not in deps:
                 continue
-            state, _ = body_meta(notes_s if isinstance(notes_s, str) else None)
-            if state in (PipelineState.DONE.value, PipelineState.BLOCKED.value):
+            notes_state, _ = body_meta(notes_s if isinstance(notes_s, str) else None)
+            if notes_state in (PipelineState.DONE.value, PipelineState.BLOCKED.value):
                 continue
             row_due = row.get("due_on")
             if not isinstance(row_due, str) or not DATE_RE.match(row_due):
