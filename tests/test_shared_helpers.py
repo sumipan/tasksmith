@@ -121,3 +121,67 @@ def test_round_trip_body_sections_and_meta() -> None:
 def test_utc_now_iso_converts_given_time_to_utc() -> None:
     given = datetime(2030, 1, 15, 19, 0, tzinfo=timezone(timedelta(hours=9)))
     assert utc_now_iso(given) == "2030-01-15T10:00:00Z"
+
+
+_TRICKY_DRAFTS = [
+    "a\n```python\ncode",
+    "a\n````\ncode",
+    "```foo``` is the name",
+    "  ```\nindented",
+    "a\n## References\nb",
+]
+
+
+@pytest.mark.parametrize("draft", _TRICKY_DRAFTS)
+def test_round_trip_tricky_draft_keeps_sections(draft: str) -> None:
+    base = parse_sections(build_controlled_notes(objective="o", state="READY"))
+    assert base is not None
+    sections = dict(base)
+    sections["draft"] = draft
+    body = serialize_sections(sections)
+    back = parse_sections(body)
+    assert back is not None
+    assert list(back) == list(SECTION_IDS)
+    assert parse_meta_field(back, "state") == "READY"
+    assert parse_meta_field(back, "owner") == parse_meta_field(base, "owner")
+    for sid in SECTION_IDS:
+        if sid != "draft":
+            assert back[sid] == base[sid]
+    assert serialize_sections(back) == body
+
+
+def test_round_trip_fence_and_heading_edits() -> None:
+    base = parse_sections(build_controlled_notes(objective="o", state="READY"))
+    assert base is not None
+    base["draft"] = "\n\nx\n```\ncode\n\n"
+    assert parse_sections(serialize_sections(base))["draft"] == "x\n```\ncode\n```"
+    base["draft"] = "x\n## References\ny"
+    assert parse_sections(serialize_sections(base))["draft"] == "x\n\\## References\ny"
+    base["draft"] = "```\n## References\n```"
+    assert parse_sections(serialize_sections(base))["draft"] == base["draft"]
+
+
+def test_round_trip_crlf_section_text() -> None:
+    base = parse_sections(build_controlled_notes(objective="o", state="READY"))
+    assert base is not None
+    base["draft"] = "a\r\nb"
+    assert parse_sections(serialize_sections(base))["draft"] == "a\nb"
+
+
+def test_serialize_sections_rejects_unreadable_body(monkeypatch) -> None:
+    from tasksmith import body as body_mod
+    from tasksmith.errors import InvalidValueError
+
+    base = parse_sections(build_controlled_notes(objective="o", state="READY"))
+    assert base is not None
+    real = body_mod.parse_sections
+
+    def changed(body):
+        out = real(body)
+        out["draft"] = "changed"
+        return out
+
+    monkeypatch.setattr(body_mod, "parse_sections", changed)
+    with pytest.raises(InvalidValueError) as exc:
+        serialize_sections(base)
+    assert exc.value.hint

@@ -1191,7 +1191,7 @@ def record_human_reply(
         updated = base_notes
         executor_raw = payload.get("executor")
         if isinstance(executor_raw, str) and executor_raw.strip():
-            updated = update_meta_field(updated, "executor", executor_raw.strip())
+            updated = update_meta_field(updated, "executor", executor_raw.strip(), create=True)
         deliverables_raw = payload.get("deliverables")
         if isinstance(deliverables_raw, list):
             items = [str(x).strip() for x in deliverables_raw if str(x).strip()]

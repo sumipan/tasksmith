@@ -4,6 +4,13 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 
 ## Unreleased
 
+### Fixed
+
+- Writing a section text with an unclosed code fence, a line starting with an inline code span of three backticks, or a section heading line no longer makes the body unreadable; fences are closed, heading lines are escaped, and a body that would not read back is refused with `InvalidValueError`.
+- A cleared `executor` can be set again (`update --set` and `fill`); clearing leaves an empty `- executor:` line.
+- Writing the same `owner` again keeps the existing `flow` instead of resetting it.
+- Setting `owner` on a task without a `flow` line writes the `flow` line instead of failing.
+
 ## [0.16.2] - 2027-01-02
 
 ### Changed
