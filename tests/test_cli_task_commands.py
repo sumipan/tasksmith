@@ -94,6 +94,20 @@ def test_update_set_applies_change(tmp_path, capsys):
     assert show(tmp_path, capsys, gid)["name"] == "after"
 
 
+def test_add_human_task_with_flow_dag(tmp_path, capsys):
+    gid = add(tmp_path, capsys, "human step", "--set", "owner=HUMAN", "--set", "flow=dag")
+    task = show(tmp_path, capsys, gid)
+    assert task["owner"] == "HUMAN"
+    assert task["flow"] == "dag"
+
+
+def test_update_set_flow_changes_human_task(tmp_path, capsys):
+    gid = add(tmp_path, capsys, "human step", "--set", "owner=HUMAN")
+    assert show(tmp_path, capsys, gid)["flow"] == "personal"
+    run_json(tmp_path, capsys, "update", gid, "--set", "flow=dag")
+    assert show(tmp_path, capsys, gid)["flow"] == "dag"
+
+
 def test_update_tags_and_due(tmp_path, capsys):
     gid = add(tmp_path, capsys, "tagged")
     code, _, _ = run(

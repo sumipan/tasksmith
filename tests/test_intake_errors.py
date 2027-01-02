@@ -157,6 +157,7 @@ def _failed_for(tmp_path, item):
     [
         ({"text": "a", "owner": "ME"}, "invalid owner: 'ME'", "HUMAN"),
         ({"text": "a", "owner": "ME"}, "invalid owner: 'ME'", "AI"),
+        ({"text": "a", "flow": "graph"}, "invalid flow: 'graph'", "personal"),
         ({"text": "a", "executer": "shell"}, "unknown keys: executer", "executor"),
         ({"text": "a", "zzzzzz": 1}, "unknown keys: zzzzzz", "accepted keys:"),
         ({"text": "a", "not_before": "9am"}, "invalid not_before: '9am'", "YYYY-MM-DDTHH:MM"),

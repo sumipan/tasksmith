@@ -119,7 +119,7 @@ Keys in the **Control metadata** section that the core reads (from `src/tasksmit
 | `format` | Core / templates | `tasksmith/v1` marker |
 | `state` | Core / operators | Pipeline state |
 | `owner` | Core / operators | `HUMAN` / `AI` / `EXTERNAL` |
-| `flow` | Core | `dag` or `personal` |
+| `flow` | Core / operators (`add --set`, `update --set`, intake `flow`, MCP) | `dag` or `personal`. Default: `personal` for `HUMAN`, `dag` otherwise; an owner change resets it unless `flow` is passed in the same call. `EXTERNAL` tasks keep `dag` |
 | `executor` | Operators | `<kind>:<name>` when `owner: AI` |
 | `depends_on` | Operators | Comma-separated task ids |
 | `inputs` / `outputs` | Operators | Opaque labels (finish_node digest) |
@@ -294,12 +294,13 @@ python -m tasksmith [--root DIR] [--queue-dir DIR] [--route ENGINE[:MODEL]]... [
 |-----|------|
 | `text` | Required task title / objective source |
 | `owner` | `HUMAN` or `AI` (default `HUMAN`) |
+| `flow` | `dag` or `personal`; default by owner (see below) |
 | `register` | `true` / `false` (default `true`); `false` skips creation |
 | `reason` | Text recorded when `register` is `false` |
 | `source_id` | Optional stable id for the intake-seen ledger |
 | `name`, `due_on`, `section`, `executor`, `depends_on`, `start_on`, `not_before`, `location`, `tags`, `objective`, `deliverables`, `procedure`, `acceptance`, `judgments`, `references`, `parent` | Same fields as `update --set` (list them with `fields`) |
 
-Created tasks use `state: REVIEW`; `HUMAN` gets `flow: personal`, `AI` gets `flow: dag`. Duplicate suppression: among parentless tasks in the same project (including completed ones), no task is created when one with the same `text` already carries one of the given tags; a repeated `text` within one call is skipped too (reason `already registered`). `intake` exits `0` when `failed` is empty, `1` otherwise, and `2` when `--items` or `--tag` is missing or the items file is invalid. Each entry of `failed` is `{"text", "error", "code", "hint"}`: `code` is an error code from the error-code table and `hint` says how to fix the item (close matches for an unknown key, or the accepted keys). Each failed item is printed on stderr as `failed: <text> <reason>`, without the hint.
+Created tasks use `state: REVIEW` and use `flow` when given; otherwise `HUMAN` gets `flow: personal` and `AI` gets `flow: dag`. Duplicate suppression: among parentless tasks in the same project (including completed ones), no task is created when one with the same `text` already carries one of the given tags; a repeated `text` within one call is skipped too (reason `already registered`). `intake` exits `0` when `failed` is empty, `1` otherwise, and `2` when `--items` or `--tag` is missing or the items file is invalid. Each entry of `failed` is `{"text", "error", "code", "hint"}`: `code` is an error code from the error-code table and `hint` says how to fix the item (close matches for an unknown key, or the accepted keys). Each failed item is printed on stderr as `failed: <text> <reason>`, without the hint.
 
 ### JSON output
 

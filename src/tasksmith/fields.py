@@ -50,6 +50,8 @@ _TAGS_HINT = "pass tags as a list of names without commas or line breaks"
 _BODY_HINT = (
     "the task body is not in the fixed format; run 'tasksmith show <gid>' to inspect it"
 )
+_FLOW_HINT = f"pass flow={FLOW_DAG} or flow={FLOW_PERSONAL}"
+_EXTERNAL_FLOW_HINT = "EXTERNAL tasks keep flow dag; cancel the task and add a new one instead"
 _EXTERNAL_OWNER_HINT = "EXTERNAL tasks keep their owner; cancel the task and add a new one instead"
 _META_FIELD_HINT = "see 'tasksmith fields'"
 _NAME_HINT = "pass name as non-empty text"
@@ -91,6 +93,15 @@ def _norm_owner(value: object) -> str:
     text = value.strip()
     if text not in (OwnerType.HUMAN.value, OwnerType.AI.value):
         raise FieldValueError(f"invalid owner: {value!r}", hint=_OWNER_HINT)
+    return text
+
+
+def _norm_flow(value: object) -> str:
+    if not isinstance(value, str):
+        raise FieldValueError(f"invalid flow: {value!r}", hint=_FLOW_HINT)
+    text = value.strip()
+    if text not in (FLOW_DAG, FLOW_PERSONAL):
+        raise FieldValueError(f"invalid flow: {value!r}", hint=_FLOW_HINT)
     return text
 
 
@@ -214,6 +225,17 @@ FIELDS: tuple[Field, ...] = (
         "choice",
         (OwnerType.HUMAN.value, OwnerType.AI.value),
         "Who owns the task (human or AI).",
+    ),
+    Field(
+        "flow",
+        True,
+        True,
+        "meta",
+        "choice",
+        (FLOW_DAG, FLOW_PERSONAL),
+        "Graph flow: dag (tick requests and starts the node when its dependencies are done) "
+        "or personal. Default: personal for HUMAN, dag otherwise; an owner change resets it "
+        "unless flow is passed in the same call.",
     ),
     Field(
         "executor",
@@ -390,6 +412,8 @@ def validate(
             out["section"] = raw.strip()
         elif key == "owner":
             out["owner"] = _norm_owner(raw)
+        elif key == "flow":
+            out["flow"] = _norm_flow(raw)
         elif key == "executor":
             out["executor"] = _norm_executor(raw)
         elif key == "depends_on":
@@ -439,6 +463,19 @@ def _apply_meta(body: str, key: str, value: object) -> str:
         body = update_meta_field(body, "owner", value)
         flow = FLOW_PERSONAL if value == OwnerType.HUMAN.value else FLOW_DAG
         return update_meta_field(body, "flow", flow)
+    if key == "flow":
+        assert isinstance(value, str)
+        sections = parse_sections(body)
+        if sections is None:
+            raise FieldValueError("body is not controlled", hint=_BODY_HINT)
+        if (
+            parse_meta_field(sections, "owner") == OwnerType.EXTERNAL.value
+            and value != parse_meta_field(sections, "flow")
+        ):
+            raise FieldValueError(
+                "cannot change flow on EXTERNAL tasks", hint=_EXTERNAL_FLOW_HINT
+            )
+        return update_meta_field(body, "flow", value)
     if key == "executor":
         if value is None or value == "":
             return remove_meta_field(body, "executor")
@@ -485,7 +522,9 @@ def apply(body: str, values: Mapping[str, object]) -> tuple[str, dict[str, objec
         raise FieldValueError("body is not controlled", hint=_BODY_HINT)
     store_args: dict[str, object] = {}
     updated = body
-    for key, value in values.items():
+    ordered = [k for k in values if k != "flow"] + (["flow"] if "flow" in values else [])
+    for key in ordered:
+        value = values[key]
         field = _FIELD_BY_NAME.get(key)
         if field is None or key == "parent":
             continue
@@ -541,6 +580,7 @@ def read(task: dict) -> dict[str, object]:
     }
     if sections is not None:
         out["owner"] = parse_meta_field(sections, "owner")
+        out["flow"] = parse_meta_field(sections, "flow")
         exec_raw = parse_meta_field(sections, "executor")
         out["executor"] = exec_raw or None
         from tasksmith.body import parse_start_on
@@ -550,6 +590,7 @@ def read(task: dict) -> dict[str, object]:
         out["location"] = parse_meta_field(sections, "location")
     else:
         out["owner"] = None
+        out["flow"] = None
         out["executor"] = None
         out["start_on"] = None
         out["not_before"] = None

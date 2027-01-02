@@ -28,6 +28,8 @@ Do not use a task for code changes tracked elsewhere, for notes about decisions,
 - State where each deliverable goes.
 - Check field names and allowed executor values with `tasksmith_fields`.
 - When you create or change more than one task, call `tasksmith_create` or `tasksmith_update` with `dry_run: true` first.
+- A human step inside a chain of tasks (it depends on, or is depended on by, another task) needs `flow: dag` so that tick sends the request and reminders. Without it the chain stops at that step.
+- Such a task goes through the design gate for `dag` nodes, so acceptance criteria are required.
 - New tasks start in `REVIEW`. Record progress with `tasksmith_comment`.
 
 ## Do not

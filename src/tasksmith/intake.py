@@ -319,11 +319,11 @@ def _create_task_from_item(
     owner_raw = validated.get("owner", OwnerType.HUMAN.value)
     owner = OwnerType(owner_raw)
     objective = validated.get("objective") or name
-    flow = FLOW_PERSONAL if owner is OwnerType.HUMAN else FLOW_DAG
+    flow = validated.get("flow") or (FLOW_PERSONAL if owner is OwnerType.HUMAN else FLOW_DAG)
     apply_values = {
         k: v
         for k, v in validated.items()
-        if k not in ("name", "parent", "objective", "tags", "owner")
+        if k not in ("name", "parent", "objective", "tags", "owner", "flow")
     }
     tags_raw = validated.get("tags")
     item_extra_tags = list(tags_raw) if isinstance(tags_raw, list) else []

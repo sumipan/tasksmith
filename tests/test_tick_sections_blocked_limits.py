@@ -19,10 +19,12 @@ from tasksmith.body import (
     build_controlled_notes,
     parse_meta_field,
     parse_sections,
+    update_meta_field,
 )
 from tasksmith.execution import GhdagExecutor, set_executor
 from tasksmith.external import format_check_at
 from tasksmith.file_channel import FileChannel
+from tasksmith.intake import register_items
 from tasksmith.local import LocalTaskStore
 from tasksmith.model import OwnerType, PipelineState
 from tasksmith.sections import sections_config_from_mapping
@@ -351,6 +353,45 @@ def test_ready_human_task_is_requested_when_below_cap(env) -> None:
     assert result.task_gid == gid
     assert env.state(gid) == PipelineState.WAITING_HUMAN.value
     assert len(env.requests) == 1
+
+
+def test_human_dag_task_from_intake_is_requested_after_dependency_done(env) -> None:
+    dep = add(env, "dependency", state=PipelineState.DONE)
+    env.store.update_task(dep, completed=True)
+    result = register_items(
+        [
+            {
+                "text": "human step",
+                "owner": "HUMAN",
+                "flow": "dag",
+                "depends_on": [dep],
+                "acceptance": ["first criterion", "second criterion", "third criterion"],
+            }
+        ],
+        project_id=PROJECT,
+        tags=["t"],
+        store=env.store,
+        use_seen=False,
+    )
+    gid = result.created[0]
+    assert meta(env.store, gid, "flow") == "dag"
+    task = env.store.get_task(gid)
+    env.store.update_task(
+        gid,
+        body=update_meta_field(
+            update_meta_field(task["body"], "state", PipelineState.READY.value),
+            "section",
+            "ops",
+            create=True,
+        ),
+        section_gid=LANE_GID,
+    )
+
+    tick_result = env.tick(max_human=1)
+
+    assert tick_result.status == TickStatus.REQUESTED_HUMAN
+    assert tick_result.task_gid == gid
+    assert env.state(gid) == PipelineState.WAITING_HUMAN.value
 
 
 def test_ready_human_task_waits_when_waiting_human_cap_is_reached(env) -> None:

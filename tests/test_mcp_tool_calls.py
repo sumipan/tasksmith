@@ -136,6 +136,20 @@ def test_update_name_leaves_other_fields_unchanged():
         assert after[key] == before[key]
 
 
+def test_create_human_task_with_flow_dag():
+    gid = _create("human step", owner="HUMAN", flow="dag")
+    shown = _show(gid)
+    assert shown["owner"] == "HUMAN"
+    assert shown["flow"] == "dag"
+
+
+def test_update_flow_changes_human_task():
+    gid = _create("human step", owner="HUMAN")
+    assert _show(gid)["flow"] == "personal"
+    _ok("tasksmith_update", {"gid": gid, "changes": {"flow": "dag"}})
+    assert _show(gid)["flow"] == "dag"
+
+
 def test_update_unknown_field_is_rejected_with_details():
     gid = _create("target")
     err = _error("tasksmith_update", {"gid": gid, "changes": {"nonsense_field": "x"}})

@@ -4,6 +4,14 @@ Incompatible changes are recorded under the relevant version heading with a `BRE
 
 ## Unreleased
 
+### Added
+
+- `flow` field (`dag` or `personal`) for `add --set`, `update --set`, intake items, `tasksmith_create` and `tasksmith_update`, so a `HUMAN` task can be a node of a task graph. Without it the default stays `personal` for `HUMAN` and `dag` otherwise. `EXTERNAL` tasks keep `flow: dag`.
+
+### Changed
+
+- `show` and `update` results now include `flow`. In one update an explicit `flow` wins over the flow derived from `owner`.
+
 ## [0.16.2] - 2027-01-02
 
 ### Changed

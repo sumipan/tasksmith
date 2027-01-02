@@ -179,6 +179,40 @@ def test_apply_owner_ai_sets_dag_flow(_runtime) -> None:
     assert parse_meta_field(parse_sections(body), "flow") == "dag"
 
 
+def test_apply_owner_human_sets_personal_flow(_runtime) -> None:
+    body, _ = apply(_body(owner="AI"), {"owner": "HUMAN"})
+    assert parse_meta_field(parse_sections(body), "flow") == "personal"
+
+
+@pytest.mark.parametrize(
+    "values",
+    [{"owner": "HUMAN", "flow": "dag"}, {"flow": "dag", "owner": "HUMAN"}],
+)
+def test_apply_explicit_flow_wins_over_owner_in_any_order(_runtime, values) -> None:
+    body, _ = apply(_body(owner="AI"), values)
+    sections = parse_sections(body)
+    assert parse_meta_field(sections, "owner") == "HUMAN"
+    assert parse_meta_field(sections, "flow") == "dag"
+
+
+def test_flow_round_trip_through_apply_and_read(_runtime) -> None:
+    body, _ = apply(_body(owner="HUMAN", flow="personal"), {"flow": "dag"})
+    assert read({"name": "n", "body": body})["flow"] == "dag"
+
+
+def test_validate_rejects_bad_flow(_runtime) -> None:
+    with pytest.raises(ValueError, match="invalid flow") as info:
+        _v(_runtime, flow="graph")
+    assert info.value.code == "INVALID_VALUE"
+    assert "dag" in info.value.hint
+    assert "personal" in info.value.hint
+
+
+def test_apply_refuses_flow_change_on_external(_runtime) -> None:
+    with pytest.raises(ValueError, match="EXTERNAL"):
+        apply(_body(owner="EXTERNAL"), {"flow": "personal"})
+
+
 def test_apply_clearing_removes_meta_lines(_runtime) -> None:
     gid = str(_runtime.create_task("dep", body=_body()))
     full, _ = apply(
