@@ -11,7 +11,7 @@ import time
 from collections import Counter, defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -19,9 +19,11 @@ from typing import Any
 from ghdag.io import QUEUE_FILE_RE
 from ghdag.pipeline import read_result
 
+from tasksmith._dates import format_offset_seconds, format_utc_date, parse_date, parse_timestamp
 from tasksmith.body import (
     FORMAT_VERSION,
     is_controlled_notes,
+    objective_text,
     parse_meta_field,
     parse_sections,
     replace_editable_sections,
@@ -446,10 +448,6 @@ def _is_quiet_hours(now: datetime, quiet_hours: list[str]) -> bool:
     return now_min >= start_min or now_min < end_min
 
 
-def _objective_text(sections: dict[str, str]) -> str:
-    return sections.get("objective") or ""
-
-
 def _not_before_reached(
     task_gid: str, sections: dict[str, str], *, now_dt: datetime, messages: list[str]
 ) -> bool:
@@ -473,7 +471,7 @@ def _start_on_reached(
     if not raw:
         return True
     try:
-        start_on = date.fromisoformat(parse_due_on(raw))
+        start_on = parse_date(parse_due_on(raw))
     except ValueError:
         messages.append(f"held gid={task_gid}: unreadable start_on {raw}")
         return False
@@ -931,7 +929,7 @@ def _decide_section(
     hint_id = config.normalize_id(node.section_hint) if node.section_hint else None
     if hint_id:
         return SectionOutcome.ADOPTED, hint_id, True, False
-    objective = _objective_text(secs) if secs else ""
+    objective = objective_text(secs) if secs else ""
     classified = classify_section(node.name, objective, config=config)
     sec_def = config.by_id(classified) if classified else None
     if sec_def is not None and not sec_def.default:
@@ -959,7 +957,7 @@ def assign_sections(
         raise InvalidValueError("--max-section must be 0 or greater", hint=_max_hint("--max-section"))
     if max_section == 0:
         return []
-    now_iso = (now or datetime.now(tz())).astimezone(tz()).isoformat(timespec="seconds")
+    now_iso = format_offset_seconds(now or datetime.now(tz()), tz())
     parents = [n for n in result.unsectioned if n.parent_gid is None]
     subs = [n for n in result.unsectioned if n.parent_gid is not None]
     unsectioned_parents = {n.task_gid for n in parents}
@@ -1039,7 +1037,7 @@ def _assign_sections_step(
     if config is None:
         return result, ["assign_sections skipped: sections config missing"]
     messages: list[str] = []
-    now_iso = (now or datetime.now(tz())).astimezone(tz()).isoformat(timespec="seconds")
+    now_iso = format_offset_seconds(now or datetime.now(tz()), tz())
     assignments = assign_sections(
         result,
         config=config,
@@ -1764,7 +1762,7 @@ def _apply_ac_done(items: list[str], indices: list[int]) -> list[str]:
 
 
 def _build_run_prompt(sections: dict[str, str], *, kind: str, name: str) -> str:
-    objective = _objective_text(sections)
+    objective = objective_text(sections)
     deliverables = sections.get("deliverables") or ""
     procedure = sections.get("procedure") or ""
     draft = sections.get("draft") or ""
@@ -2103,7 +2101,7 @@ def _parse_metrics_timestamp(value: Any) -> datetime | None:
         return None
     text = value.strip()
     try:
-        return datetime.fromisoformat(text)
+        return parse_timestamp(text)
     except ValueError:
         return None
 
@@ -2227,7 +2225,7 @@ def aggregate_metrics(
         ts = _parse_metrics_timestamp(row.get("timestamp"))
         if ts is None:
             continue
-        day = ts.astimezone(timezone.utc).strftime("%Y-%m-%d")
+        day = format_utc_date(ts)
         counts_raw = row.get("counts")
         counts = counts_raw if isinstance(counts_raw, dict) else {}
         review = counts.get("review", 0)

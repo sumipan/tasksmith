@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
 
+from tasksmith._dates import format_date
 from tasksmith.body import (
     FORMAT_VERSION,
     format_version,
@@ -326,7 +327,7 @@ def reconcile(
     """Classify incomplete tasks (no writes). State, owner and dependencies are taken from the body."""
     started = time.perf_counter()
     pid = resolve_project_gid(project_gid)
-    today = local_today().isoformat()
+    today = format_date(local_today())
 
     rows = task_store().list_tasks(pid)
     incomplete = flatten_incomplete_tasks(rows)

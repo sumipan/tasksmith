@@ -17,6 +17,7 @@ __all__ = [
     "format_version",
     "is_controlled_notes",
     "new_controlled_notes",
+    "objective_text",
     "parse_meta_field",
     "parse_sections",
     "parse_start_on",
@@ -281,6 +282,10 @@ def remove_meta_field(body: str, key: str) -> str:
             sections["control"] = "\n".join(meta_lines)
             return serialize_sections(sections)
     return body
+
+
+def objective_text(sections: dict[str, str]) -> str:
+    return sections.get("objective") or ""
 
 
 def parse_start_on(body: str | None) -> str | None:

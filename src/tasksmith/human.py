@@ -13,11 +13,12 @@ from typing import Any, Protocol, runtime_checkable
 
 from ghdag.io import atomic_write_text
 
-from tasksmith._dates import DATE_RE
+from tasksmith._dates import DATE_RE, format_date, parse_date, parse_timestamp
 from tasksmith._decisions import HUMAN_DECISIONS
 from tasksmith.body import (
     build_controlled_notes,
     is_controlled_notes,
+    objective_text,
     parse_meta_field,
     parse_sections,
     parse_start_on,
@@ -210,10 +211,6 @@ def _meta_request_id(sections: dict[str, str] | None) -> str | None:
 
 
 
-def _objective_text(sections: dict[str, str]) -> str:
-    return sections.get("objective") or ""
-
-
 def _judgment_text(sections: dict[str, str]) -> str:
     """The stripped text of the judgments section."""
     return (sections.get("judgments") or "").strip()
@@ -242,10 +239,10 @@ def build_human_request_text(
     sections: dict[str, str],
 ) -> str:
     """Deterministically build the request text for a human from the sections (no LLM needed)."""
-    objective_text = _objective_text(sections)
+    objective_raw = objective_text(sections)
     deliverables_text = sections.get("deliverables") or ""
     acceptance_text = sections.get("acceptance") or ""
-    objective_plain = objective_text.strip()
+    objective_plain = objective_raw.strip()
     obj_cut = objective_plain
     deliverables_plain = deliverables_text.strip()
     if deliverables_plain:
@@ -416,7 +413,7 @@ def _meta_timestamp_on_jst_date(raw: str | None, *, day: date) -> bool:
     if dt is None:
         # when it is only YYYY-MM-DD
         try:
-            return date.fromisoformat(raw.strip()[:10]) == day
+            return parse_date(raw.strip()[:10]) == day
         except ValueError:
             return False
     return dt.astimezone(tz()).date() == day
@@ -799,7 +796,7 @@ def _review_stale_days(sections: dict[str, str] | None, *, now: datetime) -> int
     dt = _parse_iso_utc(raw)
     if dt is None:
         try:
-            d = date.fromisoformat(raw.strip()[:10])
+            d = parse_date(raw.strip()[:10])
         except ValueError:
             return 0
         return max(0, (_jst_today(now) - d).days)
@@ -829,7 +826,7 @@ def post_review_digest(
     state_path = digest_state_path or _digest_state_path()
     state = _load_digest_state(state_path)
     last = state.get("last_posted_date")
-    if isinstance(last, str) and last == today.isoformat():
+    if isinstance(last, str) and last == format_date(today):
         messages.append("skip digest: already posted today")
         return messages
 
@@ -851,7 +848,7 @@ def post_review_digest(
 
     max_stale = 0
     lines = [
-        language().messages["digest.title"].format(date=today.isoformat()),
+        language().messages["digest.title"].format(date=format_date(today)),
         "",
         language().messages["digest.review_count"].format(count=len(dag_review)),
         language().messages["digest.overdue_count"].format(count=len(overdue)),
@@ -912,7 +909,7 @@ def post_review_digest(
     except Exception:
         messages.append("skip digest: announce failed")
         return messages
-    _atomic_write_json(state_path, {"last_posted_date": today.isoformat()})
+    _atomic_write_json(state_path, {"last_posted_date": format_date(today)})
     messages.append("digest posted")
     return messages
 
@@ -947,7 +944,7 @@ def collect_human_reply_violations(
         else:
             base = today if today is not None else local_today()
             try:
-                d = date.fromisoformat(due_on)
+                d = parse_date(due_on)
             except ValueError:
                 v.append(language().violations["human_reply.due_on_format"])
             else:
@@ -966,7 +963,7 @@ def collect_human_reply_violations(
 
 
 def _build_human_reply_prompt(*, message: str, sections: dict[str, str], choices: list[str]) -> str:
-    objective = _objective_text(sections).strip()
+    objective = objective_text(sections).strip()
     draft = (sections.get("draft") or "").strip()
     acceptance = "\n".join(section_items(sections.get("acceptance") or ""))
     judgment = _judgment_text(sections)
@@ -1324,7 +1321,7 @@ def record_human_reply(
                 and due_on
                 and DATE_RE.match(due_on)
             ):
-                delta_days = (date.fromisoformat(due_on) - date.fromisoformat(old_due)).days
+                delta_days = (parse_date(due_on) - parse_date(old_due)).days
             split_raw = payload.get("split") if decision == "replan" else []
             if not isinstance(split_raw, list):
                 split_raw = []
@@ -1461,7 +1458,7 @@ def record_human_reply(
     )
     delta_days = None
     if old_due is not None:
-        delta_days = (date.fromisoformat(due_on) - date.fromisoformat(old_due)).days
+        delta_days = (parse_date(due_on) - parse_date(old_due)).days
 
     count_raw = parse_meta_field(sections, "_replan_count")
     replan_count = int(count_raw) if count_raw and str(count_raw).isdigit() else 0
@@ -1477,7 +1474,7 @@ def record_human_reply(
         pid = resolve_project_gid(project_gid)
         rows = task_store().list_tasks(pid)
         all_by_gid = index_all_tasks(rows)
-        new_due_d = date.fromisoformat(due_on)
+        new_due_d = parse_date(due_on)
         for gid, row in all_by_gid.items():
             if gid == task_gid:
                 continue
@@ -1491,10 +1488,10 @@ def record_human_reply(
             row_due = row.get("due_on")
             if not isinstance(row_due, str) or not DATE_RE.match(row_due):
                 continue
-            row_due_d = date.fromisoformat(row_due)
+            row_due_d = parse_date(row_due)
             if row_due_d >= new_due_d:
                 continue
-            shifted = (row_due_d + timedelta(days=delta_days)).isoformat()
+            shifted = format_date(row_due_d + timedelta(days=delta_days))
             task_store().update_task(gid, due_on=shifted)
             task_store().add_comment(
                 gid,
@@ -1583,10 +1580,7 @@ def _parse_iso_utc(value: str) -> datetime | None:
     if not raw:
         return None
     try:
-        dt = datetime.fromisoformat(raw)
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return dt.astimezone(timezone.utc)
+        return parse_timestamp(raw, naive_tz=timezone.utc).astimezone(timezone.utc)
     except ValueError:
         return None
 
@@ -1670,10 +1664,10 @@ def remind_waiting_humans(
             language().messages["remind.option_a"],
         ]
         if due_on is not None:
-            due_d = date.fromisoformat(due_on)
-            b_date = (due_d + timedelta(days=1)).isoformat()
+            due_d = parse_date(due_on)
+            b_date = format_date(due_d + timedelta(days=1))
             today_d = now_utc.astimezone(tz()).date()
-            c_date = _next_monday(today_d).isoformat()
+            c_date = format_date(_next_monday(today_d))
             lines.append(language().messages["remind.option_b"].format(b_date=b_date))
             lines.append(language().messages["remind.option_c"].format(c_date=c_date))
         lines.append(language().messages["remind.option_d"])
