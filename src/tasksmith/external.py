@@ -110,7 +110,9 @@ def parse_check_at(value: str) -> datetime:
         raise ExternalValueError("empty check_at", hint=_CHECK_AT_HINT)
     try:
         if "T" in raw and ("+" in raw[10:] or "-" in raw[10:] or raw.endswith("Z")):
-            dt = parse_timestamp(raw, naive_tz=local_tz())
+            dt = parse_timestamp(raw)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=local_tz())
             return dt
     except ValueError:
         pass

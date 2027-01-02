@@ -48,6 +48,25 @@ def test_parse_check_at() -> None:
         parse_check_at("broken")
 
 
+def test_parse_check_at_with_offset_needs_no_settings() -> None:
+    set_settings(None)
+    expected = {
+        "2026-01-02T09:00+00:00": datetime(2026, 1, 2, 9, 0, tzinfo=UTC),
+        "2026-01-02T09:00Z": datetime(2026, 1, 2, 9, 0, tzinfo=UTC),
+        "2026-01-02T09:00+09:00": datetime(2026, 1, 2, 9, 0, tzinfo=JST),
+    }
+    for raw, want in expected.items():
+        got = parse_check_at(raw)
+        assert got == want
+        assert got.utcoffset() is not None
+
+
+def test_parse_check_at_without_offset_uses_settings_timezone() -> None:
+    got = parse_check_at("2026-01-02T09:00")
+    assert got == datetime(2026, 1, 2, 9, 0, tzinfo=JST)
+    assert got.utcoffset() == timedelta(hours=9)
+
+
 def _finished(at: str) -> list[TagGroup]:
     return [TagGroup(tag="t", open=[], done=[], finished=True, finished_at=at)]
 
