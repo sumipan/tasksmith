@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from tasksmith import LocalTaskStore, TasksmithError, cli, mcp, runtime
+from tasksmith import LocalTaskStore, TasksmithError, cli, fields, mcp, runtime
 from tasksmith.intake import IntakeInputError, mark_seen, parse_due_on, register_items, seen_ids
 from tasksmith.settings import Settings, set_settings
 
@@ -225,3 +225,26 @@ def test_cli_intake_failed_stderr_has_no_hint(tmp_path, capsys):
     err = capsys.readouterr().err
     assert "failed: a invalid owner: 'ME'" in err
     assert "pass owner=" not in err
+
+
+@pytest.mark.parametrize(
+    ("item", "flow"),
+    [
+        ({"text": "human step"}, "personal"),
+        ({"text": "human step", "owner": "HUMAN"}, "personal"),
+        ({"text": "ai step", "owner": "AI"}, "dag"),
+        ({"text": "human dag step", "owner": "HUMAN", "flow": "dag"}, "dag"),
+    ],
+)
+def test_register_items_default_flow(tmp_path, item, flow):
+    store = LocalTaskStore(tmp_path)
+    result = register_items(
+        [item],
+        project_id=None,
+        tags=["x"],
+        store=store,
+        seen_path=tmp_path / "seen.jsonl",
+    )
+    assert not result.failed
+    (gid,) = result.created
+    assert fields.read(store.get_task(gid))["flow"] == flow
